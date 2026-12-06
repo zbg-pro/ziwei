@@ -67,7 +67,7 @@ export class Engine {
       return { ok: false, reason: `K 线不足（${rows.length}）` };
     }
     const weights = this.ensWeights(horizon);
-    const preds = predictAll(rows, { interval: horizon, weights });
+    const preds = predictAll(rows, { interval: horizon, weights, targetTs });
     const made = preds.filter((p) => q.saveForecast(this.db, {
       horizon, targetTs, model: p.model, symbol: 'BTC',
       pctPred: p.pctPred, pUp: p.pUp, dirPred: p.dirPred,
@@ -278,12 +278,16 @@ export class Engine {
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
       WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since);
     const simCount = rows.filter((r) => r.sim).length;
-    const kept = rows.filter((r) => (includeSim || !r.sim) && (!excludeSuspicious || !r.suspicious) && (!excludeRerun || !r.rerun));
+    // 回填行必然 rerun=1（都是窗口收盘后才生成的），既然用户主动勾了「含回填」，
+    // 就不能再按 rerun 把它们全滤掉，否则成绩单永远显示 0 条
+    const kept = rows.filter((r) => (includeSim || !r.sim)
+      && (!excludeSuspicious || !r.suspicious)
+      && (!excludeRerun || !r.rerun || r.sim));
     const list = MODELS.map((model) => {
       const xs = rows.filter((r) =>
         r.model === model
         && (!excludeSuspicious || !r.suspicious)
-        && (!excludeRerun || !r.rerun)
+        && (!excludeRerun || !r.rerun || r.sim)
         && (includeSim || !r.sim));
       const n = xs.length;
       const dirN = xs.filter((r) => r.hit_dir !== null).length;

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { predictAll, trainLogit, featuresAt, atrPct, MODELS } from './models.mjs';
+import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS } from './models.mjs';
 import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
 import { Engine } from './engine.mjs';
 
@@ -35,7 +35,7 @@ function fakeCandles(n = 80, startTs = 1_700_000_000_000, step = 3600e3, startPr
 console.log('▍模型');
 const rows = fakeCandles(200);
 const out = predictAll(rows, { interval: '1h' });
-ok(out.length === MODELS.length, '七条线齐全');
+ok(out.length === STAT_MODELS.length, '统计七条齐全（不传 targetTs 不出术数）');
 ok(out.every((p) => MODELS.includes(p.model)), '模型名合法');
 for (const p of out) {
   ok(Number.isFinite(p.pctPred), `${p.model} 幅度有限`, String(p.pctPred));
@@ -45,6 +45,13 @@ for (const p of out) {
 }
 // 同输入同输出（币线不能随机抖动）
 ok(JSON.stringify(predictAll(rows, { interval: '1d' })) === JSON.stringify(predictAll(rows, { interval: '1d' })), '同输入同输出');
+// 术数组：给 targetTs 才出，且同一 ts 必须完全复现
+const tD = rows.at(-1).ts + 86400e3;
+const d1 = predictAll(rows, { interval: '1h', targetTs: tD });
+const d2 = predictAll(rows, { interval: '1h', targetTs: tD });
+ok(d1.length === MODELS.length, '统计 7 + 术数 3 = 十条齐全', String(d1.length));
+ok(JSON.stringify(d1) === JSON.stringify(d2), '术数同一时刻完全可复现');
+ok(d1.filter((p) => ['liuyao', 'bazi', 'ziwei'].includes(p.model)).every((p) => p.pUp >= 0.35 && p.pUp <= 0.65), '术数概率在夹紧区间内');
 // 砍掉后面的 K 线，第 i 根特征必须一模一样 → 证明没偷看未来
 ok(
   JSON.stringify(featuresAt(rows, 150, '1h')) === JSON.stringify(featuresAt(rows.slice(0, 151), 150, '1h')),
@@ -101,7 +108,7 @@ eng.lastFetch = Date.now();                        // ← 这一行让引擎认�
 
 const target = c1h.at(-1).ts + 3600e3;             // 预测下一小时（窗口还没开始 → 不算补跑）
 const r1 = await eng.predict('1h', target);
-ok(r1.ok && r1.made === 7, '预测落 7 条', JSON.stringify(r1));
+ok(r1.ok && r1.made === MODELS.length, `预测落 ${MODELS.length} 条`, JSON.stringify(r1));
 ok((await eng.predict('1h', target)).made === 0, '同一目标重复预测不重复落库');
 const mine = db.prepare('SELECT * FROM forecasts WHERE horizon=? AND target_ts=?').all('1h', target);
 ok(mine.every((f) => f.rerun === 0), '窗口未开始 → 不标补跑');
@@ -118,7 +125,7 @@ const closeClose = prevClose * 1.02;               // 目标小时涨 2%
 c1h.push({ ts: target, open: prevClose, high: closeClose, low: prevClose, close: closeClose, volume: 10 });
 eng.candles['1h'] = c1h;
 const s1 = await eng.settle('1h', target);
-ok(s1.ok && s1.scored === 7, '结算 7 条', JSON.stringify(s1));
+ok(s1.ok && s1.scored === MODELS.length, `结算 ${MODELS.length} 条`, JSON.stringify(s1));
 ok(Math.abs(s1.actualPct - 2) < 1e-9, '实际涨幅算对（2.00%）', String(s1.actualPct));
 const sc = db.prepare(`SELECT f.model, f.p_up, f.dir_pred, f.lo, f.hi, s.* FROM scores s
   JOIN forecasts f ON f.id=s.forecast_id WHERE f.target_ts=?`).all(target);

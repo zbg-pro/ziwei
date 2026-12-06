@@ -1,8 +1,8 @@
 // /forecast 页面渲染。纯手写，不引任何库。
 const $ = (id) => document.getElementById(id);
-const MODELS = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens'];
+const MODELS_ALL = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens', 'liuyao', 'bazi', 'ziwei'];
 
-const state = { horizon: '1d', window: 30, model: 'ens', sim: false };
+const state = { horizon: '1d', window: 30, model: 'compare', sim: false };
 
 const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? '—' : Number(v).toFixed(d));
 const signed = (v, d = 2) => {
@@ -37,7 +37,7 @@ function renderToday(st) {
       ? `${cur.length ? '本小时' : '下一小时'} ${hourOf(next[0].target_ts)} UTC`
       : '本小时预测未生成';
     $('fcToday').innerHTML = next.length ? table(next.map((r) => [
-      r.model,
+      labelOf(r.model),
       `<span class="${cls(r.pct_pred)}">${signed(r.pct_pred)}</span>`,
       fmt(r.p_up, 3),
       `${signed(r.lo)} ~ ${signed(r.hi)}`,
@@ -46,7 +46,7 @@ function renderToday(st) {
     if (!last.length) { $('fcYesterday').innerHTML = '<div class="muted">上一小时的预测还没有结算（收线后 :05 自动结算）。</div>'; }
     if (last.length) {
       $('fcYesterday').innerHTML = table(last.map((r) => [
-        r.model,
+        labelOf(r.model),
         `<span class="${cls(r.pct_pred)}">${signed(r.pct_pred)}</span>`,
         r.actual_pct === null ? '未结算' : `<span class="${cls(r.actual_pct)}">${signed(r.actual_pct)}</span>`,
         r.hit_dir === null || r.hit_dir === undefined ? '—' : r.hit_dir ? '<span class="up">✓</span>' : '<span class="down">✗</span>',
@@ -58,7 +58,7 @@ function renderToday(st) {
   const today = st.today || [];
   $('fcTodayNote').textContent = today.length ? `目标 ${dayOf(st.todayTarget)}（UTC）` : '今日预测未生成';
   $('fcToday').innerHTML = today.length ? table(today.map((r) => [
-    r.model,
+    labelOf(r.model),
     `<span class="${cls(r.pct)}">${signed(r.pct)}</span>`,
     fmt(r.pUp, 3),
     `${signed(r.lo)} ~ ${signed(r.hi)}`,
@@ -72,7 +72,7 @@ function renderToday(st) {
     return;
   }
   $('fcYesterday').innerHTML = table(y.map((r) => [
-    r.model,
+    labelOf(r.model),
     `<span class="${cls(r.pct_pred)}">${signed(r.pct_pred)}</span>`,
     r.actual_pct === null ? '未结算' : `<span class="${cls(r.actual_pct)}">${signed(r.actual_pct)} ${arrow(r.actual_pct)}</span>`,
     r.hit_dir === null || r.hit_dir === undefined ? '—' : r.hit_dir ? '<span class="up">✓</span>' : '<span class="down">✗</span>',
@@ -88,71 +88,121 @@ function table(rows, head) {
 }
 
 // ---------- 曲线 ----------
-function svgChart(series, { height = 230, mode = 'pct' } = {}) {
+// 一条曲线 = 一个模型在窗口内的预测序列；实际只有一条，按 ts 对齐叠上去。
+const CHART_MODELS = ['ens', 'liuyao', 'bazi', 'ziwei'];
+const COLOR = { ens: '#c05621', liuyao: '#1f5f9e', bazi: '#2f7d5a', ziwei: '#8a4f9e' };
+const ACTUAL = '#8b5e34';
+const MODEL_LABEL = { ens: '统计派', liuyao: '六爻', bazi: '八字', ziwei: '紫微' };
+const labelOf = (m) => MODEL_LABEL[m] || m;
+
+function svgMulti(lines, pts, { height = 240, mode = 'pct' } = {}) {
   const W = 1080;
   const padL = 44; const padR = 14; const padT = 12; const padB = 22;
-  if (!series.length) return '<div class="muted">还没有已结算的数据。</div>';
-  // 一个点连不成线，画出来只有一堆空轴：直说样本不够
-  if (series.length < 2) return `<div class="muted">只有 1 个已结算点，攒到 2 个才画得出曲线（窗口内已结算 ${series.length} 条）。</div>`;
-  const n = series.length;
+  const n = pts.length;
+  if (n < 2) return `<div class="muted">只有 ${n} 个已结算点，攒到 2 个才画得出曲线。</div>`;
+
   const vals = mode === 'hit'
-    ? series.map((s) => s.cumHitRate).filter((v) => v !== null)
-    : series.flatMap((s) => [s.pred, s.actual, s.lo, s.hi]);
-  let min = Math.min(...vals); let max = Math.max(...vals);
-  if (mode === 'hit') { min = 0; max = 100; } else { min = Math.min(min, 0); max = Math.max(max, 0); }
+    ? lines.flatMap((l) => l.values.filter((v) => v !== null))
+    : lines.flatMap((l) => l.values.filter((v) => v !== null));
+  let min = Math.min(...vals, 0); let max = Math.max(...vals, 0);
+  if (mode === 'hit') { min = 0; max = 100; }
   const range = max - min || 1;
   const x = (i) => padL + (i * (W - padL - padR)) / Math.max(1, n - 1);
   const y = (v) => padT + ((max - v) / range) * (height - padT - padB);
 
-  const line = (arr, color, dash = '') => {
-    const pts = arr.map((v, i) => `${x(i)},${y(v)}`).join(' ');
-    return `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.6" ${dash ? `stroke-dasharray="${dash}"` : ''} />`;
+  // 有断点（某模型某时段没预测）就连不上的点分成多段画
+  const seg = (values, color, { dash = '', width = 1.6 } = {}) => {
+    const segs = [];
+    let cur = [];
+    values.forEach((v, i) => {
+      if (v === null) { if (cur.length) segs.push(cur); cur = []; } else cur.push(`${x(i)},${y(v)}`);
+    });
+    if (cur.length) segs.push(cur);
+    return segs.map((c) => `<polyline points="${c.join(' ')}" fill="none" stroke="${color}" stroke-width="${width}" ${dash ? `stroke-dasharray="${dash}"` : ''} />`).join('');
   };
 
-  let marks = '';
-  if (mode === 'pct') {
-    // 80% 区间：画成浅色带，只看最后一根不够，这里用每根的上下沿连线
-    marks = line(series.map((s) => s.hi), '#e6d7c3', '4 3') + line(series.map((s) => s.lo), '#e6d7c3', '4 3');
-  }
   const zero = mode === 'pct' ? `<line x1="${padL}" x2="${W - padR}" y1="${y(0)}" y2="${y(0)}" stroke="#d9cfbe" stroke-width="1" />` : '';
   const fifty = mode === 'hit' ? `<line x1="${padL}" x2="${W - padR}" y1="${y(50)}" y2="${y(50)}" stroke="#d9cfbe" stroke-dasharray="3 3" />` : '';
   const labels = [0, Math.floor(n / 4), Math.floor(n / 2), Math.floor(n * 3 / 4), n - 1].map((i) => {
-    const s = series[i];
-    const t = state.horizon === '1h' ? hourOf(s.ts).slice(5) : dayOf(s.ts).slice(5);
+    const t = state.horizon === '1h' ? hourOf(pts[i]).slice(5) : dayOf(pts[i]).slice(5);
     return `<text x="${x(i)}" y="${height - 6}" font-size="10" fill="#9b9184" text-anchor="middle">${t}</text>`;
   }).join('');
   const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => {
-    const v = mode === 'hit' ? max - f * range : max - f * range;
+    const v = max - f * range;
     return `<text x="${padL - 6}" y="${y(v) + 3}" font-size="10" fill="#9b9184" text-anchor="end">${mode === 'hit' ? Math.round(v) + '%' : v.toFixed(1) + '%'}</text>`;
   }).join('');
 
   const legend = mode === 'hit'
-    ? `<div class="note">累计方向命中率（虚线上方为超过 50%）</div>`
-    : `<div class="note"><span style="color:#8b5e34">实线＝实际</span> · <span style="color:#c05621">虚线＝预测</span> · 浅色带＝80% 区间</div>`;
+    ? `<div class="note">${lines.map((l) => `<span style="color:${l.color}">■ ${l.name}</span>`).join(' · ')} · 虚线上方为超过 50%</div>`
+    : `<div class="note"><span style="color:${ACTUAL}">粗实线＝实际</span> · ${lines.filter((l) => l.name !== '实际').map((l) => `<span style="color:${l.color}">${l.dash ? '虚线' : '细实线'}＝${l.name}</span>`).join(' · ')}</div>`;
 
-  return `${legend}<svg viewBox="0 0 ${W} ${height}" style="width:100%;height:auto">${grid}${zero}${fifty}${marks}`
-    + (mode === 'hit' ? line(series.map((s) => s.cumHitRate ?? 0), '#1f5f9e') : line(series.map((s) => s.actual), '#8b5e34') + line(series.map((s) => s.pred), '#c05621', '5 3'))
-    + `${labels}</svg>`;
+  const body = lines.map((l) => seg(l.values, l.color, { dash: l.dash, width: l.width })).join('');
+  return `${legend}<svg viewBox="0 0 ${W} ${height}" style="width:100%;height:auto">${grid}${zero}${fifty}${body}${labels}</svg>`;
+}
+
+async function fetchSeries(model) {
+  let s = await api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${model}${state.sim ? '&sim=1' : ''}`);
+  let simulated = state.sim;
+  if (!s.length && !state.sim) {
+    s = await api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${model}&sim=1`);
+    simulated = s.length > 0;
+  }
+  return { s, simulated };
 }
 
 async function renderSeries() {
-  let s = await api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${state.model}${state.sim ? '&sim=1' : ''}`);
-  let simulated = state.sim;
-  if (!s.length && !state.sim) {
-    s = await api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${state.model}&sim=1`);
-    simulated = s.length > 0;
-  }
-  const simN = s.filter((x) => x.sim).length;
-  $('fcSeriesNote').textContent = `${s.length} 个点 · 模型 ${state.model}`
-    + (simulated ? ' · 全部为回填模拟，不计入真实账本' : (simN ? ` · 其中 ${simN} 个回填（模拟）` : ''));
-  if (!s.length) {
-    // 还没结算就只留一句空态，别把两张图各自吐一遍"没有数据"
-    $('fcChart').innerHTML = '<div class="muted">还没有已结算的数据。</div>';
+  const ids = state.model === 'compare' ? CHART_MODELS
+    : state.model === 'all' ? MODELS_ALL
+    : [state.model];
+
+  const got = await Promise.all(ids.map(fetchSeries));
+  const anyData = got.some((g) => g.s.length);
+
+  if (!anyData) {
+    $('fcSeriesNote').textContent = '还没有已结算的数据。';
+    $('fcChart').innerHTML = '<div class="muted">还没有已结算的数据。日线第一笔要等明天 UTC 00:10 结算，小时线每整点 :05 结算一次。</div>';
     $('fcChart2').innerHTML = '';
-  } else {
-    $('fcChart').innerHTML = svgChart(s.slice(-120));
-    $('fcChart2').innerHTML = svgChart(s.filter((x) => x.cumHitRate !== null).slice(-120), { height: 90, mode: 'hit' });
+    return;
   }
+
+  // 所有模型共用一个时间轴：ts 并集，缺的补 null（断线处理）
+  const tsSet = new Set();
+  got.forEach((g) => g.s.forEach((p) => tsSet.add(p.ts)));
+  const pts = [...tsSet].sort((a, b) => a - b).slice(-120);
+
+  const lines = got.map((g, k) => {
+    const byTs = new Map(g.s.map((p) => [p.ts, p]));
+    return {
+      name: labelOf(ids[k]),
+      color: COLOR[ids[k]] || '#999',
+      dash: ids[k] === 'ens' ? '5 3' : '',
+      width: ids.length > 4 ? 1.2 : 1.6,
+      values: pts.map((ts) => (byTs.get(ts) ? byTs.get(ts).pred : null)),
+      hit: pts.map((ts) => (byTs.get(ts) ? byTs.get(ts).cumHitRate : null)),
+    };
+  });
+
+  // 实际只有一条：从任意模型取（同一 target 的实际涨幅相同）
+  const actualByTs = new Map();
+  for (const g of got) for (const p of g.s) if (p.actual !== null && !actualByTs.has(p.ts)) actualByTs.set(p.ts, p.actual);
+  if (actualByTs.size) {
+    lines.push({
+      name: '实际', color: ACTUAL, dash: '', width: 2.2,
+      values: pts.map((ts) => (actualByTs.has(ts) ? actualByTs.get(ts) : null)),
+    });
+  }
+
+  const simN = Math.max(...got.map((g) => g.s.filter((x) => x.sim).length));
+  const simulated = got.some((g) => g.simulated);
+  const hitLines = lines.filter((l) => l.name !== '实际' && l.hit.some((v) => v !== null))
+    .map((l) => ({ ...l, values: l.hit, dash: '', width: l.width }));
+
+  $('fcSeriesNote').textContent = `${pts.length} 个时段 · ${lines.length - (actualByTs.size ? 1 : 0)} 条预测`
+    + (simulated ? ' · 全部为回填模拟，不计入真实账本' : (simN ? ` · 其中含 ${simN} 个回填（模拟）` : ''));
+  $('fcChart').innerHTML = svgMulti(lines, pts);
+  $('fcChart2').innerHTML = hitLines.length && pts.length >= 2
+    ? svgMulti(hitLines, pts, { height: 90, mode: 'hit' })
+    : '';
 }
 
 // ---------- 成绩单 ----------
@@ -169,7 +219,7 @@ async function renderStats() {
   const rows = st.models.map((m) => {
     const dim = m.sample === '样本不足';
     return [
-      `${m.model}${dim ? ' <span class="badge cold">样本不足</span>' : ''}`,
+      `${labelOf(m.model)}${dim ? ' <span class="badge cold">样本不足</span>' : ''}`,
       String(m.n),
       m.dirN ? `${fmt(m.hitRate, 1)}%` : '—',
       m.dirN ? `${fmt(m.ciLow, 1)}–${fmt(m.ciHigh, 1)}` : '—',
@@ -188,7 +238,7 @@ async function renderDetail() {
   if (!rows.length) { $('fcDetail').innerHTML = '<div class="muted">没有记录。</div>'; return; }
   $('fcDetail').innerHTML = table(rows.map((r) => [
     state.horizon === '1h' ? hourOf(r.target_ts) : dayOf(r.target_ts),
-    r.model,
+    labelOf(r.model),
     `<span class="${cls(r.pct_pred)}">${signed(r.pct_pred)}</span>`,
     r.actual_pct === null ? '未结算' : `<span class="${cls(r.actual_pct)}">${signed(r.actual_pct)}</span>`,
     r.hit_dir === null || r.hit_dir === undefined ? '—' : r.hit_dir ? '<span class="up">✓</span>' : '<span class="down">✗</span>',
@@ -268,7 +318,9 @@ async function loadAll() {
   loadAll();
 }));
 $('fcWindow').addEventListener('change', (e) => { state.window = Number(e.target.value); loadAll(); });
-$('fcModel').innerHTML = MODELS.map((m) => `<option value="${m}">${m}</option>`).join('');
+$('fcModel').innerHTML = [['compare', '四条对比（统计派/六爻/八字/紫微）'], ['all', '全部 10 条']]
+  .concat(MODELS_ALL.map((m) => [m, `只看 ${labelOf(m)}`]))
+  .map(([v, t]) => `<option value="${v}"${v === state.model ? ' selected' : ''}>${t}</option>`).join('');
 $('fcModel').addEventListener('change', (e) => { state.model = e.target.value; renderSeries(); });
 $('fcOnly').addEventListener('change', renderDetail);
 $('fcSim').addEventListener('change', (e) => { state.sim = e.target.checked; loadAll(); });
@@ -309,12 +361,13 @@ $('fcPush').addEventListener('click', async () => {
   } catch (e) { $('fcHookMsg').textContent = `失败：${e.message}`; }
 });
 
-// 支持 #h=1h 直接进小时面板
+// 支持 #h=1h 直接进小时面板，#sim=1 打开回填视图（截图/自查用）
 const hm = location.hash.match(/h=(1d|1h)/);
 if (hm) {
   state.horizon = hm[1];
   [...document.querySelectorAll('.fc-tabs [data-h]')].forEach((x) => x.classList.toggle('on', x.dataset.h === state.horizon));
 }
+if (/sim=1/.test(location.hash)) { state.sim = true; $('fcSim').checked = true; }
 
 loadAll().catch((e) => { $('fcTick').textContent = `加载失败：${e.message}`; });
 setInterval(() => { loadAll().catch(() => {}); }, 60e3);

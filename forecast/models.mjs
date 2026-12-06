@@ -1,6 +1,10 @@
-// 统计组模型：2 条基线 + 3 条规则 + 1 个逻辑回归 + 1 条组合线。
-// 所有函数都是纯函数：给一串已收线的 K 线，返回预测，不碰数据库、不联网。
-// 统一映射（文档第三节）：p_up = 0.5 + 0.05*score（只有术数组用）；统计组直接出概率。
+// 两条预测路线：
+//   统计组（7 条）：2 条基线 + 3 条规则 + 1 个逻辑回归 + 1 条组合线，只用 K 线。
+//   术数组（3 条）：六爻 / 八字 / 紫微，只用目标时段的 ts 起卦起盘，见 divine.mjs。
+// 所有函数都是纯函数：给同一份输入永远同一份输出，不碰数据库、不联网。
+// 统一映射（文档第三节）：p_up = 0.5 + 0.05*score（术数组用）；统计组直接出概率。
+
+import { divineScore, DIVINE_MODELS } from './divine.mjs';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mean = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
@@ -9,7 +13,9 @@ const sd = (a) => {
   return Math.sqrt(mean(a.map((x) => (x - m) ** 2)) || 0);
 };
 
-export const MODELS = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens'];
+export const STAT_MODELS = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens'];
+// ens 只合统计组：术数组要单独露脸，拌进去就分不清"统计派 vs 占卜派"谁对了
+export const MODELS = [...STAT_MODELS, ...DIVINE_MODELS];
 
 // 单根 K 线的振幅（百分比），ATR 的原料
 const rangePct = (r) => ((r.high - r.low) / r.close) * 100;
@@ -115,7 +121,8 @@ function logitPredict(model, rows, interval) {
 const dirOf = (pct) => (pct >= 0.1 ? 'up' : pct <= -0.1 ? 'down' : 'flat');
 
 // 主入口：rows 是已收线的 K 线（升序，末尾是最近一根），weights 为 ens 的三方权重
-export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 } } = {}) {
+// targetTs 给了才出术数组：起卦必须有目标时刻；回测/单测不传就只算统计组
+export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null } = {}) {
   const atr = atrPct(rows) || 0.1;
   const i = rows.length - 1;
   const r1 = ret(rows, i, 1);
@@ -147,7 +154,24 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
   const pctEns = wl * raw.logit.pct + wm * raw.mom5.pct + wr * raw.meanrev.pct;
   raw.ens = { p: clamp(pEns, 0.35, 0.65), pct: clamp(pctEns, -8, 8), dir: dirOf(pctEns) };
 
-  return MODELS.map((m) => {
+  if (targetTs) {
+    for (const kind of DIVINE_MODELS) {
+      let sc = 0;
+      let detail = '';
+      try {
+        const d = divineScore(kind, targetTs);
+        sc = d.score;
+        detail = d.detail;
+      } catch (e) {
+        detail = `起卦失败：${e.message}`;
+      }
+      const p = clamp(0.5 + 0.05 * sc, 0.35, 0.65);
+      const pct = clamp((p - 0.5) * 2 * atr, -8, 8);
+      raw[kind] = { p, pct, dir: dirOf(pct), divine: { score: round(sc), detail } };
+    }
+  }
+
+  return MODELS.filter((m) => raw[m]).map((m) => {
     const v = raw[m];
     // 区间宽度 0.75×ATR：实测 |涨跌|/ATR 的 80 分位是 0.73（268 个日线样本），
     // 之前拍 1.3 让覆盖率虚高到 92%，等于把区间开成了废话
@@ -159,7 +183,9 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
       dirPred: v.dir,
       lo: round(v.pct - half),
       hi: round(v.pct + half),
-      features: { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false },
+      features: v.divine
+        ? { atr: round(atr), ...v.divine }
+        : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false },
     };
   });
 }
