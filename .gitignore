@@ -1,0 +1,8 @@
+node_modules/
+data/
+data/.cache/
+dist/
+*.log
+.DS_Store
+.idea/
+probe*.mjs

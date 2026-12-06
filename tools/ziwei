@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+self="${BASH_SOURCE[0]}"
+if command -v readlink >/dev/null 2>&1 && readlink -f "$self" >/dev/null 2>&1; then
+  self="$(readlink -f "$self")"
+fi
+exec node "$(cd "$(dirname "$self")" && pwd)/ziwei.mjs" "$@"

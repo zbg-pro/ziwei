@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>紫微斗数 · 本地排盘台</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>紫微斗数</h1>
+    <span class="tag">本地离线 · 盘面 + 八字 + 13 维解读</span>
+  </header>
+
+  <form class="panel" id="form">
+    <div class="field date">
+      <label>出生日期（公历）</label>
+      <input type="date" id="date" value="1990-05-05" min="1900-01-01" max="2100-12-31" required />
+    </div>
+    <div class="field time">
+      <label>出生时间（24 小时制）</label>
+      <input type="time" id="time" value="08:30" required />
+    </div>
+    <div class="field gender">
+      <label>性别</label>
+      <div class="seg" id="gender" data-v="male">
+        <button type="button" class="on" data-g="male">男</button>
+        <button type="button" data-g="female">女</button>
+      </div>
+    </div>
+    <div class="field city">
+      <label>出生地</label>
+      <select id="city" style="height:34px;border:1px solid var(--line);border-radius:9px;padding:0 8px;font-family:inherit;font-size:14px;background:#fff;color:var(--ink)">
+        <option value="">— 选城市 —</option>
+        <option value="113.05">清远 113.05</option>
+        <option value="113.12">佛山 113.12</option>
+        <option value="113.26">广州 113.26</option>
+        <option value="113.39">中山 113.39</option>
+        <option value="114.06">深圳 114.06</option>
+        <option value="113.55">东莞 113.55</option>
+        <option value="113.59">珠海 113.59</option>
+        <option value="113.08">江门 113.08</option>
+        <option value="112.27">肇庆 112.27</option>
+        <option value="110.36">湛江 110.36</option>
+        <option value="114.17">香港 114.17</option>
+        <option value="121.47">上海 121.47</option>
+        <option value="116.41">北京 116.41</option>
+        <option value="104.07">成都 104.07</option>
+        <option value="108.94">西安 108.94</option>
+        <option value="114.30">武汉 114.30</option>
+        <option value="120.15">杭州 120.15</option>
+        <option value="118.09">厦门 118.09</option>
+        <option value="126.53">哈尔滨 126.53</option>
+        <option value="87.62">乌鲁木齐 87.62</option>
+      </select>
+    </div>
+    <div class="field lon">
+      <label>经度（东经 °）</label>
+      <input type="number" id="lon" step="0.01" placeholder="如 113.39" />
+      <div class="lon-hint" id="lonHint">不填＝按东经 120°（北京时间基准）</div>
+    </div>
+    <div class="field wide">
+      <label>口径选项</label>
+      <div class="opts">
+        <label><input type="checkbox" id="trueSolar" checked /> 真太阳时校正</label>
+        <label><input type="checkbox" id="lateZishi" checked /> 晚子时换日</label>
+      </div>
+    </div>
+    <div class="field wide">
+      <label>&nbsp;</label>
+      <button class="go" type="submit">排　盘</button>
+    </div>
+    <div class="err" id="err"></div>
+  </form>
+
+  <div id="out" class="hidden">
+    <section class="summary">
+      <div class="row" id="summaryRow"></div>
+      <div class="notes hidden" id="notes"></div>
+    </section>
+
+    <div class="tabs" id="tabs">
+      <button data-tab="chart" class="on">紫微盘面</button>
+      <button data-tab="bazi">八字</button>
+      <button data-tab="reading">13 维解读</button>
+      <button data-tab="yunxian">运限（大限·流年）</button>
+      <button data-tab="liuyao">六爻占</button>
+      <button data-tab="cezi">测字</button>
+      <button data-tab="hepan">合盘</button>
+      <button type="button" id="printBtn" class="tabs-btn" style="margin-left:auto">打印 / 存 PDF</button>
+      <button data-tab="export">导出 Markdown</button>
+    </div>
+
+    <div id="tab-chart">
+      <div id="plainCard" class="plain-card hidden"></div>
+      <div class="pat-wrap" id="patWrap"></div>
+      <div class="chart-grid" id="grid"></div>
+    </div>
+
+    <div id="tab-bazi" class="hidden">
+      <div id="baziExtra" class="bx-extra"></div>
+      <div class="bazi-cols" id="baziCols"></div>
+      <div class="wxbar" id="wxbar"></div>
+      <div class="dayun">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">
+          <b style="font-size:13px;letter-spacing:1px">大运</b>
+          <span id="yunStart" style="font-size:12px;color:var(--sub)"></span>
+        </div>
+        <div class="list" id="dayunList"></div>
+        <div class="liunian" id="liunian"></div>
+      </div>
+    </div>
+
+    <div id="tab-yunxian" class="hidden">
+      <div class="yx-head">
+        <span style="font-size:12px;color:var(--sub)">看哪一年</span>
+        <input type="number" id="yxYear" min="1900" max="2200" step="1" style="width:96px" />
+        <select id="yxMonth" style="height:34px;min-width:86px;border:1px solid var(--line);border-radius:9px;padding:0 6px;font-family:inherit;font-size:13px;background:#fff">
+        </select>
+        <input type="date" id="yxDay" style="height:34px;border:1px solid var(--line);border-radius:9px;padding:0 8px;font-family:inherit;font-size:13px;background:#fff" />
+        <select id="yxHour" style="height:34px;min-width:92px;border:1px solid var(--line);border-radius:9px;padding:0 6px;font-family:inherit;font-size:13px;background:#fff"></select>
+        <button class="go small" id="yxToday" type="button" style="background:#fff;color:#5a5449;border:1px solid var(--line)">今天</button>
+        <button class="go small" id="yxGo" type="button">重新推演</button>
+        <span id="yxAge" style="font-size:12px;color:var(--sub)"></span>
+      </div>
+      <div class="ai-bar"><button class="ai" id="aiYx" type="button">AI 白话解读（本地 qwen3:8b）</button><span class="ai-hint">约 10–40 秒，纯本地推理</span></div>
+      <div id="aiYxOut"></div>
+      <div id="yxBody"></div>
+      <div class="yx-note" id="yxNote"></div>
+    </div>
+
+    <div id="tab-liuyao" class="hidden">
+      <div class="ly-form">
+        <div class="field wide q"><label>所问之事</label><input id="lyQ" placeholder="例如：这套房现在该不该签" /></div>
+        <div class="field"><label>事项类别（定用神）</label>
+          <select id="lyTopic">
+            <option value="求财">求财 / 收款 / 借出</option>
+            <option value="事业">事业 / 求职 / 升迁</option>
+            <option value="考试">考试 / 申请 / 考证</option>
+            <option value="婚姻男">感情（男问）</option>
+            <option value="婚姻女">感情（女问）</option>
+            <option value="出行">出行 / 搬家 / 行程</option>
+            <option value="文书">文书 / 合同 / 长辈</option>
+            <option value="疾病">疾病 / 身体状况</option>
+            <option value="子女">子女 / 生育 / 下属</option>
+            <option value="合伙">合伙 / 朋友 / 竞争</option>
+            <option value="失物">失物 / 寻人</option>
+            <option value="其他">其他（以世爻为用）</option>
+          </select>
+        </div>
+        <div class="field"><label>起卦时间</label><input type="datetime-local" id="lyTime" /></div>
+        <div class="field wide">
+          <label>起卦方式</label>
+          <div class="seg" id="lyMethod" data-v="time">
+            <button type="button" class="on" data-m="time">时间起卦</button>
+            <button type="button" data-m="manual">手动摇卦</button>
+          </div>
+        </div>
+        <div class="field wide"><label>&nbsp;</label><button class="go" id="lyGo" type="button">起　卦</button></div>
+      </div>
+      <div id="lyManual" class="hidden">
+        <div class="ly-manual-head">按你实际摇出的六次数值填（从初爻到上爻）：6 老阴 · 7 少阳 · 8 少阴 · 9 老阳</div>
+        <div class="ly-manual" id="lyManualRows"></div>
+        <div class="ai-bar"><button class="ai" id="lyCast" type="button">模拟摇卦（三枚铜钱 × 6 次）</button><span class="ai-hint" id="lyCastLog">点一次即摇完六爻，可再摇重来</span></div>
+      </div>
+      <div class="ai-bar"><button class="ai" id="aiLy" type="button">AI 白话解读（本地 qwen3:8b）</button><span class="ai-hint">起卦后可用</span></div>
+      <div id="aiLyOut"></div>
+      <div id="lyOut"></div>
+    </div>
+
+    <div id="tab-cezi" class="hidden">
+      <div class="ly-form">
+        <div class="field wide q"><label>所问之事</label><input id="czQ" placeholder="例如：这封信该不该寄" /></div>
+        <div class="field"><label>所测之字</label><input id="czZi" maxlength="6" placeholder="一两个字" /></div>
+        <div class="field"><label>康熙笔画</label><input id="czStrokes" type="number" min="1" max="64" placeholder="如 5" /></div>
+        <div class="field"><label>起测时刻</label><input type="datetime-local" id="czTime" /></div>
+        <div class="field wide"><label>&nbsp;</label><button class="go" id="czGo" type="button">测　字</button></div>
+      </div>
+      <div class="cz-hint">笔画要按康熙字典算：繁体字形与简体不同，如「发」5 画、「髮」15 画；不确定时就按你心里那个字形的笔画填。</div>
+      <div id="czOut"></div>
+    </div>
+
+    <div id="tab-hepan" class="hidden">
+      <div class="ly-form cp-form">
+        <div class="field"><label>甲方 生日</label><input type="date" id="apD" min="1900-01-01" max="2100-12-31" /></div>
+        <div class="field"><label>时间</label><input type="time" id="apT" value="08:30" /></div>
+        <div class="field gender"><label>性别</label><div class="seg" id="apG" data-v="male"><button type="button" class="on" data-g="male">男</button><button type="button" data-g="female">女</button></div></div>
+        <div class="field"><label>经度</label><input id="apL" placeholder="可留空" /></div>
+        <div class="field"><label>乙方 生日</label><input type="date" id="bpD" min="1900-01-01" max="2100-12-31" /></div>
+        <div class="field"><label>时间</label><input type="time" id="bpT" value="20:00" /></div>
+        <div class="field gender"><label>性别</label><div class="seg" id="bpG" data-v="female"><button type="button" data-g="male">男</button><button type="button" class="on" data-g="female">女</button></div></div>
+        <div class="field"><label>经度</label><input id="bpL" placeholder="可留空" /></div>
+        <div class="field"><label>关系类型</label><select id="cpMode">
+          <option value="love">夫妻 / 伴侣</option>
+          <option value="family">亲子 / 长辈晚辈</option>
+          <option value="partner">合伙 / 同事</option>
+          <option value="work">上下级</option>
+        </select></div>
+        <div class="field wide"><label>&nbsp;</label><button class="go" id="cpGo" type="button">合　盘</button></div>
+      </div>
+      <div class="cp-saved">
+        <select id="cpSaved"></select>
+        <button type="button" id="cpFillA">填到甲方</button>
+        <button type="button" id="cpFillB">填到乙方</button>
+        <button type="button" id="cpClear" class="danger">清空全部</button>
+        <span>排过盘的生辰会自动存到本机浏览器，只在这台电脑上</span>
+      </div>
+      <div id="savedList" class="saved-list"></div>
+      <div id="cpOut"></div>
+    </div>
+
+    <div id="tab-reading" class="hidden">
+      <div class="reading">
+        <div class="dimnav" id="dimnav"></div>
+        <div class="body-card" id="dimBody"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
