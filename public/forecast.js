@@ -1,6 +1,6 @@
 // /forecast 页面渲染。纯手写，不引任何库。
 const $ = (id) => document.getElementById(id);
-const MODELS_ALL = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens', 'liuyao', 'bazi', 'ziwei'];
+const MODELS_ALL = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens', 'liuyao', 'bazi', 'ziwei', 'cezi'];
 
 const state = { horizon: '1d', window: 30, model: 'compare', sim: false };
 
@@ -89,10 +89,10 @@ function table(rows, head) {
 
 // ---------- 曲线 ----------
 // 一条曲线 = 一个模型在窗口内的预测序列；实际只有一条，按 ts 对齐叠上去。
-const CHART_MODELS = ['ens', 'liuyao', 'bazi', 'ziwei'];
-const COLOR = { ens: '#c05621', liuyao: '#1f5f9e', bazi: '#2f7d5a', ziwei: '#8a4f9e' };
+const CHART_MODELS = ['ens', 'liuyao', 'bazi', 'ziwei', 'cezi'];
+const COLOR = { ens: '#c05621', liuyao: '#1f5f9e', bazi: '#2f7d5a', ziwei: '#8a4f9e', cezi: '#0f7b8a' };
 const ACTUAL = '#8b5e34';
-const MODEL_LABEL = { ens: '统计派', liuyao: '六爻', bazi: '八字', ziwei: '紫微' };
+const MODEL_LABEL = { ens: '统计派', liuyao: '六爻', bazi: '八字', ziwei: '紫微', cezi: '测字' };
 const labelOf = (m) => MODEL_LABEL[m] || m;
 
 function svgMulti(lines, pts, { height = 240, mode = 'pct' } = {}) {
@@ -176,7 +176,7 @@ async function renderSeries() {
       name: labelOf(ids[k]),
       color: COLOR[ids[k]] || '#999',
       dash: ids[k] === 'ens' ? '5 3' : '',
-      width: ids.length > 4 ? 1.2 : 1.6,
+      width: ids.length > 3 ? 1.3 : 1.6,
       values: pts.map((ts) => (byTs.get(ts) ? byTs.get(ts).pred : null)),
       hit: pts.map((ts) => (byTs.get(ts) ? byTs.get(ts).cumHitRate : null)),
     };
@@ -318,7 +318,7 @@ async function loadAll() {
   loadAll();
 }));
 $('fcWindow').addEventListener('change', (e) => { state.window = Number(e.target.value); loadAll(); });
-$('fcModel').innerHTML = [['compare', '四条对比（统计派/六爻/八字/紫微）'], ['all', '全部 10 条']]
+$('fcModel').innerHTML = [['compare', '五条对比（统计派/六爻/八字/紫微/测字）'], ['all', `全部 ${MODELS_ALL.length} 条`]]
   .concat(MODELS_ALL.map((m) => [m, `只看 ${labelOf(m)}`]))
   .map(([v, t]) => `<option value="${v}"${v === state.model ? ' selected' : ''}>${t}</option>`).join('');
 $('fcModel').addEventListener('change', (e) => { state.model = e.target.value; renderSeries(); });

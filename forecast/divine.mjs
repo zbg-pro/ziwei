@@ -17,8 +17,8 @@ const WX_KE = { 木: '土', 土: '水', 水: '火', 火: '金', 金: '木' };   
 const ZHI_WX = { 子: '水', 丑: '土', 寅: '木', 卯: '木', 辰: '土', 巳: '火', 午: '火', 未: '土', 申: '金', 酉: '金', 戌: '土', 亥: '水' };
 const GAN_WX = { 甲: '木', 乙: '木', 丙: '火', 丁: '火', 戊: '土', 己: '土', 庚: '金', 辛: '金', 壬: '水', 癸: '水' };
 
-export const DIVINE_MODELS = ['liuyao', 'bazi', 'ziwei'];
-export const DIVINE_LABEL = { liuyao: '六爻', bazi: '八字', ziwei: '紫微' };
+export const DIVINE_MODELS = ['liuyao', 'bazi', 'ziwei', 'cezi'];
+export const DIVINE_LABEL = { liuyao: '六爻', bazi: '八字', ziwei: '紫微', cezi: '测字' };
 
 // ts → 北京时间（UTC+8）年月日时分。起卦一律用东八区，换机器也不会变结果。
 function bj(ts) {
@@ -142,10 +142,62 @@ export function ziweiScore(ts) {
   return { score: clamp(score / 4, -1, 1), detail, raw: { score } };
 }
 
+// ---------- 测字：取「时支」那个字（子丑寅…亥）来测 ----------
+// 机器不能替你造字，但时刻本身带一个字：地支。同一个小时永远测同一个字，
+// 笔画按宋系字形（干支 22 字直取笔画，不做偏旁归并）。
+const ZHI_STROKES = { 子: 3, 丑: 4, 寅: 11, 卯: 5, 辰: 7, 巳: 3, 午: 4, 未: 5, 申: 5, 酉: 7, 戌: 6, 亥: 6 };
+const ZHI_ORDER = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
+const TRIGRAM = {
+  1: ['乾', [1, 1, 1]], 2: ['兑', [1, 1, 0]], 3: ['离', [1, 0, 1]], 4: ['震', [1, 0, 0]],
+  5: ['巽', [0, 1, 1]], 6: ['坎', [0, 1, 0]], 7: ['艮', [0, 0, 1]], 8: ['坤', [0, 0, 0]],
+};
+const WX_OF_TRIGRAM = { 乾: '金', 兑: '金', 离: '火', 震: '木', 巽: '木', 坎: '水', 艮: '土', 坤: '土' };
+
+export function ceziScore(ts) {
+  const p = bj(ts);
+  const lunar = Solar.fromYmdHms(p.y, p.m, p.d, p.h, 0, 0).getLunar();
+  const zhi = lunar.getTimeZhi();
+  const zi = ZHI_ORDER.includes(zhi) ? zhi : '子';
+  const strokes = ZHI_STROKES[zi];
+  const zhiNum = ZHI_ORDER.indexOf(zi) + 1;
+
+  const upN = (strokes % 8) || 8;
+  const lowN = ((strokes + zhiNum) % 8) || 8;
+  const dongNum = ((strokes + zhiNum) % 6) || 6;
+  const [upName, upBits] = TRIGRAM[upN];
+  const [lowName, lowBits] = TRIGRAM[lowN];
+  const bits = [...lowBits, ...upBits]; // 初爻 → 上爻
+  const yaoStr = bits.map((b, i) => (i + 1 === dongNum ? (b ? '9' : '6') : (b ? '7' : '8'))).join('');
+  const pan = decodePan(yaoStr, { year: p.y, month: p.m, day: p.d, hour: p.h, minute: 0 });
+
+  // 动爻在内卦则内卦为用、外卦为体
+  const neiIsYong = dongNum <= 3;
+  const tiName = neiIsYong ? upName : lowName;
+  const yongName = neiIsYong ? lowName : upName;
+  const tiWx = WX_OF_TRIGRAM[tiName];
+  const yongWx = WX_OF_TRIGRAM[yongName];
+  const rel = relWx(tiWx, yongWx);
+  const score = { '用生体': 1, 体克用: 0.6, 比和: 0.4, 体生用: -0.6, 用克体: -1 }[rel] ?? 0;
+
+  const detail = `字「${zi}」${strokes} 画，上${upName}下${lowName}，动第${dongNum}爻，「${pan.benGua.guaName}」之「${pan.zhiGua.guaName}」，`
+    + `体${tiName}${tiWx}、用${yongName}${yongWx}，${rel}`;
+  return { score: clamp(score, -1, 1), detail, raw: { zi, strokes, dongNum, rel } };
+}
+
+function relWx(a, b) {
+  if (a === b) return '比和';
+  if (WX_SHENG[a] === b) return '体生用';
+  if (WX_SHENG[b] === a) return '用生体';
+  if (WX_KE[a] === b) return '体克用';
+  if (WX_KE[b] === a) return '用克体';
+  return '比和';
+}
+
 // 统一入口
 export function divineScore(kind, ts) {
   if (kind === 'liuyao') return liuyaoScore(ts);
   if (kind === 'bazi') return baziScore(ts);
   if (kind === 'ziwei') return ziweiScore(ts);
+  if (kind === 'cezi') return ceziScore(ts);
   return { score: 0, detail: '未知术数' };
 }
