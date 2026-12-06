@@ -92,6 +92,8 @@ function svgChart(series, { height = 230, mode = 'pct' } = {}) {
   const W = 1080;
   const padL = 44; const padR = 14; const padT = 12; const padB = 22;
   if (!series.length) return '<div class="muted">还没有已结算的数据。</div>';
+  // 一个点连不成线，画出来只有一堆空轴：直说样本不够
+  if (series.length < 2) return `<div class="muted">只有 1 个已结算点，攒到 2 个才画得出曲线（窗口内已结算 ${series.length} 条）。</div>`;
   const n = series.length;
   const vals = mode === 'hit'
     ? series.map((s) => s.cumHitRate).filter((v) => v !== null)

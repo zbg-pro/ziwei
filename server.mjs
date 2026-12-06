@@ -1532,6 +1532,13 @@ const server = http.createServer(async (req, res) => {
   send(res, 404, 'not found', 'text/plain');
 });
 
+// 进程级兜底：哪怕某个 tick/请求抛了没人接的错，也别静默退出（退出会带走调度器）
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
+process.on('uncaughtException', (e) => console.error('[uncaughtException]', e));
+process.on('exit', (code) => console.error(`[exit] code=${code} ${new Date().toISOString()}`));
+process.on('SIGTERM', () => console.error('[signal] SIGTERM'));
+process.on('SIGINT', () => console.error('[signal] SIGINT'));
+
 server.listen(PORT, () => {
   const url = `http://localhost:${PORT}`;
   console.log(`紫微斗数本地台 已启动： ${url}`);

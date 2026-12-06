@@ -151,7 +151,8 @@ export class Engine {
     };
     loop();
     this.timer = setInterval(loop, 60e3);
-    this.timer.unref?.();
+    // 不 unref：调度器本身就要把进程钉住。unref 之后一旦监听口出问题，
+    // 事件循环空了 node 会静默退出，看起来像"服务突然没了"，日志里什么都没有
   }
 
   async stop() {
