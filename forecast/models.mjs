@@ -133,21 +133,25 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
     mom: { pct: clamp(0.5 * r1, -8, 8), p: pMom, dir: dirOf(clamp(0.5 * r1, -8, 8)) },
     mom5: { pct: clamp(0.3 * r5, -8, 8), p: pMom5, dir: dirOf(clamp(0.3 * r5, -8, 8)) },
     meanrev: { pct: clamp(-0.5 * z * atr, -8, 8), p: pRev, dir: dirOf(clamp(-0.5 * z * atr, -8, 8)) },
-    logit: { p: logitP, pct: clamp((logitP - 0.5) * 2 * atr, -8, 8), cold: logitP === 0.5 },
+    // 概率统一夹在 [0.35,0.65]：七条线同一把尺子，否则 logit 偶尔喊到 0.85 会把 ens 带跑
+    logit: { p: clamp(logitP, 0.35, 0.65), pct: clamp((clamp(logitP, 0.35, 0.65) - 0.5) * 2 * atr, -8, 8), cold: logitP === 0.5 },
   };
   raw.logit.dir = dirOf(raw.logit.pct);
 
-  const wsum = (weights.logit || 0) + (weights.mom5 || 0) + (weights.meanrev || 0) || 3;
-  const wl = (weights.logit || 1) / wsum;
-  const wm = (weights.mom5 || 1) / wsum;
-  const wr = (weights.meanrev || 1) / wsum;
+  const wRaw = { logit: weights.logit ?? 1, mom5: weights.mom5 ?? 1, meanrev: weights.meanrev ?? 1 };
+  const wsum = wRaw.logit + wRaw.mom5 + wRaw.meanrev || 3;
+  const wl = wRaw.logit / wsum;
+  const wm = wRaw.mom5 / wsum;
+  const wr = wRaw.meanrev / wsum;
   const pEns = wl * raw.logit.p + wm * raw.mom5.p + wr * raw.meanrev.p;
   const pctEns = wl * raw.logit.pct + wm * raw.mom5.pct + wr * raw.meanrev.pct;
   raw.ens = { p: clamp(pEns, 0.35, 0.65), pct: clamp(pctEns, -8, 8), dir: dirOf(pctEns) };
 
   return MODELS.map((m) => {
     const v = raw[m];
-    const half = 1.3 * atr;
+    // 区间宽度 0.75×ATR：实测 |涨跌|/ATR 的 80 分位是 0.73（268 个日线样本），
+    // 之前拍 1.3 让覆盖率虚高到 92%，等于把区间开成了废话
+    const half = 0.75 * atr;
     return {
       model: m,
       pctPred: round(v.pct),

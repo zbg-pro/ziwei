@@ -37,15 +37,18 @@ export function createRoutes(ctx) {
         s.in_interval, s.spread_pct, s.suspicious FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
         WHERE f.horizon='1d' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(day - 86400e3);
       const hour = Math.floor(Date.now() / 3600e3) * 3600e3;
+      // 本小时（正在走的那根）和下一小时都取，页面优先显示本小时
+      const hourCur = q.getForecasts(db, '1h', hour);
       const hourNext = q.getForecasts(db, '1h', hour + 3600e3);
       const hourLast = db.prepare(`SELECT f.model, f.pct_pred, s.actual_pct, s.hit_dir FROM forecasts f
-        LEFT JOIN scores s ON s.forecast_id=f.id WHERE f.horizon='1h' AND f.target_ts=? ORDER BY f.id`).all(hour - 3600e3);
+        LEFT JOIN scores s ON s.forecast_id=f.id WHERE f.horizon='1h' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(hour - 3600e3);
       return json(res, {
         lastTick: e.lastTick,
         candles: { '1d': e.candles['1d'].length, '1h': e.candles['1h'].length },
         todayTarget: day,
         today: today.map((f) => ({ model: f.model, pct: f.pct_pred, pUp: f.p_up, lo: f.lo, hi: f.hi, dir: f.dir_pred, rerun: !!f.rerun })),
         yesterday,
+        hourCur,
         hourNext,
         hourLast,
         webhook: !!q.getSetting(db, 'feishuWebhook', '').trim(),
@@ -89,7 +92,7 @@ export function createRoutes(ctx) {
           const target = Number(b.targetTs) || (h === '1d'
             ? Math.floor(Date.now() / 86400e3) * 86400e3
             : Math.floor(Date.now() / 3600e3) * 3600e3 + 3600e3);
-          return json(res, await e.predict(h, target, { rerun: true }));
+          return json(res, await e.predict(h, target));
         }
         if (action === 'settle') {
           const target = Number(b.targetTs) || (h === '1d'
@@ -137,7 +140,7 @@ export function createRoutes(ctx) {
       } catch { ok = false; }
       if (!ok) return json(res, { error: '备份文件校验失败，已中止恢复', snapshot: snap.file }, 400);
       // 3) 停调度、关连接、覆盖（先写临时文件再 rename）、重开
-      e.stop();
+      await e.stop();
       ctx.getDb().close();
       const tmp = `${ctx.dbFile}.restore`;
       fs.copyFileSync(file, tmp);

@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test": "node forecast/test.mjs",
+    "backtest": "node forecast/backtest.mjs 240"
   },
   "dependencies": {
     "iching-shifa": "^1.8.0",

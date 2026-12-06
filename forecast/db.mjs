@@ -113,7 +113,7 @@ export function saveScore(db, forecastId, s) {
 // 某模型最近 N 条已结算记录的 Brier / 命中，用于组合权重和成绩单
 export function recentScores(db, model, horizon, n = 60) {
   return db.prepare(`SELECT s.* FROM scores s JOIN forecasts f ON f.id = s.forecast_id
-    WHERE f.model=? AND f.horizon=? ORDER BY f.target_ts DESC LIMIT ?`).all(model, horizon, n);
+    WHERE f.model=? AND f.horizon=? AND f.sim=0 ORDER BY f.target_ts DESC LIMIT ?`).all(model, horizon, n);
 }
 
 // ---------- 备份 ----------
@@ -140,12 +140,13 @@ export function listBackups(db, backupsDir) {
     .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
+// 按目录轮转（不看表）：恢复旧库后表里可能没有记录，文件却在，按表删会漏
 export function pruneBackups(db, backupsDir, keep = 10) {
-  const rows = db.prepare('SELECT * FROM backups ORDER BY id DESC').all();
-  const extra = rows.slice(keep);
-  for (const r of extra) {
-    try { fs.unlinkSync(r.file); } catch {}
-    db.prepare('DELETE FROM backups WHERE id=?').run(r.id);
+  const files = listBackups(db, backupsDir);
+  const extra = files.slice(keep);
+  for (const f of extra) {
+    try { fs.unlinkSync(f.file); } catch {}
+    db.prepare('DELETE FROM backups WHERE file=?').run(f.file);
   }
   return extra.length;
 }

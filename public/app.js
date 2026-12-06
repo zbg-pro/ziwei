@@ -498,7 +498,7 @@ $('czGo').addEventListener('click', async () => {
   const zi = $('czZi').value.trim();
   const strokes = $('czStrokes').value;
   if (!zi) { out.innerHTML = '<div class="err" style="margin-top:12px">先写一个要测的字</div>'; return; }
-  if (!strokes) { out.innerHTML = '<div class="err" style="margin-top:12px">填一下康熙笔画数</div>'; return; }
+  if (!strokes) { out.innerHTML = '<div class="err" style="margin-top:12px">填一下宋系笔画数</div>'; return; }
   const dt = new Date(($('czTime').value || '').replace('T', ' '));
   out.innerHTML = '<div class="spin" style="margin-top:16px">测字中…</div>';
   try {

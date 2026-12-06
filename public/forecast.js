@@ -30,9 +30,12 @@ function renderToday(st) {
   const d = state.horizon;
   $('fcSettleTitle').textContent = d === '1h' ? '上一小时结算' : '昨日结算';
   if (d === '1h') {
-    const next = st.hourNext || [];
+    const cur = st.hourCur || [];
+    const next = (cur.length ? cur : st.hourNext) || [];
     const last = st.hourLast || [];
-    $('fcTodayNote').textContent = next.length ? `目标 ${hourOf(next[0].target_ts)} UTC` : '本小时预测未生成';
+    $('fcTodayNote').textContent = next.length
+      ? `${cur.length ? '本小时' : '下一小时'} ${hourOf(next[0].target_ts)} UTC`
+      : '本小时预测未生成';
     $('fcToday').innerHTML = next.length ? table(next.map((r) => [
       r.model,
       `<span class="${cls(r.pct_pred)}">${signed(r.pct_pred)}</span>`,
@@ -134,8 +137,14 @@ async function renderSeries() {
   const s = await api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${state.model}`);
   const simN = s.filter((x) => x.sim).length;
   $('fcSeriesNote').textContent = `${s.length} 个点 · 模型 ${state.model}${simN ? ` · 其中 ${simN} 个回填（模拟）` : ''}`;
-  $('fcChart').innerHTML = svgChart(s.slice(-120));
-  $('fcChart2').innerHTML = svgChart(s.filter((x) => x.cumHitRate !== null).slice(-120), { height: 90, mode: 'hit' });
+  if (!s.length) {
+    // 还没结算就只留一句空态，别把两张图各自吐一遍"没有数据"
+    $('fcChart').innerHTML = '<div class="muted">还没有已结算的数据。</div>';
+    $('fcChart2').innerHTML = '';
+  } else {
+    $('fcChart').innerHTML = svgChart(s.slice(-120));
+    $('fcChart2').innerHTML = svgChart(s.filter((x) => x.cumHitRate !== null).slice(-120), { height: 90, mode: 'hit' });
+  }
 }
 
 // ---------- 成绩单 ----------

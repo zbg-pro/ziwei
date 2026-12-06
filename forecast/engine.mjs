@@ -23,6 +23,7 @@ export class Engine {
     this.dbFile = dbFile;
     this.backupsDir = backupsDir;
     this.timer = null;
+    this.busy = null;   // 正在跑的 tick，恢复前要等它收尾
     this.candles = { '1d': [], '1h': [] };
     this.lastFetch = 0;
     this.lastTick = null;
@@ -52,7 +53,11 @@ export class Engine {
   }
 
   // ---------- 预测 ----------
-  async predict(horizon, targetTs, { rerun = false, sim = false } = {}) {
+  async predict(horizon, targetTs, { sim = false } = {}) {
+    // 补跑不靠调用方传参，按事实判定：目标窗口收盘之后才生成的才算补跑。
+    // 窗口内的迟到（重启、手动补算）虽然晚，但特征只用窗口前的数据，不算污染。
+    const period = horizon === '1h' ? HOUR : DAY;
+    const rerun = Date.now() >= targetTs + period;
     await this.ensureFresh();
     const rows = this.candles[horizon].filter((r) => r.ts < targetTs);
     if (rows.length < 30) {
@@ -87,9 +92,14 @@ export class Engine {
     await this.ensureFresh();
     const pending = q.pendingScores(this.db, horizon, targetTs);
     if (!pending.length) return { ok: true, scored: 0 };
-    const main = this.candles[horizon];
-    const close = main.find((r) => r.ts === targetTs);
-    const prev = main.filter((r) => r.ts < targetTs).at(-1);
+    let main = this.candles[horizon];
+    const pick = () => [main.find((r) => r.ts === targetTs), main.filter((r) => r.ts < targetTs).at(-1)];
+    if (!pick()[0] || !pick()[1]) {
+      // 刚收线、内存里的行情还是 10 分钟前的，强制拉一次再判
+      await this.refresh();
+      main = this.candles[horizon];
+    }
+    const [close, prev] = pick();
     if (!close || !prev) {
       q.logJob(this.db, 'settle', horizon, false, `缺 K 线 target=${iso(targetTs)}`);
       return { ok: false, reason: '目标 K 线还没收线' };
@@ -110,7 +120,8 @@ export class Engine {
         actualGate: g, actualBfx: b, spreadPct: round(spreadPct),
         dirActual, hitDir,
         absErr: round(Math.abs(f.pct_pred - actualPct)),
-        brier: round((f.p_up - (dirActual === 'up' ? 1 : 0)) ** 2, 4),
+        // 平盘日按 0.5 记，不当成跌
+        brier: round((f.p_up - (dirActual === 'up' ? 1 : dirActual === 'down' ? 0 : 0.5)) ** 2, 4),
         inInterval: f.lo <= actualPct && actualPct <= f.hi ? 1 : 0,
         suspicious,
       });
@@ -132,17 +143,21 @@ export class Engine {
   // ---------- 调度 ----------
   start() {
     if (this.timer) return;
-    const loop = async () => {
-      try { await this.tick(); } catch (e) { q.logJob(this.db, 'tick', '', false, e.message); }
+    const loop = () => {
+      if (this.busy) return;                       // 上一轮还没跑完就跳过，避免叠加
+      this.busy = this.tick()
+        .catch((e) => q.logJob(this.db, 'tick', '', false, e.message))
+        .finally(() => { this.busy = null; });
     };
     loop();
     this.timer = setInterval(loop, 60e3);
     this.timer.unref?.();
   }
 
-  stop() {
+  async stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.busy) await this.busy.catch(() => {});   // 等手上这一轮结束再关库
   }
 
   async tick() {
@@ -153,20 +168,32 @@ export class Engine {
 
     // 日线：每日 UTC 01:00 预测当天；00:10 结算前一天
     if (now - day >= HOUR && !q.getForecasts(this.db, '1d', day).length) {
-      await this.predict('1d', day, { rerun: now - day > DAY });
+      await this.predict('1d', day);
     }
     if (now >= day + 10 * 60e3) await this.settle('1d', day - DAY);
 
     // 小时线：每小时 :05 预测下一个完整小时；:05 结算上一个小时
+    // 进程重启常常错开 :05，这里顺手补上"本小时"缺失的那条（标记补跑，成绩单默认不计）
+    if (now - hour >= 5 * 60e3 && !q.getForecasts(this.db, '1h', hour).length) {
+      await this.predict('1h', hour);
+    }
     if (now - hour >= 5 * 60e3 && !q.getForecasts(this.db, '1h', hour + HOUR).length) {
-      await this.predict('1h', hour + HOUR, { rerun: now - hour - 5 * 60e3 > HOUR });
+      await this.predict('1h', hour + HOUR);
     }
     if (now >= hour + 5 * 60e3) await this.settle('1h', hour - HOUR);
 
     // 备份：每日 UTC 03:00 之后一次；推送：01:05 之后一次
     const today = iso(now).slice(0, 10);
-    const bk = this.db.prepare("SELECT id FROM backups WHERE created_at LIKE ? AND kind='auto'").get(`${today}%`);
-    if (!bk && now >= day + 3 * HOUR) this.backup('auto');
+    if (now >= day + 3 * HOUR) {
+      const has = q.listBackups(this.db, this.backupsDir).some((b) => b.kind === 'auto' && iso(b.created_at).slice(0, 10) === today);
+      if (!has) this.backup('auto');
+    }
+    // 1H 行情只留 90 天，防止无限长大（每天做一次就够）
+    if (now >= day + 20 * 60e3 && !q.getSetting(this.db, 'lastClean', '').startsWith(today)) {
+      this.db.prepare('DELETE FROM candles WHERE interval=? AND ts < ?').run('1h', now - 90 * DAY);
+      this.db.prepare("DELETE FROM jobs WHERE finished_at < ?").run(new Date(now - 30 * DAY).toISOString());
+      q.setSetting(this.db, 'lastClean', today);
+    }
 
     const pushed = q.getSetting(this.db, 'lastPush', '');
     if (now >= day + HOUR + 5 * 60e3 && pushed !== today) {
@@ -179,7 +206,6 @@ export class Engine {
     const hook = q.getSetting(this.db, 'feishuWebhook', '').trim();
     if (!hook) return { ok: false, reason: '未配置 Webhook' };
     const today = iso(Date.now()).slice(0, 10);
-    q.setSetting(this.db, 'lastPush', today);
     const text = this.digestText();
     const res = await fetch(hook, {
       method: 'POST',
@@ -189,6 +215,7 @@ export class Engine {
     });
     const body = await res.text().catch(() => '');
     q.logJob(this.db, 'push', '', res.ok, `HTTP ${res.status} ${body.slice(0, 120)}`);
+    if (res.ok) q.setSetting(this.db, 'lastPush', today);   // 失败不记，第二天/下一次 tick 还能重试
     return { ok: res.ok, status: res.status };
   }
 
@@ -197,10 +224,10 @@ export class Engine {
     const day = dayStart(now) - DAY;
     const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred,
       s.actual_pct, s.hit_dir, s.suspicious FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
-      WHERE f.horizon='1d' AND f.target_ts=? ORDER BY f.id`).all(day);
+      WHERE f.horizon='1d' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(day);
     const actual = rows.find((r) => Number.isFinite(r.actual_pct))?.actual_pct;
     const marks = rows.map((r) => `${r.model} ${r.hit_dir === null ? '·' : r.hit_dir ? '✓' : '✗'}`).join(' ');
-    const today = this.db.prepare(`SELECT model, pct_pred, p_up FROM forecasts WHERE horizon='1d' AND target_ts=? ORDER BY id`)
+    const today = this.db.prepare(`SELECT model, pct_pred, p_up FROM forecasts WHERE horizon='1d' AND target_ts=? AND sim=0 ORDER BY id`)
       .all(day + DAY);
     const t = today.map((r) => `${r.model} ${r.pct_pred > 0 ? '+' : ''}${r.pct_pred}% p=${r.p_up}`).join('\n');
     return [

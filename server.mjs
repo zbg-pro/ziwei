@@ -1198,7 +1198,7 @@ function buildCezi(body) {
   const blocks = [];
   blocks.push({
     title: '字象', body: [
-      `字「${zi}」按 ${strokes} 画计（须用康熙笔画，简繁不同则笔画不同）。`,
+      `字「${zi}」按 ${strokes} 画计（宋系字形，简繁不同则笔画不同）。`,
       `以笔画数 ${strokes} 起上卦，加时支${zhi}（第 ${zhiNum} 位）起下卦：上${waiName}、下${neiName}，动第${dongNum}爻。`,
       `笔画尾数 ${strokes % 10} 属 ${WX_BY_NUM[strokes % 10]}，字气归此。`,
     ],
@@ -1232,7 +1232,7 @@ function buildCezi(body) {
     tiYong: { ti: `${tiName}${tiWx}`, yong: `${yongName}${yongWx}`, rel: relInfo[1] },
     time: { gz: [pan.ganZhiYear.gz, pan.ganZhiMonth.gz, pan.ganZhiDay.gz, pan.ganZhiHour.gz], lunar: pan.lunarDate },
     blocks,
-    note: '字占按梅花一脉的简化法：笔画起上下卦、加时支定动爻、以体用生克断吉凶。笔画须用康熙字典，简繁不同结果不同；同一字不同时辰会得不同卦。',
+    note: '字占按梅花一脉的简化法：笔画起上下卦、加时支定动爻、以体用生克断吉凶。笔画按宋系字形计（不作偏旁归并），简繁不同结果不同；同一字不同时辰会得不同卦。',
   };
 }
 
