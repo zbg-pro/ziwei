@@ -95,9 +95,11 @@ const ACTUAL = '#8b5e34';
 const MODEL_LABEL = { ens: '统计派', liuyao: '六爻', bazi: '八字', ziwei: '紫微', cezi: '测字' };
 const labelOf = (m) => MODEL_LABEL[m] || m;
 
+const GEO = { W: 1080, padL: 44, padR: 14 };
+
 function svgMulti(lines, pts, { height = 240, mode = 'pct' } = {}) {
-  const W = 1080;
-  const padL = 44; const padR = 14; const padT = 12; const padB = 22;
+  const W = GEO.W;
+  const padL = GEO.padL; const padR = GEO.padR; const padT = 12; const padB = 22;
   const n = pts.length;
   if (n < 2) return `<div class="muted">只有 ${n} 个已结算点，攒到 2 个才画得出曲线。</div>`;
 
@@ -138,6 +140,62 @@ function svgMulti(lines, pts, { height = 240, mode = 'pct' } = {}) {
 
   const body = lines.map((l) => seg(l.values, l.color, { dash: l.dash, width: l.width })).join('');
   return `${legend}<svg viewBox="0 0 ${W} ${height}" style="width:100%;height:auto">${grid}${zero}${fifty}${body}${labels}</svg>`;
+}
+
+// 鼠标悬停：定位到最近的时段，把每条线的数值摊开
+function attachHover(host, lines, pts, fmtValue) {
+  if (!host) return;
+  const svg = host.querySelector('svg');
+  if (!svg || pts.length < 2) return;
+  host.style.position = 'relative';
+  let tip = host.querySelector('.fc-tip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.className = 'fc-tip';
+    tip.style.cssText = 'position:absolute;display:none;z-index:5;pointer-events:none;'
+      + 'background:#fffdf8;border:1px solid #e6d8bd;border-radius:8px;padding:8px 10px;'
+      + 'font-size:12px;line-height:1.7;box-shadow:0 2px 10px rgba(0,0,0,.08);white-space:nowrap';
+    host.appendChild(tip);
+  }
+  const n = pts.length;
+  const step = (GEO.W - GEO.padL - GEO.padR) / Math.max(1, n - 1);
+
+  // 竖线指示当前时段，免得只看数字不知道对的是哪一点
+  const vbH = Number((svg.getAttribute('viewBox') || '').split(' ')[3]) || 240;
+  const guide = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  guide.setAttribute('stroke', '#b9a68a');
+  guide.setAttribute('stroke-width', '1');
+  guide.setAttribute('stroke-dasharray', '3 3');
+  guide.setAttribute('y1', 12);
+  guide.setAttribute('y2', vbH - 22);
+  guide.style.display = 'none';
+  svg.appendChild(guide);
+
+  const idxAt = (clientX) => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((clientX - r.left) / r.width) * GEO.W;
+    const i = Math.round((vx - GEO.padL) / step);
+    return { i: Math.max(0, Math.min(n - 1, i)), r };
+  };
+  svg.addEventListener('mousemove', (e) => {
+    const { i, r } = idxAt(e.clientX);
+    const t = state.horizon === '1h' ? hourOf(pts[i]) : dayOf(pts[i]);
+    const rows = lines.map((l) => {
+      const v = l.values[i];
+      return `<div><span style="color:${l.color}">■</span> ${l.name} ${v === null || v === undefined ? '—' : fmtValue(v)}</div>`;
+    }).join('');
+    tip.innerHTML = `<div style="color:#8a7d6a;margin-bottom:2px">${t} UTC</div>${rows}`;
+    tip.style.display = 'block';
+    const gx = GEO.padL + i * step;
+    guide.setAttribute('x1', gx);
+    guide.setAttribute('x2', gx);
+    guide.style.display = '';
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    tip.style.left = `${Math.min(x + 14, r.width - 170)}px`;
+    tip.style.top = `${Math.max(0, y - 10)}px`;
+  });
+  svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; guide.style.display = 'none'; });
 }
 
 async function fetchSeries(model) {
@@ -203,6 +261,8 @@ async function renderSeries() {
   $('fcChart2').innerHTML = hitLines.length && pts.length >= 2
     ? svgMulti(hitLines, pts, { height: 90, mode: 'hit' })
     : '';
+  attachHover($('fcChart'), lines, pts, (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`);
+  if (hitLines.length) attachHover($('fcChart2'), hitLines, pts, (v) => `${v.toFixed(1)}%`);
 }
 
 // ---------- 成绩单 ----------
