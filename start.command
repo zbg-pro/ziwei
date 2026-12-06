@@ -24,5 +24,29 @@ else
   echo "端口 $PORT 空闲"
 fi
 
+# 选一个支持 node:sqlite 的 Node（≥ 22.5）。PATH 里是旧版也行，会自动挑新版
+pick_node() {
+  for c in "$(command -v node 2>/dev/null)" /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.nvm/versions/node"/*/bin/node; do
+    [ -x "$c" ] || continue
+    v="$("$c" -p 'process.versions.node' 2>/dev/null)" || continue
+    major="${v%%.*}"; minor="$(echo "$v" | cut -d. -f2)"
+    if [ "$major" -gt 22 ] || { [ "$major" -eq 22 ] && [ "$minor" -ge 5 ]; }; then
+      echo "$c"; return 0
+    fi
+  done
+  return 1
+}
+if ! NODE_BIN="$(pick_node)"; then
+  echo "找到的 Node 都太旧（需要 ≥ 22.5，因为预测台用 node:sqlite）："
+  for c in "$(command -v node 2>/dev/null)" /opt/homebrew/bin/node /usr/local/bin/node; do
+    [ -x "$c" ] && echo "  $c → $("$c" -v 2>/dev/null)"
+  done
+  echo "装法：brew install node   或   curl -fsSL https://fnm.vercel.app/install | bash && fnm install 24"
+  echo "（排盘/八字/六爻/测字在旧版 Node 上也能跑，只是预测台会关掉）"
+  exit 1
+fi
+NODE_V="$("$NODE_BIN" -v)"
+echo "Node $NODE_V（$NODE_BIN）"
+
 echo "启动服务：http://localhost:$PORT （Ctrl+C 停止）"
-exec node server.mjs
+exec "$NODE_BIN" server.mjs

@@ -6,9 +6,6 @@ import { fileURLToPath } from 'node:url';
 import { astro } from 'iztro';
 import lunarPkg from 'lunar-javascript';
 import { decodePan, timeQiGua } from 'iching-shifa';
-import * as fcdb from './forecast/db.mjs';
-import { Engine } from './forecast/engine.mjs';
-import { createRoutes as createForecastRoutes } from './forecast/routes.mjs';
 
 const { Solar } = lunarPkg;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1425,18 +1422,42 @@ async function handleAi(body) {
 }
 
 /* ---------- BTC 预测验证台（独立模块，不改动上面任何逻辑） ---------- */
+// 预测台依赖 node:sqlite，只有 Node ≥ 22.5 才有。版本不够就只关掉预测台，
+// 排盘/八字/六爻/测字照常可用，不要整个服务起不来。
+const NODE_MIN = 22.5;
+const nodeOk = () => {
+  const [a, b] = process.versions.node.split('.').map(Number);
+  return a > 22 || (a === 22 && b >= 5);
+};
+let fcdb = null; let Engine = null; let createForecastRoutes = null;
+if (nodeOk()) {
+  try {
+    fcdb = await import('./forecast/db.mjs');
+    ({ Engine } = await import('./forecast/engine.mjs'));
+    ({ createRoutes: createForecastRoutes } = await import('./forecast/routes.mjs'));
+  } catch (e) {
+    console.log(`⚠ 预测台模块加载失败：${e.message}`);
+    fcdb = null; Engine = null; createForecastRoutes = null;
+  }
+} else {
+  console.log(`⚠ 当前 Node ${process.versions.node} 没有 node:sqlite（需要 ≥ ${NODE_MIN}）`);
+  console.log('  预测台已关闭；排盘/八字/六爻/测字不受影响。升级 Node 后重启即可启用预测台。');
+}
+
 const FC_DATA = path.join(HERE, 'data');
 const FC_DB_FILE = path.join(FC_DATA, 'forecast.db');
 const FC_BAK_DIR = path.join(FC_DATA, 'backups');
 let fcDb = null;
 let fcEngine = null;
-try {
-  fcDb = fcdb.openDb(FC_DB_FILE);
-  fcEngine = new Engine(fcDb, FC_DB_FILE, FC_BAK_DIR);
-} catch (e) {
-  console.log(`⚠ 预测库初始化失败（不影响排盘）：${e.message}`);
+if (fcdb && Engine) {
+  try {
+    fcDb = fcdb.openDb(FC_DB_FILE);
+    fcEngine = new Engine(fcDb, FC_DB_FILE, FC_BAK_DIR);
+  } catch (e) {
+    console.log(`⚠ 预测库初始化失败（不影响排盘）：${e.message}`);
+  }
 }
-const fcRoutes = createForecastRoutes({
+const fcRoutes = createForecastRoutes ? createForecastRoutes({
   getEngine: () => fcEngine,
   getDb: () => fcDb,
   dbFile: FC_DB_FILE,
@@ -1445,13 +1466,13 @@ const fcRoutes = createForecastRoutes({
     fcDb = fcdb.openDb(FC_DB_FILE);
     fcEngine = new Engine(fcDb, FC_DB_FILE, FC_BAK_DIR);
   },
-});
+}) : null;
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/fc/')) {
-    if (!fcEngine) {
-      send(res, 503, JSON.stringify({ error: '预测库不可用' }), 'application/json; charset=utf-8');
+    if (!fcEngine || !fcRoutes) {
+      send(res, 503, JSON.stringify({ error: `预测台不可用：需要 Node ≥ 22.5（当前 ${process.versions.node}）` }), 'application/json; charset=utf-8');
       return;
     }
     return fcRoutes(req, res, url);

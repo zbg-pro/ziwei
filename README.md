@@ -20,6 +20,17 @@
 - [常见问题](#常见问题)
 - [许可与致谢](#许可与致谢)
 
+## 环境要求
+
+| 依赖 | 要求 | 说明 |
+|---|---|---|
+| **Node.js** | **≥ 22.5** | 预测台用内置 `node:sqlite`；低于 22.5 时预测台自动关闭，排盘/八字/六爻/测字照常可用 |
+| zstd | 可选 | 只影响 13 维原文解读；`brew install zstd` / `apt install zstd`，Windows 把 `zstd.exe` 放根目录 |
+| 数据 | 166MB（77 个年度） | `tools/update-data.sh` 拉取，缺它只影响原文解读 |
+
+`start.sh` / `start.command` 会自动在 PATH、Homebrew、nvm 里挑一个合格版本，不必手动切。
+报 `ERR_UNKNOWN_BUILTIN_MODULE: node:sqlite` 就是 Node 太旧，装 22.5 以上再启动即可。
+
 ## 快速开始
 
 **系统要求**

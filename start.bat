@@ -12,9 +12,25 @@ timeout /t 1 >nul
 
 where node >nul 2>&1
 if errorlevel 1 (
-  echo 没找到 node。请先装 Node.js 18+：https://nodejs.org
+  echo 没找到 node。请先装 Node.js 22.5 以上：https://nodejs.org  ^(或 winget install OpenJS.NodeJS^)
   pause
   exit /b 1
+)
+
+rem 预测台用 node:sqlite，要 Node >= 22.5；旧版只关预测台，排盘仍可用
+set NODE_MAJOR=0
+set NODE_MINOR=0
+for /f "tokens=1,2 delims=." %%a in ('node -p "process.versions.node"') do (
+  set NODE_MAJOR=%%a
+  set NODE_MINOR=%%b
+)
+if %NODE_MAJOR% LSS 22 (
+  echo ⚠ 当前 Node 版本过低（需要 22.5 以上），预测台会关闭；排盘/八字/六爻/测字仍可用。
+  echo   升级：winget install OpenJS.NodeJS  或去 https://nodejs.org 装 LTS
+)
+if %NODE_MAJOR% EQU 22 if %NODE_MINOR% LSS 5 (
+  echo ⚠ 当前 Node 版本过低（需要 22.5 以上），预测台会关闭；排盘/八字/六爻/测字仍可用。
+  echo   升级：winget install OpenJS.NodeJS  或去 https://nodejs.org 装 LTS
 )
 
 where zstd >nul 2>&1
