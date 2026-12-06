@@ -19,6 +19,7 @@ const cases = [
     body: { zi: '发', strokes: 5, y: 2026, m: 12, d: 6, h: 10, mi: 20 },
     expect: ['卦', '体'] },
   { name: '预测状态', method: 'GET', path: '/api/fc/status', expect: ['today', 'dbBytes'] },
+  { name: '运行健康', method: 'GET', path: '/api/fc/health', expect: ['jobs24', 'candles', 'pending'] },
   { name: '预测成绩单', method: 'GET', path: '/api/fc/stats?horizon=1d&window=30', expect: ['models'] },
   { name: '预测曲线', method: 'GET', path: '/api/fc/series?horizon=1h&window=7&model=ens', expect: ['['] },
   { name: '备份列表', method: 'GET', path: '/api/fc/backups', expect: ['['] },

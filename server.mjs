@@ -1557,8 +1557,23 @@ const server = http.createServer(async (req, res) => {
 process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e));
 process.on('uncaughtException', (e) => console.error('[uncaughtException]', e));
 process.on('exit', (code) => console.error(`[exit] code=${code} ${new Date().toISOString()}`));
-process.on('SIGTERM', () => console.error('[signal] SIGTERM'));
-process.on('SIGINT', () => console.error('[signal] SIGINT'));
+// 注意：一旦挂了 SIGTERM/SIGINT 监听，node 的默认终止行为就没了，
+// 必须自己 exit，否则 kill 会"打不死"这个进程（刚踩过）
+const bye = (sig) => {
+  console.error(`[signal] ${sig} ${new Date().toISOString()}`);
+  try { fcEngine?.stop(); } catch {}
+  process.exit(0);
+};
+process.on('SIGTERM', () => bye('SIGTERM'));
+process.on('SIGINT', () => bye('SIGINT'));
+
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') {
+    console.error(`端口 ${PORT} 已被占用：先跑 ./start.sh（会自动结束旧进程），或 PORT=8788 node server.mjs`);
+    process.exit(1);
+  }
+  console.error('[server error]', e);
+});
 
 server.listen(PORT, () => {
   const url = `http://localhost:${PORT}`;

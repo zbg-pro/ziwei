@@ -95,8 +95,9 @@ export class Engine {
     let main = this.candles[horizon];
     const pick = () => [main.find((r) => r.ts === targetTs), main.filter((r) => r.ts < targetTs).at(-1)];
     if (!pick()[0] || !pick()[1]) {
-      // 刚收线、内存里的行情还是 10 分钟前的，强制拉一次再判
-      await this.refresh();
+      // 刚收线、内存里的行情还是 10 分钟前的，强制拉一次再判。
+      // 但补结算会连着结多个小时，1 分钟内只拉一次，别把接口打成筛子
+      if (Date.now() - this.lastFetch > 55e3) await this.refresh();
       main = this.candles[horizon];
     }
     const [close, prev] = pick();
@@ -182,6 +183,14 @@ export class Engine {
       await this.predict('1h', hour + HOUR);
     }
     if (now >= hour + 5 * 60e3) await this.settle('1h', hour - HOUR);
+
+    // 补结算：睡觉/重启/关机期间漏结算的账，能补就补（1h 回看 48 小时，1d 回看 7 天）
+    for (const t of q.pendingTargets(this.db, '1h', now - 48 * HOUR).map((x) => x.target_ts).slice(-24)) {
+      if (t + HOUR <= now) await this.settle('1h', t);
+    }
+    for (const t of q.pendingTargets(this.db, '1d', now - 7 * DAY).map((x) => x.target_ts).slice(-7)) {
+      if (t + DAY <= now) await this.settle('1d', t);
+    }
 
     // 备份：每日 UTC 03:00 之后一次；推送：01:05 之后一次
     const today = iso(now).slice(0, 10);

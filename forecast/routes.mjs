@@ -58,6 +58,36 @@ export function createRoutes(ctx) {
       });
     }
 
+    if (p === '/api/fc/health') {
+      const now = Date.now();
+      const candles = db.prepare(`SELECT exchange, interval, COUNT(*) n, MAX(ts) last FROM candles
+        GROUP BY exchange, interval ORDER BY interval, exchange`).all();
+      const jobs = db.prepare(`SELECT name, horizon, ok, COUNT(*) n FROM jobs
+        WHERE finished_at > ? GROUP BY name, horizon, ok ORDER BY name`).all(new Date(now - 86400e3).toISOString());
+      const pending1h = q.pendingTargets(db, '1h', now - 48 * 3600e3).length;
+      const pending1d = q.pendingTargets(db, '1d', now - 7 * 86400e3).length;
+      const hour = Math.floor(now / 3600e3) * 3600e3;
+      const day = Math.floor(now / 86400e3) * 86400e3;
+      return json(res, {
+        now, node: process.versions.node, uptime: Math.round(process.uptime()),
+        lastTick: e.lastTick,
+        tickAgoSec: e.lastTick ? Math.round((now - Date.parse(e.lastTick)) / 1000) : null,
+        dbBytes: fs.existsSync(ctx.dbFile) ? fs.statSync(ctx.dbFile).size : 0,
+        forecasts: {
+          real: db.prepare('SELECT COUNT(*) n FROM forecasts WHERE sim=0').get().n,
+          sim: db.prepare('SELECT COUNT(*) n FROM forecasts WHERE sim=1').get().n,
+          scored: db.prepare('SELECT COUNT(*) n FROM scores').get().n,
+        },
+        pending: { '1h': pending1h, '1d': pending1d },
+        candles: candles.map((c) => ({ ...c, last: Number(c.last), ageMin: Math.round((now - Number(c.last)) / 60e3) })),
+        jobs24: jobs,
+        due: {
+          hourSettle: new Date(hour + 65 * 60e3).toISOString(),   // 下一个整点 +05 分
+          daySettle: new Date(day + 86400e3 + 10 * 60e3).toISOString(), // 明天 00:10 UTC
+        },
+      });
+    }
+
     if (p === '/api/fc/series') {
       const h = horizonOf(url.searchParams.get('horizon'));
       return json(res, e.series(h, windowOf(url.searchParams.get('window')), url.searchParams.get('model') || 'ens'));

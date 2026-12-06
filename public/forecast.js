@@ -216,12 +216,38 @@ async function renderBackups() {
   }));
 }
 
+// ---------- 运行 ----------
+function fmtDur(sec) {
+  if (sec == null) return '—';
+  const h = Math.floor(sec / 3600); const m = Math.floor((sec % 3600) / 60);
+  return h ? `${h} 小时 ${m} 分` : `${m} 分`;
+}
+
+async function renderHealth() {
+  const h = await api('/api/fc/health');
+  const tick = h.tickAgoSec == null ? '未运行'
+    : h.tickAgoSec < 90 ? `${h.tickAgoSec} 秒前` : `⚠ ${Math.round(h.tickAgoSec / 60)} 分钟前`;
+  $('fcHealthNote').textContent = `Node ${h.node} · 已运行 ${fmtDur(h.uptime)} · 待结算 1h ${h.pending['1h']} / 1d ${h.pending['1d']}`;
+
+  const rows = h.candles.map((c) => [c.exchange, c.interval, String(c.n), c.last ? new Date(c.last).toLocaleString('zh-CN') : '—', `${c.ageMin} 分钟前`]);
+  const jobRows = h.jobs24.map((j) => [`${j.name}${j.horizon ? ' ' + j.horizon : ''}`, j.ok ? '成功' : '失败', String(j.n)]);
+  const due = `下一个小时结算 ${new Date(h.due.hourSettle).toLocaleTimeString('zh-CN')} · 日线结算 ${new Date(h.due.daySettle).toLocaleString('zh-CN')}`;
+
+  $('fcHealth').innerHTML =
+    `<div class="note" style="margin-bottom:8px">调度心跳：${tick}　·　${due}</div>`
+    + `<div style="font-weight:600;margin:6px 0 4px">行情</div>`
+    + table(rows, ['交易所', '周期', '根数', '最后一根', '距今'])
+    + `<div style="font-weight:600;margin:12px 0 4px">近 24 小时任务</div>`
+    + (jobRows.length ? table(jobRows, ['任务', '结果', '次数']) : '<div class="muted">没有任务记录</div>')
+    + `<div class="note" style="margin-top:8px">库 ${Math.round(h.dbBytes / 1024)}KB · 真实预测 ${h.forecasts.real} 条 · 已结算 ${h.forecasts.scored} 条 · 回填 ${h.forecasts.sim} 条（不计成绩）</div>`;
+}
+
 // ---------- 总加载 ----------
 async function loadAll() {
   const st = await api('/api/fc/status');
   $('fcTick').textContent = `调度器最近一次运行：${st.lastTick ? new Date(st.lastTick).toLocaleTimeString('zh-CN') : '未运行'} · 行情 ${st.candles['1d']}/${st.candles['1h']} 根 · 库 ${Math.round(st.dbBytes / 1024)}KB`;
   renderToday(st);
-  await Promise.all([renderSeries(), renderStats(), renderDetail(), renderBackups()]);
+  await Promise.all([renderSeries(), renderStats(), renderDetail(), renderBackups(), renderHealth()]);
   const cfg = await api('/api/fc/settings');
   $('fcHookMsg').textContent = cfg.configured ? '已配置' : '未配置';
 }

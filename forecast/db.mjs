@@ -100,6 +100,13 @@ export function pendingScores(db, horizon, targetTs) {
     WHERE f.horizon=? AND f.target_ts=? AND s.forecast_id IS NULL`).all(horizon, targetTs);
 }
 
+// 还没结算的目标时刻列表（用于停机后的补结算：漏掉的账要能补回来）
+export function pendingTargets(db, horizon, sinceTs) {
+  return db.prepare(`SELECT f.target_ts, COUNT(*) n FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
+    WHERE f.horizon=? AND f.target_ts>=? AND s.forecast_id IS NULL
+    GROUP BY f.target_ts ORDER BY f.target_ts`).all(horizon, sinceTs);
+}
+
 export function saveScore(db, forecastId, s) {
   db.prepare(`INSERT OR IGNORE INTO scores
     (forecast_id, actual_pct, actual_close, actual_gate, actual_bfx, spread_pct,
