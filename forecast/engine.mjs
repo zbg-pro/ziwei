@@ -43,7 +43,9 @@ export class Engine {
           q.logJob(this.db, 'fetch', interval, false, `${ex}: ${e.message}`);
         }
       }
-      this.candles[interval] = q.getCandles(this.db, 'binance', SYMBOLS.binance, interval, limit);
+      // 主源这次没拉到也不能让内存空着：老数据至少还能预测，别把整点那一笔丢掉
+      const fresh = q.getCandles(this.db, 'binance', SYMBOLS.binance, interval, limit);
+      if (all.binance?.length || !this.candles[interval].length) this.candles[interval] = fresh;
     }
     this.lastFetch = Date.now();
   }
@@ -212,20 +214,39 @@ export class Engine {
   }
 
   // ---------- 飞书推送 ----------
-  async pushDaily() {
+  async pushDaily(force = false) {
     const hook = q.getSetting(this.db, 'feishuWebhook', '').trim();
     if (!hook) return { ok: false, reason: '未配置 Webhook' };
     const today = iso(Date.now()).slice(0, 10);
+    // 失败别每分钟重打：同一天最多试 6 次，每次间隔 30 分钟（手动按钮不受限）
+    if (!force) {
+      let st = {};
+      try { st = JSON.parse(q.getSetting(this.db, 'pushState', '{}') || '{}'); } catch {}
+      if (st.day !== today) st = { day: today, attempts: 0, lastAt: 0 };
+      if (st.attempts >= 6) return { ok: false, reason: '今日推送已失败 6 次，明天再试' };
+      if (Date.now() - (st.lastAt || 0) < 30 * 60e3) return { ok: false, reason: '失败退避中（30 分钟一次）' };
+      q.setSetting(this.db, 'pushState', JSON.stringify({ ...st, attempts: st.attempts + 1, lastAt: Date.now() }));
+    }
     const text = this.digestText();
-    const res = await fetch(hook, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ msg_type: 'text', content: { text } }),
-      signal: AbortSignal.timeout(12000),
-    });
+    // 网络错误要自己接住：否则异常会冒到 tick 层，日志里只剩"tick 失败"，看不出是推送挂了
+    let res;
+    try {
+      res = await fetch(hook, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ msg_type: 'text', content: { text } }),
+        signal: AbortSignal.timeout(12000),
+      });
+    } catch (e) {
+      q.logJob(this.db, 'push', '', false, `网络错误：${e.message}`);
+      return { ok: false, reason: `网络错误：${e.message}` };
+    }
     const body = await res.text().catch(() => '');
     q.logJob(this.db, 'push', '', res.ok, `HTTP ${res.status} ${body.slice(0, 120)}`);
-    if (res.ok) q.setSetting(this.db, 'lastPush', today);   // 失败不记，第二天/下一次 tick 还能重试
+    if (res.ok) {
+      q.setSetting(this.db, 'lastPush', today);
+      q.setSetting(this.db, 'pushState', JSON.stringify({ day: today, attempts: 0, lastAt: 0 }));
+    }
     return { ok: res.ok, status: res.status };
   }
 
@@ -245,7 +266,7 @@ export class Engine {
       `实际：${Number.isFinite(actual) ? `${actual > 0 ? '+' : ''}${actual}%` : '未结算'}`,
       `命中：${marks}`,
       today.length ? `今日预测：\n${t}` : '今日预测未生成',
-      '详情：http://localhost:8787/#/forecast',
+      `详情：http://localhost:${process.env.PORT || 8787}/forecast`,
     ].join('\n');
   }
 

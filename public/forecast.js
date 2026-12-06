@@ -136,9 +136,15 @@ function svgChart(series, { height = 230, mode = 'pct' } = {}) {
 }
 
 async function renderSeries() {
-  const s = await api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${state.model}`);
+  let s = await api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${state.model}${state.sim ? '&sim=1' : ''}`);
+  let simulated = state.sim;
+  if (!s.length && !state.sim) {
+    s = await api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${state.model}&sim=1`);
+    simulated = s.length > 0;
+  }
   const simN = s.filter((x) => x.sim).length;
-  $('fcSeriesNote').textContent = `${s.length} 个点 · 模型 ${state.model}${simN ? ` · 其中 ${simN} 个回填（模拟）` : ''}`;
+  $('fcSeriesNote').textContent = `${s.length} 个点 · 模型 ${state.model}`
+    + (simulated ? ' · 全部为回填模拟，不计入真实账本' : (simN ? ` · 其中 ${simN} 个回填（模拟）` : ''));
   if (!s.length) {
     // 还没结算就只留一句空态，别把两张图各自吐一遍"没有数据"
     $('fcChart').innerHTML = '<div class="muted">还没有已结算的数据。</div>';
@@ -210,7 +216,8 @@ async function renderBackups() {
     if (!confirm(`用备份 ${name} 覆盖当前数据库？\n\n会先自动给现状拍一张 pre-restore 快照，恢复失败可回退。`)) return;
     try {
       const r = await api('/api/fc/restore', { file: el.dataset.rs });
-      alert(`已恢复。快照：${r.snapshot.split('/').pop()}`);
+      const d = r.before && r.after ? `\n预测 ${r.before.forecasts}→${r.after.forecasts} 条，成绩 ${r.before.scores}→${r.after.scores} 条` : '';
+      alert(`已恢复。${d}\n快照（可回退）：${r.snapshot.split('/').pop()}`);
       await loadAll();
     } catch (e) { alert(`恢复失败：${e.message}`); }
   }));
@@ -227,7 +234,9 @@ async function renderHealth() {
   const h = await api('/api/fc/health');
   const tick = h.tickAgoSec == null ? '未运行'
     : h.tickAgoSec < 90 ? `${h.tickAgoSec} 秒前` : `⚠ ${Math.round(h.tickAgoSec / 60)} 分钟前`;
-  $('fcHealthNote').textContent = `Node ${h.node} · 已运行 ${fmtDur(h.uptime)} · 待结算 1h ${h.pending['1h']} / 1d ${h.pending['1d']}`;
+  const od = h.overdue || {};
+  const odTxt = (od['1h'] || od['1d']) ? ` · 到期未结 1h ${od['1h']} / 1d ${od['1d']}` : ' · 无积压';
+  $('fcHealthNote').textContent = `Node ${h.node} · 已运行 ${fmtDur(h.uptime)} · 待结算 1h ${h.pending['1h']} / 1d ${h.pending['1d']}${odTxt}`;
 
   const rows = h.candles.map((c) => [c.exchange, c.interval, String(c.n), c.last ? new Date(c.last).toLocaleString('zh-CN') : '—', `${c.ageMin} 分钟前`]);
   const jobRows = h.jobs24.map((j) => [`${j.name}${j.horizon ? ' ' + j.horizon : ''}`, j.ok ? '成功' : '失败', String(j.n)]);

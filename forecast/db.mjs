@@ -101,10 +101,12 @@ export function pendingScores(db, horizon, targetTs) {
 }
 
 // 还没结算的目标时刻列表（用于停机后的补结算：漏掉的账要能补回来）
-export function pendingTargets(db, horizon, sinceTs) {
+// untilTs 给了就只算"已到期"的目标，用来区分"积压"和"还没到时候"
+export function pendingTargets(db, horizon, sinceTs, untilTs = null) {
   return db.prepare(`SELECT f.target_ts, COUNT(*) n FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
     WHERE f.horizon=? AND f.target_ts>=? AND s.forecast_id IS NULL
-    GROUP BY f.target_ts ORDER BY f.target_ts`).all(horizon, sinceTs);
+      AND (? IS NULL OR f.target_ts<=?)
+    GROUP BY f.target_ts ORDER BY f.target_ts`).all(horizon, sinceTs, untilTs, untilTs);
 }
 
 export function saveScore(db, forecastId, s) {
@@ -151,9 +153,11 @@ export function listBackups(db, backupsDir) {
 }
 
 // 按目录轮转（不看表）：恢复旧库后表里可能没有记录，文件却在，按表删会漏
+// 但最新一张 pre-restore 必须留着——它是"恢复失败还能退回去"的唯一保险
 export function pruneBackups(db, backupsDir, keep = 10) {
   const files = listBackups(db, backupsDir);
-  const extra = files.slice(keep);
+  const lastRescue = files.find((f) => f.kind === 'pre-restore');
+  const extra = files.slice(keep).filter((f) => f.file !== lastRescue?.file);
   for (const f of extra) {
     try { fs.unlinkSync(f.file); } catch {}
     db.prepare('DELETE FROM backups WHERE file=?').run(f.file);

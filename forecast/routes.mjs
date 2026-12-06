@@ -32,7 +32,7 @@ export function createRoutes(ctx) {
 
     if (p === '/api/fc/status') {
       const day = Math.floor(Date.now() / 86400e3) * 86400e3;
-      const today = q.getForecasts(db, '1d', day);
+      const today = db.prepare(`SELECT * FROM forecasts WHERE horizon='1d' AND target_ts=? AND sim=0 ORDER BY id`).all(day);
       const yesterday = db.prepare(`SELECT f.model, f.dir_pred, f.pct_pred, f.p_up, s.actual_pct, s.hit_dir, s.abs_err, s.brier,
         s.in_interval, s.spread_pct, s.suspicious FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
         WHERE f.horizon='1d' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(day - 86400e3);
@@ -64,8 +64,11 @@ export function createRoutes(ctx) {
         GROUP BY exchange, interval ORDER BY interval, exchange`).all();
       const jobs = db.prepare(`SELECT name, horizon, ok, COUNT(*) n FROM jobs
         WHERE finished_at > ? GROUP BY name, horizon, ok ORDER BY name`).all(new Date(now - 86400e3).toISOString());
+      // 待结算 = 全部未结算；到期未结 = 结算时点已过还没落账（真积压）
       const pending1h = q.pendingTargets(db, '1h', now - 48 * 3600e3).length;
       const pending1d = q.pendingTargets(db, '1d', now - 7 * 86400e3).length;
+      const overdue1h = q.pendingTargets(db, '1h', now - 48 * 3600e3, now - 65 * 60e3).length;
+      const overdue1d = q.pendingTargets(db, '1d', now - 7 * 86400e3, now - 86400e3 - 10 * 60e3).length;
       const hour = Math.floor(now / 3600e3) * 3600e3;
       const day = Math.floor(now / 86400e3) * 86400e3;
       return json(res, {
@@ -79,6 +82,7 @@ export function createRoutes(ctx) {
           scored: db.prepare('SELECT COUNT(*) n FROM scores').get().n,
         },
         pending: { '1h': pending1h, '1d': pending1d },
+        overdue: { '1h': overdue1h, '1d': overdue1d },
         candles: candles.map((c) => ({ ...c, last: Number(c.last), ageMin: Math.round((now - Number(c.last)) / 60e3) })),
         jobs24: jobs,
         due: {
@@ -90,7 +94,8 @@ export function createRoutes(ctx) {
 
     if (p === '/api/fc/series') {
       const h = horizonOf(url.searchParams.get('horizon'));
-      return json(res, e.series(h, windowOf(url.searchParams.get('window')), url.searchParams.get('model') || 'ens'));
+      return json(res, e.series(h, windowOf(url.searchParams.get('window')), url.searchParams.get('model') || 'ens',
+        { includeSim: url.searchParams.get('sim') === '1' }));
     }
 
     if (p === '/api/fc/stats') {
@@ -130,7 +135,8 @@ export function createRoutes(ctx) {
             : Math.floor(Date.now() / 3600e3) * 3600e3 - 3600e3);
           return json(res, await e.settle(h, target));
         }
-        if (action === 'backup') return json(res, e.backup('manual'));
+  if (action === 'backup') return json(res, e.backup('manual'));
+        if (action === 'push') return json(res, await e.pushDaily(true));
         return json(res, { error: '未知 action' }, 400);
       } catch (err) {
         return json(res, { error: String(err.message || err) }, 400);
@@ -170,17 +176,31 @@ export function createRoutes(ctx) {
       } catch { ok = false; }
       if (!ok) return json(res, { error: '备份文件校验失败，已中止恢复', snapshot: snap.file }, 400);
       // 3) 停调度、关连接、覆盖（先写临时文件再 rename）、重开
+      const count = (db) => ({
+        forecasts: db.prepare('SELECT COUNT(*) n FROM forecasts').get().n,
+        scores: db.prepare('SELECT COUNT(*) n FROM scores').get().n,
+      });
+      const before = count(ctx.getDb());
       await e.stop();
       ctx.getDb().close();
       const tmp = `${ctx.dbFile}.restore`;
-      fs.copyFileSync(file, tmp);
-      try { fs.unlinkSync(`${ctx.dbFile}-wal`); } catch {}
-      try { fs.unlinkSync(`${ctx.dbFile}-shm`); } catch {}
-      fs.renameSync(tmp, ctx.dbFile);
-      ctx.reopen();
-      q.logJob(ctx.getDb(), 'restore', '', true, `从 ${path.basename(file)} 恢复，快照 ${path.basename(snap.file)}`);
-      ctx.getEngine().start();
-      return json(res, { ok: true, snapshot: snap.file, integrity: 'ok' });
+      let swapped = false;
+      try {
+        fs.copyFileSync(file, tmp);
+        try { fs.unlinkSync(`${ctx.dbFile}-wal`); } catch {}
+        try { fs.unlinkSync(`${ctx.dbFile}-shm`); } catch {}
+        fs.renameSync(tmp, ctx.dbFile);
+        swapped = true;
+      } finally {
+        // 不论换没换成，库和调度都得活过来；否则服务变哑巴，页面上看不出来
+        ctx.reopen();
+        ctx.getEngine().start();
+      }
+      if (!swapped) return json(res, { error: '覆盖数据库失败，已回到原库', snapshot: snap.file }, 500);
+      const after = count(ctx.getDb());
+      q.logJob(ctx.getDb(), 'restore', '', true,
+        `从 ${path.basename(file)} 恢复：预测 ${before.forecasts}→${after.forecasts}，成绩 ${before.scores}→${after.scores}，快照 ${path.basename(snap.file)}`);
+      return json(res, { ok: true, snapshot: snap.file, integrity: 'ok', before, after });
     }
 
     if (p === '/api/fc/settings') {
@@ -194,7 +214,7 @@ export function createRoutes(ctx) {
     }
 
     if (req.method === 'POST' && p === '/api/fc/push') {
-      try { return json(res, await e.pushDaily()); }
+      try { return json(res, await e.pushDaily(true)); }
       catch (err) { return json(res, { error: String(err.message || err) }, 400); }
     }
 

@@ -144,6 +144,14 @@ const flatSc = db.prepare(`SELECT f.p_up, f.dir_pred, s.* FROM scores s JOIN for
   WHERE f.target_ts=? AND f.dir_pred != 'flat'`).all(flatTarget);
 for (const r of flatSc) ok(r.brier === Math.round((r.p_up - 0.5) ** 2 * 1e4) / 1e4, '平盘日 Brier 按 0.5');
 
+// 推送失败要退避，不能每分钟重打
+const { setSetting } = await import('./db.mjs');
+setSetting(db, 'feishuWebhook', 'http://127.0.0.1:9/nope');
+const p1 = await eng.pushDaily();            // 第一次：真去打，连接失败
+const p2 = await eng.pushDaily();            // 第二次：30 分钟退避，直接返回
+ok(p1.ok === false, '首次推送失败如实返回（不抛异常）', String(p1.reason));
+ok(/退避|6 次/.test(String(p2.reason)), '失败后进入退避', String(p2.reason));
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组断言）');
 process.exit(bad ? 1 : 0);
