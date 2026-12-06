@@ -64,6 +64,10 @@ function renderToday(st) {
   ]), ['模型', '预测幅度', '上涨概率', '80% 区间', '方向', '']) : '<div class="muted">还没有今天的预测。日线在当地 UTC 01:00 自动生成，也可点「立即预测」。</div>';
 
   const y = st.yesterday || [];
+  if (!y.length) {
+    $('fcYesterday').innerHTML = '<div class="muted">昨天没有真实预测记录（首次部署当天），从今天起才会进账。回填的模拟数据不计入这里。</div>';
+    return;
+  }
   $('fcYesterday').innerHTML = table(y.map((r) => [
     r.model,
     `<span class="${cls(r.pct_pred)}">${signed(r.pct_pred)}</span>`,

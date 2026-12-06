@@ -35,7 +35,7 @@ export function createRoutes(ctx) {
       const today = q.getForecasts(db, '1d', day);
       const yesterday = db.prepare(`SELECT f.model, f.dir_pred, f.pct_pred, f.p_up, s.actual_pct, s.hit_dir, s.abs_err, s.brier,
         s.in_interval, s.spread_pct, s.suspicious FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
-        WHERE f.horizon='1d' AND f.target_ts=? ORDER BY f.id`).all(day - 86400e3);
+        WHERE f.horizon='1d' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(day - 86400e3);
       const hour = Math.floor(Date.now() / 3600e3) * 3600e3;
       const hourNext = q.getForecasts(db, '1h', hour + 3600e3);
       const hourLast = db.prepare(`SELECT f.model, f.pct_pred, s.actual_pct, s.hit_dir FROM forecasts f

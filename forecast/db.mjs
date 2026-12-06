@@ -126,9 +126,18 @@ export function backup(db, dbFile, backupsDir, kind = 'auto') {
   return { file, bytes: fs.statSync(file).size, createdAt: new Date().toISOString(), kind };
 }
 
+// 以目录为准列备份：恢复旧库后表里可能没有记录，但文件还在，不能因此"看不见"
 export function listBackups(db, backupsDir) {
-  const rows = db.prepare('SELECT * FROM backups ORDER BY id DESC').all();
-  return rows.map((r) => ({ ...r, exists: fs.existsSync(r.file), bytes: fs.existsSync(r.file) ? fs.statSync(r.file).size : 0 }));
+  if (!fs.existsSync(backupsDir)) return [];
+  return fs.readdirSync(backupsDir)
+    .filter((f) => f.endsWith('.db'))
+    .map((f) => {
+      const file = path.join(backupsDir, f);
+      const st = fs.statSync(file);
+      const kind = f.includes('-pre-restore') ? 'pre-restore' : f.includes('-manual') ? 'manual' : 'auto';
+      return { file, bytes: st.size, created_at: st.mtime.toISOString(), kind };
+    })
+    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
 export function pruneBackups(db, backupsDir, keep = 10) {
