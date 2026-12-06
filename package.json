@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node forecast/test.mjs",
-    "backtest": "node forecast/backtest.mjs 240"
+    "backtest": "node forecast/backtest.mjs 240",
+    "smoke": "node tools/smoke.mjs"
   },
   "dependencies": {
     "iching-shifa": "^1.8.0",

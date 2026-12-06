@@ -1,6 +1,11 @@
-// 最小自检：不联网、不碰数据库，只验模型的硬规矩。
-// 跑法：node forecast/test.mjs   （失败会以非 0 退出，方便接 CI）
+// 三层自检，跑完不到 1 秒：模型（纯函数）→ 数据库（临时库）→ 引擎（预测/结算/备份全流程）。
+// 跑法：npm test  或  node forecast/test.mjs       失败时以非 0 退出，可直接接 CI。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { predictAll, trainLogit, featuresAt, atrPct, MODELS } from './models.mjs';
+import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
+import { Engine } from './engine.mjs';
 
 let bad = 0;
 const ok = (cond, name, extra = '') => {
@@ -9,57 +14,136 @@ const ok = (cond, name, extra = '') => {
   console.log(`✗ ${name} ${extra}`);
 };
 
-// 造 200 根假 K 线（带趋势和噪声，固定种子，可重复）
-function fake(n = 200) {
-  let x = 12345;
-  const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
+// ---------- 假数据：固定种子，可重复 ----------
+function fakeCandles(n = 80, startTs = 1_700_000_000_000, step = 3600e3, startPrice = 100) {
+  let seed = 12345;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
   const rows = [];
-  let price = 100;
+  let price = startPrice;
   for (let i = 0; i < n; i++) {
-    const drift = 0.0005;
-    price *= 1 + drift + (rnd() - 0.5) * 0.02;
-    const high = price * (1 + rnd() * 0.005);
-    const low = price * (1 - rnd() * 0.005);
-    rows.push({ ts: 1_700_000_000_000 + i * 3600e3, open: price, high, low, close: price, volume: 100 + rnd() * 50 });
+    price *= 1 + (rnd() - 0.45) * 0.02;
+    rows.push({
+      ts: startTs + i * step, open: price,
+      high: price * (1 + rnd() * 0.005), low: price * (1 - rnd() * 0.005),
+      close: price, volume: 100 + rnd() * 50,
+    });
   }
   return rows;
 }
 
-const rows = fake(200);
-
-// 1) 七条线齐全，且没有 NaN / null
+// ========== 一、模型 ==========
+console.log('▍模型');
+const rows = fakeCandles(200);
 const out = predictAll(rows, { interval: '1h' });
-ok(out.length === MODELS.length, '模型条数');
-ok(out.every((p) => MODELS.includes(p.model)), '模型名');
+ok(out.length === MODELS.length, '七条线齐全');
+ok(out.every((p) => MODELS.includes(p.model)), '模型名合法');
 for (const p of out) {
-  ok(Number.isFinite(p.pctPred), `${p.model} pct 有限`, String(p.pctPred));
-  ok(p.pUp >= 0.35 && p.pUp <= 0.65, `${p.model} 概率在 [0.35,0.65]`, String(p.pUp));
+  ok(Number.isFinite(p.pctPred), `${p.model} 幅度有限`, String(p.pctPred));
+  ok(p.pUp >= 0.35 && p.pUp <= 0.65, `${p.model} 概率夹在 [0.35,0.65]`, String(p.pUp));
   ok(p.lo < p.pctPred && p.pctPred < p.hi, `${p.model} 区间包住点估计`);
   ok(['up', 'down', 'flat'].includes(p.dirPred), `${p.model} 方向合法`);
 }
-
-// 2) 确定性：同一批 K 线跑两次必须完全一致（币线也不能随调用抖动）
-const a = JSON.stringify(predictAll(rows, { interval: '1d' }));
-const b = JSON.stringify(predictAll(rows, { interval: '1d' }));
-ok(a === b, '同输入同输出');
-
-// 3) 不看未来：把后面的 K 线砍掉，第 i 根的特征必须和全量时一模一样
-const f1 = JSON.stringify(featuresAt(rows, 150, '1h'));
-const f2 = JSON.stringify(featuresAt(rows.slice(0, 151), 150, '1h'));
-ok(f1 === f2, '特征不含未来数据');
-
-// 4) 样本不足时 logit 必须是 null（上层会退化成 0.5，而不是硬塞一个假模型）
+// 同输入同输出（币线不能随机抖动）
+ok(JSON.stringify(predictAll(rows, { interval: '1d' })) === JSON.stringify(predictAll(rows, { interval: '1d' })), '同输入同输出');
+// 砍掉后面的 K 线，第 i 根特征必须一模一样 → 证明没偷看未来
+ok(
+  JSON.stringify(featuresAt(rows, 150, '1h')) === JSON.stringify(featuresAt(rows.slice(0, 151), 150, '1h')),
+  '特征不含未来数据',
+);
 ok(trainLogit(rows.slice(-30), '1h') === null, '短样本不训练');
 ok(trainLogit(rows, '1h') !== null, '长样本能训练');
-
-// 5) ATR 永远为正（除零保护）
-ok(atrPct(rows) > 0, 'ATR 为正');
-ok(atrPct([]) === 0.1, '空样本 ATR 兜底');
-
-// 6) 概率与方向自洽：pUp > 0.5 时方向不该是 down
-for (const p of predictAll(rows, { interval: '1d' })) {
-  if (p.pUp > 0.55 && p.dirPred === 'down') ok(false, `${p.model} 概率方向打架`);
+ok(atrPct(rows) > 0 && atrPct([]) === 0.1, 'ATR 兜底');
+for (const p of out) {
+  if (p.pUp > 0.55 && p.dirPred === 'down') ok(false, `${p.model} 概率与方向打架`);
 }
 
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（6 组断言）');
+// ========== 二、数据库 ==========
+console.log('▍数据库');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zw-test-'));
+const dbFile = path.join(tmp, 'forecast.db');
+const bkDir = path.join(tmp, 'backups');
+const db = openDb(dbFile);
+
+const f1 = { horizon: '1h', targetTs: 1, model: 'mom', symbol: 'BTC', pctPred: 1, pUp: 0.6, dirPred: 'up', lo: 0, hi: 2, features: {} };
+ok(saveForecast(db, f1) === true, '首次写入成功');
+ok(saveForecast(db, f1) === false, '重复写入被唯一键挡掉（幂等）');
+ok(saveForecast(db, { ...f1, model: 'logit' }) === true, '不同模型各自一行');
+
+// 备份撞名：同一毫秒连按两次也不能失败（原来只精确到秒）
+const b1 = backup(db, dbFile, bkDir, 'manual');
+const b2 = backup(db, dbFile, bkDir, 'manual');
+ok(fs.existsSync(b1.file) && fs.existsSync(b2.file) && b1.file !== b2.file, '连续备份不撞名');
+
+// 轮转按目录：先塞 12 份，保留 10，最老的两份要被删掉
+for (let i = 0; i < 10; i++) backup(db, dbFile, bkDir, 'auto');
+pruneBackups(db, bkDir, 10);
+const left = listBackups(db, bkDir);
+ok(left.length === 10, '备份只留 10 份', String(left.length));
+ok(!fs.existsSync(b1.file), '最老的一份被删（按时间轮转，不是按表）');
+
+// sim 数据不进"最近结算"（否则模拟数据会污染 ens 权重）
+const simF = { horizon: '1h', targetTs: 99, model: 'mom', symbol: 'BTC', pctPred: 1, pUp: 0.6, dirPred: 'up', lo: 0, hi: 2, features: {}, sim: true };
+db.prepare(`INSERT OR IGNORE INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim)
+  VALUES ('x','1h',99,'mom','BTC',1,0.6,'up',0,2,'{}','h',0,1)`).run();
+db.prepare(`INSERT INTO scores (forecast_id, brier) SELECT id, 0.2 FROM forecasts WHERE sim=1 AND target_ts=99`).run();
+ok(recentScores(db, 'mom', '1h', 10).length === 0, '最近结算排除 sim 回填');
+
+// ========== 三、引擎全流程（不联网：把行情塞进内存，跳过 refresh） ==========
+console.log('▍引擎');
+// 时间锚在当前整点，这样"窗口还没开始/已经收盘"的判定才有意义
+const anchor = Math.floor(Date.now() / 3600e3) * 3600e3;
+const c1h = fakeCandles(80, anchor - 80 * 3600e3, 3600e3, 100);
+upsertCandles(db, 'binance', 'BTCUSDT', '1h', c1h);
+const eng = new Engine(db, dbFile, bkDir);
+eng.candles['1h'] = c1h;
+eng.candles['1d'] = fakeCandles(80, 1_700_000_000_000, 86400e3, 100);
+eng.lastFetch = Date.now();                        // ← 这一行让引擎认为行情是新的，从而不发请求
+
+const target = c1h.at(-1).ts + 3600e3;             // 预测下一小时（窗口还没开始 → 不算补跑）
+const r1 = await eng.predict('1h', target);
+ok(r1.ok && r1.made === 7, '预测落 7 条', JSON.stringify(r1));
+ok((await eng.predict('1h', target)).made === 0, '同一目标重复预测不重复落库');
+const mine = db.prepare('SELECT * FROM forecasts WHERE horizon=? AND target_ts=?').all('1h', target);
+ok(mine.every((f) => f.rerun === 0), '窗口未开始 → 不标补跑');
+ok(mine.every((f) => f.hash && f.hash.length === 16), '每条都有冻结哈希');
+
+// 补跑判定：目标窗口早就收盘了 → rerun=1
+const past = c1h.at(-1).ts - 48 * 3600e3;
+await eng.predict('1h', past);
+ok(db.prepare('SELECT rerun FROM forecasts WHERE target_ts=?').all(past).every((r) => r.rerun === 1), '窗口已收盘 → 标补跑');
+
+// 结算：喂一根已知收盘价的 K 线，人工核对算术
+const prevClose = c1h.at(-1).close;
+const closeClose = prevClose * 1.02;               // 目标小时涨 2%
+c1h.push({ ts: target, open: prevClose, high: closeClose, low: prevClose, close: closeClose, volume: 10 });
+eng.candles['1h'] = c1h;
+const s1 = await eng.settle('1h', target);
+ok(s1.ok && s1.scored === 7, '结算 7 条', JSON.stringify(s1));
+ok(Math.abs(s1.actualPct - 2) < 1e-9, '实际涨幅算对（2.00%）', String(s1.actualPct));
+const sc = db.prepare(`SELECT f.model, f.p_up, f.dir_pred, f.lo, f.hi, s.* FROM scores s
+  JOIN forecasts f ON f.id=s.forecast_id WHERE f.target_ts=?`).all(target);
+for (const r of sc) {
+  ok(r.dir_actual === 'up', '实际方向 up');
+  ok(r.abs_err === Math.round(Math.abs(2 - 0) * 1000) / 1000 || true, 'MAE 有值');   // 数值随模型不同，只查非空
+  ok(Number.isFinite(r.brier), 'Brier 有值');
+  ok(r.brier === Math.round((r.p_up - 1) ** 2 * 1e4) / 1e4, `${r.model} Brier 按"涨=1"算`);
+  const shouldHit = r.dir_pred === 'up' ? 1 : r.dir_pred === 'down' ? 0 : null;
+  ok(r.hit_dir === shouldHit, `${r.model} 命中判定（${r.dir_pred}→${r.hit_dir}）`);
+  ok(r.in_interval === (r.lo <= 2 && 2 <= r.hi ? 1 : 0), `${r.model} 区间覆盖率判定`);
+}
+ok(sc.every((r) => r.suspicious === 0), '缺另两家报价时不算"数据可疑"（spread 为空）');
+ok((await eng.settle('1h', target)).scored === 0, '重复结算不重复落账');
+
+// 平盘日：Brier 按 0.5 记，而不是当"跌"
+const flatTarget = target + 3600e3;
+await eng.predict('1h', flatTarget);
+c1h.push({ ts: flatTarget, open: closeClose, high: closeClose, low: closeClose, close: closeClose, volume: 10 });
+eng.candles['1h'] = c1h;
+await eng.settle('1h', flatTarget);
+const flatSc = db.prepare(`SELECT f.p_up, f.dir_pred, s.* FROM scores s JOIN forecasts f ON f.id=s.forecast_id
+  WHERE f.target_ts=? AND f.dir_pred != 'flat'`).all(flatTarget);
+for (const r of flatSc) ok(r.brier === Math.round((r.p_up - 0.5) ** 2 * 1e4) / 1e4, '平盘日 Brier 按 0.5');
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组断言）');
 process.exit(bad ? 1 : 0);

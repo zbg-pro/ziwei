@@ -119,8 +119,11 @@ export function recentScores(db, model, horizon, n = 60) {
 // ---------- 备份 ----------
 export function backup(db, dbFile, backupsDir, kind = 'auto') {
   fs.mkdirSync(backupsDir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-  const file = path.join(backupsDir, `forecast-${stamp}-${kind}.db`);
+  // 文件名精确到毫秒：原来只到秒，同一秒连按两次"立即备份"会撞名（VACUUM INTO 直接报错）
+  const stamp = new Date().toISOString().replace(/[-:TZ]/g, '').replace('.', '').slice(0, 17);
+  let file = path.join(backupsDir, `forecast-${stamp}-${kind}.db`);
+  let n = 1;
+  while (fs.existsSync(file)) file = path.join(backupsDir, `forecast-${stamp}-${kind}-${n++}.db`);
   // VACUUM INTO 是 SQLite 官方在线备份：原子、不锁库、不需要停服务
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
   return { file, bytes: fs.statSync(file).size, createdAt: new Date().toISOString(), kind };
@@ -137,7 +140,7 @@ export function listBackups(db, backupsDir) {
       const kind = f.includes('-pre-restore') ? 'pre-restore' : f.includes('-manual') ? 'manual' : 'auto';
       return { file, bytes: st.size, created_at: st.mtime.toISOString(), kind };
     })
-    .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    .sort((a, b) => (a.created_at === b.created_at ? (a.file < b.file ? 1 : -1) : a.created_at < b.created_at ? 1 : -1));
 }
 
 // 按目录轮转（不看表）：恢复旧库后表里可能没有记录，文件却在，按表删会漏
