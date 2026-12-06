@@ -199,6 +199,44 @@ ziwei-local/
 
 **换电脑后存盘丢了**：存盘在浏览器 localStorage，不随目录迁移，也不会跨设备同步。
 
+## BTC 预测验证台（M0 已可用）
+
+入口：<http://localhost:8787/forecast>，紫微台顶栏「BTC 预测」可跳。旧页面逻辑一行未改。
+
+**它干什么**：每天 UTC 01:00 预测当天 BTC 日线收盘涨跌、每小时 :05 预测下一个完整小时的涨跌，收线后自动结算，把「预测曲线」和「实际曲线」画在一张图上，并给出方向命中率（带 95% 置信区间）、MAE、Brier、区间覆盖率。基线（naive / coin）永远同表，不让模型自说自话。
+
+**数据与存储**
+
+- 行情：Binance（`data-api.binance.vision`）、Gate.io、Bitfinex 三家，日线留全量、小时线留 90 天
+- 库：`data/forecast.db`（SQLite，Node 内置 `node:sqlite`，无第三方依赖）
+- 备份：`data/backups/`，每日 UTC 03:00 自动一份，保留 10 份；页面可下载、可恢复（恢复前自动拍 pre-restore 快照并校验 `integrity_check`）
+
+**调度**（进程内，不依赖 crontab）
+
+| 时刻（UTC） | 动作 |
+|---|---|
+| 每小时 :05 | 预测下一个完整小时 / 结算上一小时 |
+| 01:00 | 预测当天日线 |
+| 00:10 | 结算前一日 |
+| 01:05 | 飞书推送（需在页面「设置」填 Webhook） |
+| 03:00 | 自动备份 |
+
+关机错过会在下次启动时补跑；日线晚于一个整天才标「补跑」，小时线晚于两小时才标。
+
+**命令行工具**
+
+```bash
+node forecast/backtest.mjs 240     # 离线回测：逐日重算，打印各模型命中率/MAE/Brier
+node forecast/backfill.mjs 60      # 回填最近 60 天日线预测（sim=1，默认不计入成绩单）
+node forecast/backfill.mjs 240 1h  # 回填最近 240 小时
+```
+
+回填数据只是为了先看到页面长什么样，**默认不进成绩单、不进真实账本**，明细里标「回填」。
+
+**当前范围（M0）**：7 条统计线（naive0 / coin / mom / mom5 / meanrev / logit / ens）。六爻、紫微、八字、测字四套术数在 M1 接入，规则已在 PRD 里冻结。
+
+**关闭调度**：`NO_SCHED=1 ./start.sh`。
+
 ## 后续规划
 
 - **BTC 日线预测 · 验证台**（进行中）：定时预测、收盘结算、预测 vs 实际双曲线、SQLite 每日备份与页面恢复。设计（v0.2 定稿）见 [`docs/btc-forecast-PRD.md`](docs/btc-forecast-PRD.md)：日线 + 1 小时双周期，统计 6 模型与六爻/紫微/八字/测字四法同榜比对，SQLite 每日备份与页面恢复，飞书日报。独立页面，不改动现有功能。

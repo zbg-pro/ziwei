@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { astro } from 'iztro';
 import lunarPkg from 'lunar-javascript';
 import { decodePan, timeQiGua } from 'iching-shifa';
+import * as fcdb from './forecast/db.mjs';
+import { Engine } from './forecast/engine.mjs';
+import { createRoutes as createForecastRoutes } from './forecast/routes.mjs';
 
 const { Solar } = lunarPkg;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1421,8 +1424,41 @@ async function handleAi(body) {
   throw new Error('kind 只能是 liuyao / yunxian');
 }
 
+/* ---------- BTC 预测验证台（独立模块，不改动上面任何逻辑） ---------- */
+const FC_DATA = path.join(HERE, 'data');
+const FC_DB_FILE = path.join(FC_DATA, 'forecast.db');
+const FC_BAK_DIR = path.join(FC_DATA, 'backups');
+let fcDb = null;
+let fcEngine = null;
+try {
+  fcDb = fcdb.openDb(FC_DB_FILE);
+  fcEngine = new Engine(fcDb, FC_DB_FILE, FC_BAK_DIR);
+} catch (e) {
+  console.log(`⚠ 预测库初始化失败（不影响排盘）：${e.message}`);
+}
+const fcRoutes = createForecastRoutes({
+  getEngine: () => fcEngine,
+  getDb: () => fcDb,
+  dbFile: FC_DB_FILE,
+  backupsDir: FC_BAK_DIR,
+  reopen() {
+    fcDb = fcdb.openDb(FC_DB_FILE);
+    fcEngine = new Engine(fcDb, FC_DB_FILE, FC_BAK_DIR);
+  },
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
+  if (url.pathname.startsWith('/api/fc/')) {
+    if (!fcEngine) {
+      send(res, 503, JSON.stringify({ error: '预测库不可用' }), 'application/json; charset=utf-8');
+      return;
+    }
+    return fcRoutes(req, res, url);
+  }
+  if (req.method === 'GET' && (url.pathname === '/forecast' || url.pathname === '/forecast.html')) {
+    return send(res, 200, fs.readFileSync(path.join(PUBLIC, 'forecast.html'), 'utf8'), 'text/html; charset=utf-8');
+  }
   if (req.method === 'POST' && url.pathname === '/api/chart') {
     let raw = '';
     req.on('data', (c) => (raw += c));
@@ -1511,6 +1547,10 @@ server.listen(PORT, () => {
     console.log(`⚠ 找不到 zstd（当前用 "${ZSTD_BIN}"）：13 维原文解读不可用。装法：macOS  brew install zstd ／ Ubuntu  apt install zstd ／ Windows 把 zstd.exe 放进来并用 ZSTD=路径 指定`);
   } else {
     console.log(`zstd：${String(probe.stdout).trim()}`);
+  }
+  if (fcEngine && !process.env.NO_SCHED) {
+    fcEngine.start();
+    console.log(`预测台：${FC_DB_FILE}（调度器已启动，NO_SCHED=1 可关）`);
   }
   if (!process.env.NO_OPEN) {
     import('node:child_process').then(({ spawn }) => {

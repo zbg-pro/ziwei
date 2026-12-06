@@ -1,0 +1,160 @@
+// SQLite 存取。只用 Node 22 内置的 node:sqlite，不引第三方库。
+// 一张表一件事：candles 行情 / forecasts 预测 / scores 结算 / backups 备份 / jobs 任务日志 / settings 设置。
+
+import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const SCHEMA = `
+CREATE TABLE IF NOT EXISTS candles (
+  exchange TEXT NOT NULL, symbol TEXT NOT NULL, interval TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  open REAL, high REAL, low REAL, close REAL, volume REAL,
+  fetched_at TEXT,
+  PRIMARY KEY (exchange, symbol, interval, ts)
+);
+CREATE TABLE IF NOT EXISTS forecasts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  made_at TEXT NOT NULL, horizon TEXT NOT NULL, target_ts INTEGER NOT NULL,
+  model TEXT NOT NULL, symbol TEXT NOT NULL,
+  pct_pred REAL, p_up REAL, dir_pred TEXT,
+  lo REAL, hi REAL, features TEXT,
+  hash TEXT NOT NULL, rerun INTEGER DEFAULT 0, sim INTEGER DEFAULT 0,
+  UNIQUE (horizon, target_ts, model, symbol)
+);
+CREATE TABLE IF NOT EXISTS scores (
+  forecast_id INTEGER PRIMARY KEY,
+  actual_pct REAL, actual_close REAL,
+  actual_gate REAL, actual_bfx REAL, spread_pct REAL,
+  dir_actual TEXT, hit_dir INTEGER,
+  abs_err REAL, brier REAL, in_interval INTEGER,
+  suspicious INTEGER DEFAULT 0, scored_at TEXT
+);
+CREATE TABLE IF NOT EXISTS backups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, file TEXT, bytes INTEGER, created_at TEXT, kind TEXT
+);
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, horizon TEXT,
+  started_at TEXT, finished_at TEXT, ok INTEGER, note TEXT
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE INDEX IF NOT EXISTS idx_candles ON candles(interval, ts);
+CREATE INDEX IF NOT EXISTS idx_forecasts ON forecasts(horizon, target_ts);
+`;
+
+export function openDb(file) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec(SCHEMA);
+  // 老库补列（新建库已有，ALTER 会报错，忽略即可）
+  try { db.exec('ALTER TABLE forecasts ADD COLUMN sim INTEGER DEFAULT 0'); } catch {}
+  return db;
+}
+
+export function sha256(s) {
+  return crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
+}
+
+// ---------- 行情 ----------
+export function upsertCandles(db, exchange, symbol, interval, rows) {
+  const st = db.prepare(`INSERT OR REPLACE INTO candles
+    (exchange, symbol, interval, ts, open, high, low, close, volume, fetched_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const at = new Date().toISOString();
+  for (const r of rows) st.run(exchange, symbol, interval, r.ts, r.open, r.high, r.low, r.close, r.volume, at);
+}
+
+export function getCandles(db, exchange, symbol, interval, limit = 300) {
+  const rows = db.prepare(`SELECT ts, open, high, low, close, volume FROM candles
+    WHERE exchange=? AND symbol=? AND interval=? ORDER BY ts DESC LIMIT ?`)
+    .all(exchange, symbol, interval, limit);
+  return rows.reverse();
+}
+
+export function getClose(db, exchange, symbol, interval, ts) {
+  const r = db.prepare('SELECT close FROM candles WHERE exchange=? AND symbol=? AND interval=? AND ts=?')
+    .get(exchange, symbol, interval, ts);
+  return r ? r.close : null;
+}
+
+// ---------- 预测 ----------
+export function saveForecast(db, f) {
+  const hash = sha256([f.horizon, f.targetTs, f.model, f.pctPred, f.pUp, f.lo, f.hi].join('|'));
+  const st = db.prepare(`INSERT OR IGNORE INTO forecasts
+    (made_at, horizon, target_ts, model, symbol, pct_pred, p_up, dir_pred, lo, hi, features, hash, rerun, sim)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const r = st.run(new Date().toISOString(), f.horizon, f.targetTs, f.model, f.symbol,
+    f.pctPred, f.pUp, f.dirPred, f.lo, f.hi, JSON.stringify(f.features || {}), hash, f.rerun ? 1 : 0, f.sim ? 1 : 0);
+  return r.changes > 0;
+}
+
+export function getForecasts(db, horizon, targetTs) {
+  return db.prepare(`SELECT * FROM forecasts WHERE horizon=? AND target_ts=? ORDER BY id`)
+    .all(horizon, targetTs);
+}
+
+export function pendingScores(db, horizon, targetTs) {
+  return db.prepare(`SELECT f.* FROM forecasts f LEFT JOIN scores s ON s.forecast_id = f.id
+    WHERE f.horizon=? AND f.target_ts=? AND s.forecast_id IS NULL`).all(horizon, targetTs);
+}
+
+export function saveScore(db, forecastId, s) {
+  db.prepare(`INSERT OR IGNORE INTO scores
+    (forecast_id, actual_pct, actual_close, actual_gate, actual_bfx, spread_pct,
+     dir_actual, hit_dir, abs_err, brier, in_interval, suspicious, scored_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(forecastId, s.actualPct, s.actualClose, s.actualGate, s.actualBfx, s.spreadPct,
+      s.dirActual, s.hitDir, s.absErr, s.brier, s.inInterval, s.suspicious ? 1 : 0,
+      new Date().toISOString());
+}
+
+// 某模型最近 N 条已结算记录的 Brier / 命中，用于组合权重和成绩单
+export function recentScores(db, model, horizon, n = 60) {
+  return db.prepare(`SELECT s.* FROM scores s JOIN forecasts f ON f.id = s.forecast_id
+    WHERE f.model=? AND f.horizon=? ORDER BY f.target_ts DESC LIMIT ?`).all(model, horizon, n);
+}
+
+// ---------- 备份 ----------
+export function backup(db, dbFile, backupsDir, kind = 'auto') {
+  fs.mkdirSync(backupsDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const file = path.join(backupsDir, `forecast-${stamp}-${kind}.db`);
+  // VACUUM INTO 是 SQLite 官方在线备份：原子、不锁库、不需要停服务
+  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+  return { file, bytes: fs.statSync(file).size, createdAt: new Date().toISOString(), kind };
+}
+
+export function listBackups(db, backupsDir) {
+  const rows = db.prepare('SELECT * FROM backups ORDER BY id DESC').all();
+  return rows.map((r) => ({ ...r, exists: fs.existsSync(r.file), bytes: fs.existsSync(r.file) ? fs.statSync(r.file).size : 0 }));
+}
+
+export function pruneBackups(db, backupsDir, keep = 10) {
+  const rows = db.prepare('SELECT * FROM backups ORDER BY id DESC').all();
+  const extra = rows.slice(keep);
+  for (const r of extra) {
+    try { fs.unlinkSync(r.file); } catch {}
+    db.prepare('DELETE FROM backups WHERE id=?').run(r.id);
+  }
+  return extra.length;
+}
+
+// ---------- 设置 ----------
+export function getSetting(db, key, def = '') {
+  const r = db.prepare('SELECT value FROM settings WHERE key=?').get(key);
+  return r ? r.value : def;
+}
+export function setSetting(db, key, value) {
+  db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
+}
+
+// ---------- 任务日志 ----------
+export function logJob(db, name, horizon, ok, note) {
+  db.prepare('INSERT INTO jobs (name, horizon, started_at, finished_at, ok, note) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(name, horizon || '', new Date().toISOString(), new Date().toISOString(), ok ? 1 : 0, String(note || '').slice(0, 500));
+}
+export function lastJob(db, name, horizon) {
+  return db.prepare('SELECT * FROM jobs WHERE name=? AND horizon=? ORDER BY id DESC LIMIT 1').get(name, horizon || '');
+}

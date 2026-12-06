@@ -1,0 +1,284 @@
+// 预测引擎：抓价 → 预测 → 结算 → 备份 → 推送，以及一个 60 秒轮询的调度器。
+// 设计原则：不依赖 crontab；每个动作都可重跑（靠数据库唯一键保证幂等）；
+// 错过的时间点在后续 tick 里自动补跑，并标记 rerun=1。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fetchCandles } from './sources.mjs';
+import { predictAll, MODELS } from './models.mjs';
+import * as q from './db.mjs';
+
+export const SYMBOLS = { binance: 'BTCUSDT', gate: 'BTC_USDT', bitfinex: 'BTCUSD' };
+const HOUR = 3600e3;
+const DAY = 86400e3;
+const dayStart = (t) => Math.floor(t / DAY) * DAY;
+const hourStart = (t) => Math.floor(t / HOUR) * HOUR;
+const iso = (ts) => new Date(ts).toISOString();
+
+const round = (n, d = 3) => (n === null || n === undefined ? null : Math.round(n * 10 ** d) / 10 ** d);
+
+export class Engine {
+  constructor(db, dbFile, backupsDir) {
+    this.db = db;
+    this.dbFile = dbFile;
+    this.backupsDir = backupsDir;
+    this.timer = null;
+    this.candles = { '1d': [], '1h': [] };
+    this.lastFetch = 0;
+    this.lastTick = null;
+  }
+
+  // ---------- 数据 ----------
+  async refresh() {
+    for (const interval of ['1d', '1h']) {
+      const limit = interval === '1d' ? 300 : 200;
+      const all = {};
+      for (const ex of Object.keys(SYMBOLS)) {
+        try {
+          // 校验源只取最近 30 根就够，主源取满
+          all[ex] = await fetchCandles(ex, interval, { limit: ex === 'binance' ? limit : 30 });
+          q.upsertCandles(this.db, ex, SYMBOLS[ex], interval, all[ex]);
+        } catch (e) {
+          q.logJob(this.db, 'fetch', interval, false, `${ex}: ${e.message}`);
+        }
+      }
+      this.candles[interval] = q.getCandles(this.db, 'binance', SYMBOLS.binance, interval, limit);
+    }
+    this.lastFetch = Date.now();
+  }
+
+  async ensureFresh(maxAgeMs = 10 * 60e3) {
+    if (Date.now() - this.lastFetch > maxAgeMs || !this.candles['1d'].length) await this.refresh();
+  }
+
+  // ---------- 预测 ----------
+  async predict(horizon, targetTs, { rerun = false, sim = false } = {}) {
+    await this.ensureFresh();
+    const rows = this.candles[horizon].filter((r) => r.ts < targetTs);
+    if (rows.length < 30) {
+      q.logJob(this.db, 'predict', horizon, false, `K 线不足（${rows.length}）`);
+      return { ok: false, reason: `K 线不足（${rows.length}）` };
+    }
+    const weights = this.ensWeights(horizon);
+    const preds = predictAll(rows, { interval: horizon, weights });
+    const made = preds.filter((p) => q.saveForecast(this.db, {
+      horizon, targetTs, model: p.model, symbol: 'BTC',
+      pctPred: p.pctPred, pUp: p.pUp, dirPred: p.dirPred,
+      lo: p.lo, hi: p.hi, features: p.features, rerun, sim,
+    })).length;
+    q.logJob(this.db, 'predict', horizon, true, `target=${iso(targetTs)} 新增 ${made}/${preds.length}`);
+    return { ok: true, made, rows: rows.length };
+  }
+
+  // ens 的权重：近 60 条已结算 Brier 的倒数（没有记录时等权）
+  ensWeights(horizon) {
+    const w = {};
+    for (const m of ['logit', 'mom5', 'meanrev']) {
+      const rows = q.recentScores(this.db, m, horizon, 60).filter((r) => Number.isFinite(r.brier));
+      if (!rows.length) { w[m] = 1; continue; }
+      const b = rows.reduce((s, r) => s + r.brier, 0) / rows.length;
+      w[m] = b > 0.001 ? 1 / b : 1000;
+    }
+    return w;
+  }
+
+  // ---------- 结算 ----------
+  async settle(horizon, targetTs) {
+    await this.ensureFresh();
+    const pending = q.pendingScores(this.db, horizon, targetTs);
+    if (!pending.length) return { ok: true, scored: 0 };
+    const main = this.candles[horizon];
+    const close = main.find((r) => r.ts === targetTs);
+    const prev = main.filter((r) => r.ts < targetTs).at(-1);
+    if (!close || !prev) {
+      q.logJob(this.db, 'settle', horizon, false, `缺 K 线 target=${iso(targetTs)}`);
+      return { ok: false, reason: '目标 K 线还没收线' };
+    }
+    const actualPct = (close.close / prev.close - 1) * 100;
+    const dirActual = actualPct >= 0.1 ? 'up' : actualPct <= -0.1 ? 'down' : 'flat';
+    const g = q.getClose(this.db, 'gate', SYMBOLS.gate, horizon, targetTs);
+    const b = q.getClose(this.db, 'bitfinex', SYMBOLS.bitfinex, horizon, targetTs);
+    const closes = [close.close, g, b].filter((x) => Number.isFinite(x));
+    // 三家收盘价的最大相对偏差，> 0.5% 记"数据可疑"，不进主成绩单
+    const spreadPct = closes.length > 1 ? ((Math.max(...closes) - Math.min(...closes)) / close.close) * 100 : null;
+    const suspicious = spreadPct !== null && spreadPct > 0.5;
+
+    for (const f of pending) {
+      const hitDir = f.dir_pred === 'flat' || dirActual === 'flat' ? null : f.dir_pred === dirActual ? 1 : 0;
+      q.saveScore(this.db, f.id, {
+        actualPct: round(actualPct), actualClose: close.close,
+        actualGate: g, actualBfx: b, spreadPct: round(spreadPct),
+        dirActual, hitDir,
+        absErr: round(Math.abs(f.pct_pred - actualPct)),
+        brier: round((f.p_up - (dirActual === 'up' ? 1 : 0)) ** 2, 4),
+        inInterval: f.lo <= actualPct && actualPct <= f.hi ? 1 : 0,
+        suspicious,
+      });
+    }
+    q.logJob(this.db, 'settle', horizon, true, `target=${iso(targetTs)} 结算 ${pending.length} 条 实际 ${round(actualPct)}%${suspicious ? ' 数据可疑' : ''}`);
+    return { ok: true, scored: pending.length, actualPct, suspicious };
+  }
+
+  // ---------- 备份 ----------
+  backup(kind = 'auto', keep = 10) {
+    const info = q.backup(this.db, this.dbFile, this.backupsDir, kind);
+    this.db.prepare('INSERT INTO backups (file, bytes, created_at, kind) VALUES (?, ?, ?, ?)')
+      .run(info.file, info.bytes, info.createdAt, kind);
+    const removed = q.pruneBackups(this.db, this.backupsDir, keep);
+    q.logJob(this.db, 'backup', '', true, `新增 ${path.basename(info.file)}（${Math.round(info.bytes / 1024)}KB），清理 ${removed} 份`);
+    return { ...info, removed };
+  }
+
+  // ---------- 调度 ----------
+  start() {
+    if (this.timer) return;
+    const loop = async () => {
+      try { await this.tick(); } catch (e) { q.logJob(this.db, 'tick', '', false, e.message); }
+    };
+    loop();
+    this.timer = setInterval(loop, 60e3);
+    this.timer.unref?.();
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  async tick() {
+    const now = Date.now();
+    this.lastTick = new Date().toISOString();
+    const day = dayStart(now);
+    const hour = hourStart(now);
+
+    // 日线：每日 UTC 01:00 预测当天；00:10 结算前一天
+    if (now - day >= HOUR && !q.getForecasts(this.db, '1d', day).length) {
+      await this.predict('1d', day, { rerun: now - day > DAY });
+    }
+    if (now >= day + 10 * 60e3) await this.settle('1d', day - DAY);
+
+    // 小时线：每小时 :05 预测下一个完整小时；:05 结算上一个小时
+    if (now - hour >= 5 * 60e3 && !q.getForecasts(this.db, '1h', hour + HOUR).length) {
+      await this.predict('1h', hour + HOUR, { rerun: now - hour - 5 * 60e3 > HOUR });
+    }
+    if (now >= hour + 5 * 60e3) await this.settle('1h', hour - HOUR);
+
+    // 备份：每日 UTC 03:00 之后一次；推送：01:05 之后一次
+    const today = iso(now).slice(0, 10);
+    const bk = this.db.prepare("SELECT id FROM backups WHERE created_at LIKE ? AND kind='auto'").get(`${today}%`);
+    if (!bk && now >= day + 3 * HOUR) this.backup('auto');
+
+    const pushed = q.getSetting(this.db, 'lastPush', '');
+    if (now >= day + HOUR + 5 * 60e3 && pushed !== today) {
+      await this.pushDaily().catch((e) => q.logJob(this.db, 'push', '', false, e.message));
+    }
+  }
+
+  // ---------- 飞书推送 ----------
+  async pushDaily() {
+    const hook = q.getSetting(this.db, 'feishuWebhook', '').trim();
+    if (!hook) return { ok: false, reason: '未配置 Webhook' };
+    const today = iso(Date.now()).slice(0, 10);
+    q.setSetting(this.db, 'lastPush', today);
+    const text = this.digestText();
+    const res = await fetch(hook, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ msg_type: 'text', content: { text } }),
+      signal: AbortSignal.timeout(12000),
+    });
+    const body = await res.text().catch(() => '');
+    q.logJob(this.db, 'push', '', res.ok, `HTTP ${res.status} ${body.slice(0, 120)}`);
+    return { ok: res.ok, status: res.status };
+  }
+
+  digestText() {
+    const now = Date.now();
+    const day = dayStart(now) - DAY;
+    const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred,
+      s.actual_pct, s.hit_dir, s.suspicious FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
+      WHERE f.horizon='1d' AND f.target_ts=? ORDER BY f.id`).all(day);
+    const actual = rows.find((r) => Number.isFinite(r.actual_pct))?.actual_pct;
+    const marks = rows.map((r) => `${r.model} ${r.hit_dir === null ? '·' : r.hit_dir ? '✓' : '✗'}`).join(' ');
+    const today = this.db.prepare(`SELECT model, pct_pred, p_up FROM forecasts WHERE horizon='1d' AND target_ts=? ORDER BY id`)
+      .all(day + DAY);
+    const t = today.map((r) => `${r.model} ${r.pct_pred > 0 ? '+' : ''}${r.pct_pred}% p=${r.p_up}`).join('\n');
+    return [
+      `【BTC 预测 · ${iso(day).slice(0, 10)}】`,
+      `实际：${Number.isFinite(actual) ? `${actual > 0 ? '+' : ''}${actual}%` : '未结算'}`,
+      `命中：${marks}`,
+      today.length ? `今日预测：\n${t}` : '今日预测未生成',
+      '详情：http://localhost:8787/#/forecast',
+    ].join('\n');
+  }
+
+  // ---------- 统计 ----------
+  stats(horizon = '1d', window = 30, { excludeSuspicious = true, excludeRerun = true, includeSim = false } = {}) {
+    const since = Date.now() - window * DAY;
+    const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim,
+      s.actual_pct, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious
+      FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since);
+    const simCount = rows.filter((r) => r.sim).length;
+    const kept = rows.filter((r) => (includeSim || !r.sim) && (!excludeSuspicious || !r.suspicious) && (!excludeRerun || !r.rerun));
+    const list = MODELS.map((model) => {
+      const xs = rows.filter((r) =>
+        r.model === model
+        && (!excludeSuspicious || !r.suspicious)
+        && (!excludeRerun || !r.rerun)
+        && (includeSim || !r.sim));
+      const n = xs.length;
+      const dirN = xs.filter((r) => r.hit_dir !== null).length;
+      const hit = xs.filter((r) => r.hit_dir === 1).length;
+      const rate = dirN ? hit / dirN : null;
+      const ci = rate === null ? null : wilson(hit, dirN);
+      return {
+        model, n, dirN, hit,
+        hitRate: rate === null ? null : round(rate * 100, 1),
+        ciLow: ci ? round(ci[0] * 100, 1) : null,
+        ciHigh: ci ? round(ci[1] * 100, 1) : null,
+        mae: n ? round(xs.reduce((s, r) => s + (r.abs_err || 0), 0) / n, 2) : null,
+        brier: n ? round(xs.reduce((s, r) => s + (r.brier || 0), 0) / n, 4) : null,
+        coverage: n ? round((xs.reduce((s, r) => s + (r.in_interval || 0), 0) / n) * 100, 1) : null,
+        sample: n < 30 ? '样本不足' : '正常',
+      };
+    });
+    return { horizon, window, total: kept.length, simCount, all: rows.length, models: list };
+  }
+
+  series(horizon = '1d', window = 30, model = 'ens', { includeSim = true } = {}) {
+    const since = Date.now() - window * DAY;
+    const rows = this.db.prepare(`SELECT f.target_ts, f.pct_pred, f.lo, f.hi, f.dir_pred,
+      s.actual_pct, s.hit_dir, s.suspicious, f.sim FROM forecasts f JOIN scores s ON s.forecast_id=f.id
+      WHERE f.horizon=? AND f.model=? AND f.target_ts>=? ORDER BY f.target_ts`).all(horizon, model, since);
+    const use = rows.filter((r) => includeSim || !r.sim);
+    let hit = 0; let dirN = 0;
+    return use.map((r) => {
+      if (r.hit_dir !== null) { dirN++; if (r.hit_dir) hit++; }
+      return {
+        ts: r.target_ts, pred: r.pct_pred, lo: r.lo, hi: r.hi,
+        actual: r.actual_pct, hit: r.hit_dir, suspicious: !!r.suspicious, sim: !!r.sim,
+        cumHitRate: dirN ? round((hit / dirN) * 100, 1) : null,
+      };
+    });
+  }
+}
+
+// Wilson 95% 置信区间（小样本也不失真）
+function wilson(k, n) {
+  if (!n) return [0, 0];
+  const z = 1.96;
+  const p = k / n;
+  const d = 1 + z * z / n;
+  const c = p + z * z / (2 * n);
+  const m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
+  return [(c - m) / d, (c + m) / d];
+}
+
+export function openEngine({ db, dbFile, backupsDir }) {
+  return new Engine(db, dbFile, backupsDir);
+}
+
+export function ensureDirs(dataDir) {
+  fs.mkdirSync(dataDir, { recursive: true });
+}

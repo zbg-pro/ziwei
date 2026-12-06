@@ -1,0 +1,169 @@
+// 统计组模型：2 条基线 + 3 条规则 + 1 个逻辑回归 + 1 条组合线。
+// 所有函数都是纯函数：给一串已收线的 K 线，返回预测，不碰数据库、不联网。
+// 统一映射（文档第三节）：p_up = 0.5 + 0.05*score（只有术数组用）；统计组直接出概率。
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mean = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+const sd = (a) => {
+  const m = mean(a);
+  return Math.sqrt(mean(a.map((x) => (x - m) ** 2)) || 0);
+};
+
+export const MODELS = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens'];
+
+// 单根 K 线的振幅（百分比），ATR 的原料
+const rangePct = (r) => ((r.high - r.low) / r.close) * 100;
+
+export function atrPct(rows, n = 20) {
+  const last = rows.slice(-n);
+  return last.length ? mean(last.map(rangePct)) || 0.1 : 0.1;
+}
+
+function ma(rows, n) {
+  const last = rows.slice(-n);
+  return last.length ? mean(last.map((r) => r.close)) : rows[rows.length - 1].close;
+}
+
+function rsi(rows, n = 14) {
+  const s = rows.slice(-(n + 1));
+  let up = 0;
+  let down = 0;
+  for (let i = 1; i < s.length; i++) {
+    const d = s[i].close - s[i - 1].close;
+    if (d > 0) up += d; else down -= d;
+  }
+  if (up + down === 0) return 50;
+  return (up / (up + down)) * 100;
+}
+
+const ret = (rows, i, k) => (i - k < 0 ? 0 : (rows[i].close / rows[i - k].close - 1) * 100);
+
+// 特征只用到第 i 根（含）及之前的数据，绝不看后面
+export function featuresAt(rows, i, interval) {
+  const atr = atrPct(rows.slice(0, i + 1)) || 0.1;
+  const t = rows[i];
+  const vols = rows.slice(Math.max(0, i - 19), i + 1).map((r) => r.volume);
+  const vmean = mean(vols);
+  const vsd = sd(vols) || 1;
+  const d = new Date(t.ts);
+  const phase = interval === '1h' ? (d.getUTCHours() / 24) : (d.getUTCDay() / 7);
+  return {
+    r1: ret(rows, i, 1) / atr,
+    r3: ret(rows, i, 3) / atr,
+    r7: ret(rows, i, 7) / atr,
+    r14: ret(rows, i, 14) / atr,
+    ma20dev: ((t.close / ma(rows.slice(0, i + 1), 20) - 1) * 100) / atr,
+    rsi14: (rsi(rows.slice(0, i + 1)) - 50) / 25,
+    range_atr: rangePct(t) / atr,
+    volz: (t.volume - vmean) / vsd,
+    cyc_sin: Math.sin(2 * Math.PI * phase),
+    cyc_cos: Math.cos(2 * Math.PI * phase),
+  };
+}
+
+const FEATURE_KEYS = ['r1', 'r3', 'r7', 'r14', 'ma20dev', 'rsi14', 'range_atr', 'volz', 'cyc_sin', 'cyc_cos'];
+const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+
+// 逻辑回归：纯 JS SGD，L2 正则。样本不足 60 条时返回 null（上层会输出 p=0.5）
+export function trainLogit(rows, interval) {
+  const samples = [];
+  const start = 21;
+  for (let i = start; i < rows.length - 1; i++) {
+    const x = featuresAt(rows, i, interval);
+    const y = rows[i + 1].close > rows[i].close ? 1 : 0;
+    samples.push({ x, y });
+  }
+  const use = samples.slice(-180);
+  if (use.length < 60) return null;
+
+  const mu = {}; const s = {};
+  for (const k of FEATURE_KEYS) {
+    const vals = use.map((d) => d.x[k]);
+    mu[k] = mean(vals);
+    s[k] = sd(vals) || 1;
+  }
+  const xs = use.map((d) => FEATURE_KEYS.map((k) => (d.x[k] - mu[k]) / s[k]));
+  const ys = use.map((d) => d.y);
+
+  let w = FEATURE_KEYS.map(() => 0);
+  let b = 0;
+  const lr = 0.05;
+  const l2 = 0.01;
+  for (let ep = 0; ep < 200; ep++) {
+    const gw = FEATURE_KEYS.map(() => 0);
+    let gb = 0;
+    for (let j = 0; j < xs.length; j++) {
+      const p = sigmoid(xs[j].reduce((acc, v, k) => acc + v * w[k], b));
+      const err = p - ys[j];
+      for (let k = 0; k < w.length; k++) gw[k] += err * xs[j][k];
+      gb += err;
+    }
+    for (let k = 0; k < w.length; k++) w[k] -= lr * (gw[k] / xs.length + l2 * w[k]);
+    b -= lr * (gb / xs.length);
+  }
+  return { w, b, mu, s };
+}
+
+function logitPredict(model, rows, interval) {
+  if (!model) return 0.5;
+  const i = rows.length - 1;
+  const f = featuresAt(rows, i, interval);
+  const x = FEATURE_KEYS.map((k) => (f[k] - model.mu[k]) / model.s[k]);
+  return sigmoid(x.reduce((acc, v, k) => acc + v * model.w[k], model.b));
+}
+
+const dirOf = (pct) => (pct >= 0.1 ? 'up' : pct <= -0.1 ? 'down' : 'flat');
+
+// 主入口：rows 是已收线的 K 线（升序，末尾是最近一根），weights 为 ens 的三方权重
+export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 } } = {}) {
+  const atr = atrPct(rows) || 0.1;
+  const i = rows.length - 1;
+  const r1 = ret(rows, i, 1);
+  const r5 = mean([1, 2, 3, 4, 5].map((k) => ret(rows, i, k)));
+  const z = clamp(((rows[i].close / ma(rows, 20) - 1) * 100) / atr, -3, 3);
+  const logitP = logitPredict(trainLogit(rows, interval), rows, interval);
+
+  const pMom = clamp(0.5 + r1 / (4 * atr), 0.35, 0.65);
+  const pMom5 = clamp(0.5 + r5 / (4 * atr), 0.35, 0.65);
+  const pRev = clamp(0.5 - z * 0.05, 0.35, 0.65);
+
+  const raw = {
+    naive0: { pct: 0, p: 0.5, dir: 'flat' },
+    coin: { pct: 0, p: 0.5, dir: hashCoin(rows[i].ts) ? 'up' : 'down' },
+    mom: { pct: clamp(0.5 * r1, -8, 8), p: pMom, dir: dirOf(clamp(0.5 * r1, -8, 8)) },
+    mom5: { pct: clamp(0.3 * r5, -8, 8), p: pMom5, dir: dirOf(clamp(0.3 * r5, -8, 8)) },
+    meanrev: { pct: clamp(-0.5 * z * atr, -8, 8), p: pRev, dir: dirOf(clamp(-0.5 * z * atr, -8, 8)) },
+    logit: { p: logitP, pct: clamp((logitP - 0.5) * 2 * atr, -8, 8), cold: logitP === 0.5 },
+  };
+  raw.logit.dir = dirOf(raw.logit.pct);
+
+  const wsum = (weights.logit || 0) + (weights.mom5 || 0) + (weights.meanrev || 0) || 3;
+  const wl = (weights.logit || 1) / wsum;
+  const wm = (weights.mom5 || 1) / wsum;
+  const wr = (weights.meanrev || 1) / wsum;
+  const pEns = wl * raw.logit.p + wm * raw.mom5.p + wr * raw.meanrev.p;
+  const pctEns = wl * raw.logit.pct + wm * raw.mom5.pct + wr * raw.meanrev.pct;
+  raw.ens = { p: clamp(pEns, 0.35, 0.65), pct: clamp(pctEns, -8, 8), dir: dirOf(pctEns) };
+
+  return MODELS.map((m) => {
+    const v = raw[m];
+    const half = 1.3 * atr;
+    return {
+      model: m,
+      pctPred: round(v.pct),
+      pUp: round(v.p),
+      dirPred: v.dir,
+      lo: round(v.pct - half),
+      hi: round(v.pct + half),
+      features: { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false },
+    };
+  });
+}
+
+const round = (n) => Math.round(n * 1000) / 1000;
+// coin 的方向：用目标时刻做种子，事后无法改（同一时刻永远同一方向）
+function hashCoin(ts) {
+  let h = 2166136261 ^ (ts % 2147483647);
+  h = Math.imul(h ^ (h >>> 13), 16777619);
+  return (h >>> 0) % 2 === 0;
+}
