@@ -20,6 +20,8 @@ const pad = (n) => String(n).padStart(2, '0');
 const say = (s) => console.log(s);
 
 const jz = Number(process.argv[2]);
+// --force：忽略“已就绪”判断，强制重下原料并重切块（删过原料后想重建时用）
+const FORCE = process.argv.includes('--force');
 if (!Number.isInteger(jz) || jz < 0 || jz > 59) {
   say('用法：node tools/pro-install.mjs <0-59>（甲子序号）');
   process.exit(1);
@@ -97,7 +99,7 @@ async function main() {
   const shardFile = path.join(PRO, `jiazi-${pad(jz)}-${''}`); void shardFile;
   const chunkDir = path.join(PRO, 'chunks', `jiazi-${pad(jz)}`);
   const indexPath = path.join(PRO, 'index', `jiazi-${pad(jz)}.json`);
-  if (fs.existsSync(indexPath) && fs.existsSync(chunkDir) && fs.readdirSync(chunkDir).length >= 360) {
+  if (!FORCE && fs.existsSync(indexPath) && fs.existsSync(chunkDir) && fs.readdirSync(chunkDir).length >= 360) {
     say(`DONE 分片 jiazi-${pad(jz)} 早已就绪（${fs.readdirSync(chunkDir).length} 个日块）`);
     return;
   }
@@ -115,6 +117,10 @@ async function main() {
     say('STEP 分片已存在，跳过下载');
   }
 
+  if (FORCE && fs.existsSync(chunkDir)) {
+    say('STEP --force：清掉旧日块重切');
+    for (const f of fs.readdirSync(chunkDir)) fs.unlinkSync(path.join(chunkDir, f));
+  }
   say('STEP 切块建索引（约 5 分钟/片）');
   await run(process.execPath, [path.join(HERE, 'pro-index.mjs'), path.basename(dest)]);
   const idx = JSON.parse(fs.readFileSync(indexPath, 'utf8'));

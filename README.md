@@ -88,7 +88,7 @@ node tools/pro-index.mjs jiazi-06-gengwu.jsonl.zst   # 只重建某一分片的�
 
 - 索引产物：`data-pro/chunks/jiazi-XX/<月>-<日>.jsonl.zst`（一天一块，24 条记录）+ `data-pro/index/jiazi-XX.json`（天数/条数/耗时/分片 sha256）
 - 建索引＝把 617MB 分片**顺序全解压一遍**（解开约 39GB 原始文本），边读边按天切块再用 zstd -6 压回去，单片约 300 秒；zstd 单帧不能随机跳，所以没有“只解一小段”的捷径
-- 删原料：`node tools/pro-prune.mjs jiazi-06`（体检：索引 360 天/8640 条、块抽样 `zstd -t`、分片 sha256 与索引一致）→ 加 `--yes` 才真删；查询只读块，删了照常秒开，重建只需 `node tools/pro-install.mjs <jz>`
+- 删原料：`node tools/pro-prune.mjs jiazi-06`（体检：索引 360 天/8640 条、块抽样 `zstd -t`、分片 sha256 与索引一致）→ 加 `--yes` 才真删；查询只读块，删了照常秒开，重建只需 `node tools/pro-install.mjs <jz> --force`（会重下原料并重切）
 - 流年默认定位到**当前虚岁**那一页并高亮「现在」，翻页按钮旁有「回到现在」
 - 上游监控：服务启动 8 秒后查一次 `MANIFEST.json`，之后每 24 小时一次（`PRO_NO_CHECK=1` 关），页面顶部显示上游分片数；**只比对，不自动下载**
 - 磁盘：单片原始 617MB + 日块 1.3GB；60 片全下约 36GB 原始。不要全下 —— 谁来看就下谁那一片
