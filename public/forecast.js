@@ -49,6 +49,7 @@ const state = {
   sim: true,                                  // 默认带历史回填，否则没图可看
   selected: ['ens', 'liuyao', 'bazi', 'ziwei', 'cezi'], // 主图/累计图默认对比这 5 条
   data: null,                                 // 当前周期的 series 缓存：{id -> [{ts,pred,actual,hit,cumHitRate}]}
+  tz: (() => { try { return localStorage.getItem('fcTz') || 'local'; } catch { return 'local'; } })(), // 时间轴：local | utc
 };
 
 // ---------- 小工具 ----------
@@ -60,9 +61,16 @@ const signed = (v, d = 2) => {
 };
 const cls = (v) => (v > 0.1 ? 'up' : v < -0.1 ? 'down' : 'flat');
 const arrow = (v) => (v > 0.1 ? '↑' : v < -0.1 ? '↓' : '→');
-const dayOf = (ts) => new Date(ts).toISOString().slice(0, 10);
-const hourOf = (ts) => new Date(ts).toISOString().slice(5, 13).replace('T', ' ');
+const pad2 = (n) => String(n).padStart(2, '0');
+const dayOf = (ts) => new Date(ts).toISOString().slice(0, 10);                 // 日线：UTC 日（K 线本身按 UTC 切）
+const hourOf = (ts) => {
+  const d = new Date(ts);
+  if (state.tz === 'utc') return d.toISOString().slice(5, 13).replace('T', ' ');
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:00`;  // 本地时区
+};
 const stampOf = (ts) => (state.horizon === '1h' ? hourOf(ts) : dayOf(ts));
+// 坐标轴/浮层里标注“这是哪个时区的时间”
+const tzTag = () => (state.horizon === '1h' ? (state.tz === 'utc' ? 'UTC' : '本地时间') : 'UTC 日');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 async function api(path, body) {
@@ -202,7 +210,7 @@ function attachCumHover(host, pts, selected, series) {
       const col = p && p.cumHitRate !== null ? (p.cumHitRate >= 50 ? '#2f7d32' : '#a8201a') : '#9b9184';
       return `<div><span style="color:${M[id].color}">━</span> ${M[id].name} <b style="color:${col}">${v}</b></div>`;
     });
-    tip.innerHTML = `<div style="color:#8a7d6a;margin-bottom:2px">截至 ${stampOf(pts[i])} UTC</div>${rows.join('')}`;
+    tip.innerHTML = `<div style="color:#8a7d6a;margin-bottom:2px">截至 ${stampOf(pts[i])} ${tzTag()}</div>${rows.join('')}`;
     tip.style.display = 'block';
     const gx = padL + i * step;
     guide.setAttribute('x1', gx); guide.setAttribute('x2', gx); guide.style.display = '';
@@ -243,7 +251,7 @@ function drawHeat(hostId, series, ids) {
     const rate = dirN ? (hit / dirN * 100) : null;
     svg += `<text x="${W - rightW + 10}" y="${cy + rowH / 2 + 4}" font-size="11" fill="${rate >= 50 ? '#2f7d32' : rate !== null ? '#a8201a' : '#9b9184'}" text-anchor="start">${rate === null ? '—' : rate.toFixed(0) + '%'}</text>`;
   });
-  svg += `<text x="${labelW + plotW / 2}" y="${H - 6}" font-size="10" fill="#9b9184" text-anchor="middle">${stampOf(pts[0])} → ${stampOf(pts[pts.length - 1])}（共 ${pts.length} 段）</text>`;
+  svg += `<text x="${labelW + plotW / 2}" y="${H - 6}" font-size="10" fill="#9b9184" text-anchor="middle">${stampOf(pts[0])} → ${stampOf(pts[pts.length - 1])}（共 ${pts.length} 段 · ${tzTag()}）</text>`;
   host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${svg}</svg>`;
 }
 
@@ -274,7 +282,7 @@ function attachHover(host, pts, selected, actual, series) {
       if (!p) continue;
       rows.push(`<div><span style="color:${M[id].color}">━</span> ${M[id].name} ${p.pred === null ? '—' : signed(p.pred)}${p.hit === 1 ? ' <span style="color:#2f7d32">✓</span>' : p.hit === 0 ? ' <span style="color:#a8201a">✗</span>' : ''}</div>`);
     }
-    tip.innerHTML = `<div style="color:#8a7d6a;margin-bottom:2px">${stampOf(pts[i])} UTC</div>${rows.join('')}`;
+    tip.innerHTML = `<div style="color:#8a7d6a;margin-bottom:2px">${stampOf(pts[i])} ${tzTag()}</div>${rows.join('')}`;
     tip.style.display = 'block';
     const gx = padL + i * step;
     guide.setAttribute('x1', gx); guide.setAttribute('x2', gx); guide.style.display = '';
@@ -383,7 +391,7 @@ function renderToday(st) {
   $('kPriceSub').innerHTML = live.priceTs
     ? (staleH > 6
       ? `<span class="down">⚠ 行情已停更 ${staleH >= 24 ? Math.floor(staleH / 24) + ' 天' : staleH + ' 小时'}（抓价失败，预测基于旧数据）</span>`
-      : `1h 收盘 · ${hourOf(live.priceTs)} UTC`)
+      : `1h 收盘 · ${hourOf(live.priceTs)} ${tzTag()}`)
     : '暂无行情';
   $('kActual').innerHTML = `<span class="${cls(isH ? live.hourChg : live.dayChg)}">${signed(isH ? live.hourChg : live.dayChg)}</span>`;
   $('kActualSub').textContent = isH ? `上一小时（今日在途 ${signed(live.dayChg)}）` : '今日在途（现价 vs 昨收）';
@@ -396,7 +404,7 @@ function renderToday(st) {
 
   // ---- 今日预测明细 ----
   $('todayTitle').firstChild.textContent = (isH ? '本小时预测明细 ' : '今日预测明细 ');
-  $('todayNote').textContent = targetTs ? `目标 ${stampOf(targetTs)} UTC` : '未生成';
+  $('todayNote').textContent = targetTs ? `目标 ${stampOf(targetTs)} ${tzTag()}` : '未生成';
   if (!preds.length) {
     $('todayTable').innerHTML = `<div class="muted">还没有${isH ? '本小时' : '今日'}预测。${isH ? '每小时 :05 自动生成' : '每日 UTC 01:00 自动生成'}，也可点「立即预测」。</div>`;
   } else {
@@ -557,6 +565,21 @@ async function reloadPeriod() {
 }
 
 // ---------- 事件绑定 ----------
+// 时区切换：只影响小时线的横轴与浮层显示（K 线本身按 UTC 切）
+const tzBtn = $('tzBtn');
+function paintTzBtn() {
+  if (!tzBtn) return;
+  tzBtn.textContent = `时间轴：${state.tz === 'utc' ? 'UTC' : '本地'}`;
+}
+if (tzBtn) {
+  tzBtn.addEventListener('click', () => {
+    state.tz = state.tz === 'utc' ? 'local' : 'utc';
+    try { localStorage.setItem('fcTz', state.tz); } catch {}
+    paintTzBtn();
+    renderCharts();
+  });
+}
+
 [...document.querySelectorAll('.period-tabs [data-h]')].forEach((b) => b.addEventListener('click', async () => {
   state.horizon = b.dataset.h;
   state.window = state.horizon === '1h' ? 30 : 90;
@@ -614,6 +637,7 @@ if (/h=1h/.test(location.hash)) {
   [...document.querySelectorAll('.period-tabs [data-h]')].forEach((x) => x.classList.toggle('on', x.dataset.h === '1h'));
 }
 
+paintTzBtn();
 renderChips();
 renderMethodCards();
 buildWindowOptions();
