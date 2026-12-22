@@ -128,7 +128,7 @@ function render(r) {
       <div><span>合计修正</span><b>${ts.totalCorrMin} 分</b></div>
       <div><span>换日</span><b>${ts.dayOffset === 0 ? '不换日' : ts.dayOffset > 0 ? '顺延次日' : '回退前日'}</b></div>
       <div><span>盘键</span><b><code>${esc(meta.key)}</code></b></div>
-      <div><span>日柱</span><b>${esc(meta.jzName)}（第 ${meta.jz} 片）</b></div>
+      <div><span>生年干支</span><b>${esc(meta.jzName)}（第 ${meta.jz} 片）</b></div>
       <div><span>命宫 / 身宫</span><b>${BRANCHES[Number(record.mingBranch)] || record.mingBranch} / ${BRANCHES[Number(record.shenBranch)] || record.shenBranch}</b></div>
       <div><span>五行局</span><b>${esc(record.wxj)}</b></div>
       <div><span>命主</span><b>${esc(record.ms)}</b></div>
@@ -196,18 +196,23 @@ function render(r) {
     const d = record.daxian[Number(tr.dataset.dx)];
     $('dxText').innerHTML = `<h3>${esc(d.palace)} · ${d.age?.[0]}–${d.age?.[1]} 岁</h3>` + md(d.c?.overview);
   };
-  renderYears(record, 0);
+  // 当前虚岁：今年 − 出生公历年 + 1（农历年口径，跨春节差 1 岁以内，够定位窗口）
+  const birthYear = Number(String(record.refSolar || '').slice(0, 4)) || 0;
+  const curAge = birthYear ? Math.min(120, Math.max(1, new Date().getFullYear() - birthYear + 1)) : 1;
+  window.__curAge = curAge;
+  renderYears(record, Math.floor((curAge - 1) / 10));
 }
 
 function renderYears(record, page) {
   yearPage = page;
   const list = record.liunian || [];
   const per = 10;
+  const cur = window.__curAge || 1;
   const start = page * per;
   const slice = list.slice(start, start + per);
   $('lnBody').innerHTML = slice.map((y) => `
-    <tr class="clickable" data-age="${y.age}">
-      <td>${y.age}</td><td>${esc(y.palace)}</td>
+    <tr class="clickable ${y.age === cur ? 'now' : ''}" data-age="${y.age}">
+      <td>${y.age}${y.age === cur ? ' <span class="badge warn">现在</span>' : ''}</td><td>${esc(y.palace)}</td>
       <td>${esc(y.taisuiStemName || '')}${esc(y.taisuiBranchName || '')}</td>
       <td>${esc((y.taisuiSihua || []).join('、') || '—')}</td>
     </tr>`).join('');
@@ -216,11 +221,17 @@ function renderYears(record, page) {
   for (let i = 0; i < pages; i++) {
     btns.push(`<button class="chip ${i === page ? 'on' : ''}" data-page="${i}">${i * per + 1}–${Math.min(list.length, i * per + per)}</button>`);
   }
-  $('lnPager').innerHTML = btns.join('');
+  $('lnPager').innerHTML = btns.join('') + (cur >= 1 && cur <= list.length
+    ? ` <button class="chip" data-page="${Math.floor((cur - 1) / per)}">回到现在（虚岁 ${cur}）</button>` : '');
   $('lnPager').onclick = (e) => {
     const b = e.target.closest('[data-page]');
     if (b) renderYears(record, Number(b.dataset.page));
   };
+  // 打开就有内容：默认展开「现在」这一年的原文
+  const nowRow = slice.find((y) => y.age === cur);
+  $('lnText').innerHTML = nowRow
+    ? `<h3>虚岁 ${nowRow.age} · ${esc(nowRow.palace)}宫 · ${esc(nowRow.taisuiStemName || '')}${esc(nowRow.taisuiBranchName || '')} 年（现在）</h3>` + md(nowRow.c?.overview)
+    : '';
   $('lnBody').onclick = (e) => {
     const tr = e.target.closest('[data-age]');
     if (!tr) return;

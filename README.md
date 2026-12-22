@@ -77,7 +77,7 @@ TAG=v4.1 ./tools/update-data.sh  # 换 release 版本
 
 - 页面：`http://localhost:8787/pro`，也支持带参直接出盘：`/pro?date=1990-05-05&time=08:30&gender=male&city=清远`
 - 数据目录：`data-pro/`（与简单版的 `data/` 完全隔离，简单版一行没动）
-- 分片规则：final-edition 按**日柱六十甲子**切 60 片，每片 360 天 × 24 盘；某人生日落在第几片由日柱决定，用谁才下谁
+- 分片规则：final-edition 按**出生年干支**（农历年，跨春节切换）切 60 片；每片＝该干支年份的全部农历 12 月 × 30 日 × 12 时辰 × 2 性别 = 8640 盘，同一个干支每 60 年重复一次（如甲子06＝庚午年：1930 / 1990 / 2050…）。**一个人只用到自己出生年干支那一片**
 - 查询链路：真太阳时（经度修正 + 均时差）→ 唯一盘键 `jz-lm-ld-时辰-性别` → 命中本机某片的**当天日块**（约 100MB 原始 / 3.5MB 压缩），实测 0.1–0.8 秒
 
 ```bash
@@ -86,7 +86,10 @@ node tools/pro-assets.mjs           # 重建轻量索引：日历 1600–2099 / 
 node tools/pro-index.mjs jiazi-06-gengwu.jsonl.zst   # 只重建某一分片的日块索引
 ```
 
-- 索引产物：`data-pro/chunks/jiazi-XX/<月>-<日>.jsonl.zst`（一天一块，24 条记录）+ `data-pro/index/jiazi-XX.json`（天数/条数/耗时）
+- 索引产物：`data-pro/chunks/jiazi-XX/<月>-<日>.jsonl.zst`（一天一块，24 条记录）+ `data-pro/index/jiazi-XX.json`（天数/条数/耗时/分片 sha256）
+- 建索引＝把 617MB 分片**顺序全解压一遍**（解开约 39GB 原始文本），边读边按天切块再用 zstd -6 压回去，单片约 300 秒；zstd 单帧不能随机跳，所以没有“只解一小段”的捷径
+- 删原料：`node tools/pro-prune.mjs jiazi-06`（体检：索引 360 天/8640 条、块抽样 `zstd -t`、分片 sha256 与索引一致）→ 加 `--yes` 才真删；查询只读块，删了照常秒开，重建只需 `node tools/pro-install.mjs <jz>`
+- 流年默认定位到**当前虚岁**那一页并高亮「现在」，翻页按钮旁有「回到现在」
 - 上游监控：服务启动 8 秒后查一次 `MANIFEST.json`，之后每 24 小时一次（`PRO_NO_CHECK=1` 关），页面顶部显示上游分片数；**只比对，不自动下载**
 - 磁盘：单片原始 617MB + 日块 1.3GB；60 片全下约 36GB 原始。不要全下 —— 谁来看就下谁那一片
 

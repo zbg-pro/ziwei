@@ -37,6 +37,8 @@
   table.plain th, table.plain td { border-bottom: 1px solid #f1f5f9; padding: 6px 8px; text-align: left; }
   table.plain tr.clickable { cursor: pointer; }
   table.plain tr.clickable:hover { background: #f8fafc; }
+  table.plain tr.now { background: #fff8e6; }
+  table.plain tr.now td { font-weight: 600; }
   .empty { font-size: 13px; color: #9ca3af; }
   .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; }
   .badge.good { background: #dcfce7; color: #166534; }
@@ -56,7 +58,7 @@
     </span>
   </div>
   <p class="pro-note">
-    数据来源：上游 <b>final-edition</b> 数据集（按日柱六十甲子切成 60 个分片，每片 360 天 × 24 盘）。
+    数据来源：上游 <b>final-edition</b> 数据集（按<b>出生年干支</b>六十甲子切成 60 个分片；每片＝该干支年份的全部农历 12 月 × 30 日 × 12 时辰 × 2 性别 = 8640 盘，同一个干支每 60 年重复一次）。
     本页只读专业版自己的索引 <code>data-pro/</code>，与简单版（首页）完全隔离，互不影响。
     一次查询 = 真太阳时换算 → 唯一盘键 → 命中本机某一片的某一天块（约 0.1–0.8 秒）。
   </p>
