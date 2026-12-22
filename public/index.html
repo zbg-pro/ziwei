@@ -74,6 +74,32 @@
     <div class="err" id="err"></div>
   </form>
 
+  <section class="dataset" id="dataset">
+    <div class="ds-head">
+      <h3>数据集 · 13 维原文</h3>
+      <span class="ds-badge" id="dsBadge">读取中…</span>
+    </div>
+    <p class="ds-note">
+      只有「13 维原文解读」这一栏会读这份数据（按年份预生成的断语，装了哪年读哪年）。
+      紫微盘面、八字、大运、六爻、测字、合盘都是本机按规则<b>实时计算</b>，不读数据文件——所以缺数据也能排盘，只是没有原文段落可引。
+    </p>
+    <div class="ds-grid">
+      <div><span>数据目录</span><b id="dsDir">—</b></div>
+      <div><span>已装年份</span><b id="dsYears">—</b></div>
+      <div><span>数据版本</span><b id="dsVer">—</b></div>
+      <div><span>磁盘占用</span><b id="dsSize">—</b></div>
+      <div><span>zstd</span><b id="dsZstd">—</b></div>
+    </div>
+    <div class="ds-remote" id="dsRemote">正在检查远端版本…</div>
+    <div class="ds-actions">
+      <button type="button" id="dsCheck">检查更新</button>
+      <button type="button" id="dsUpdate">补齐缺失年份</button>
+      <button type="button" id="dsVerify" title="逐个比对 sha256，约 15 秒">校验文件完好</button>
+      <span class="ds-hint" id="dsHint">更新走 GitHub Release，校验 sha256 + zstd 后原子替换，失败不会动旧文件</span>
+    </div>
+    <pre class="ds-log hidden" id="dsLog"></pre>
+  </section>
+
   <div id="out" class="hidden">
     <section class="summary">
       <div class="row" id="summaryRow"></div>

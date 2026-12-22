@@ -42,9 +42,21 @@ export function createRoutes(ctx) {
       const hourNext = q.getForecasts(db, '1h', hour + 3600e3);
       const hourLast = db.prepare(`SELECT f.model, f.pct_pred, s.actual_pct, s.hit_dir FROM forecasts f
         LEFT JOIN scores s ON s.forecast_id=f.id WHERE f.horizon='1h' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(hour - 3600e3);
+      // 实时价与在途涨跌：取主源最近两根 1h / 1d K 线（引擎每 10 分钟刷新一次）
+      const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
+      const hh = db.prepare(`SELECT ts,close FROM candles WHERE exchange='binance' AND symbol='BTCUSDT' AND interval='1h' ORDER BY ts DESC LIMIT 2`).all();
+      const dd = db.prepare(`SELECT ts,close FROM candles WHERE exchange='binance' AND symbol='BTCUSDT' AND interval='1d' ORDER BY ts DESC LIMIT 2`).all();
+      const live = {
+        price: hh[0]?.close ?? null,
+        priceTs: hh[0]?.ts ?? null,
+        hourChg: hh.length > 1 ? r2((hh[0].close / hh[1].close - 1) * 100) : null,
+        // 在途日线 = 现价 / 昨日日收盘 - 1（与日线预测同口径：今收 vs 昨收）
+        dayChg: hh.length && dd.length > 1 ? r2((hh[0].close / dd[1].close - 1) * 100) : null,
+      };
       return json(res, {
         lastTick: e.lastTick,
         candles: { '1d': e.candles['1d'].length, '1h': e.candles['1h'].length },
+        live,
         todayTarget: day,
         today: today.map((f) => ({ model: f.model, pct: f.pct_pred, pUp: f.p_up, lo: f.lo, hi: f.hi, dir: f.dir_pred, rerun: !!f.rerun })),
         yesterday,

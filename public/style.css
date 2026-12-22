@@ -341,3 +341,27 @@ body.print-all #tab-cezi, body.print-all #tab-hepan { display: block !important;
 .sv-act button:hover { border-color: var(--accent); color: var(--accent); }
 .sv-act button.danger, #cpClear.danger { color: #a24a3a; border-color: #e6cdc4; }
 .sv-act button.danger:hover { background: #fbeeea; }
+
+/* ---------- 数据集卡片 ---------- */
+.dataset { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; margin-top: 16px; box-shadow: var(--shadow); }
+.ds-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.ds-head h3 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .5px; }
+.ds-badge { font-size: 12px; padding: 1px 9px; border-radius: 20px; background: #f4f0e6; color: #6b5f45; border: 1px solid #e3dac6; }
+.ds-badge.good { background: #eef5e8; color: #4b6b34; border-color: #d5e4c8; }
+.ds-badge.bad { background: #fbeeea; color: #8c4a3a; border-color: #eed6cd; }
+.ds-note { margin: 0 0 12px; font-size: 12.5px; color: var(--sub); line-height: 1.7; }
+.ds-note b { color: #4a4438; font-weight: 600; }
+.ds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px 16px; }
+.ds-grid > div { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; background: #fbf7ef; border: 1px solid #efe7d7; border-radius: 9px; }
+.ds-grid span { font-size: 11px; color: #a08a68; letter-spacing: .04em; }
+.ds-grid b { font-size: 12.5px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; word-break: break-all; }
+.ds-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.ds-actions button { font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: #5a5449; cursor: pointer; }
+.ds-actions button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.ds-actions button:disabled { opacity: .5; cursor: default; }
+.ds-hint { font-size: 11.5px; color: #b0a795; }
+.ds-log { margin: 10px 0 0; padding: 10px 12px; background: #2f2b26; color: #e8e0d0; border-radius: 9px; font-size: 12px; line-height: 1.65; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.ds-remote { margin-top: 10px; font-size: 12px; color: var(--sub); }
+.ds-remote.warn { color: #96631a; }
+.ds-remote.bad { color: #8c4a3a; }
+.ds-badge.warn { background: #fdf3e2; color: #96631a; border-color: #eedbb8; }

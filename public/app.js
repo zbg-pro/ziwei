@@ -318,7 +318,7 @@ function renderReading() {
   const r = state.reading;
   if (!r) {
     $('dimnav').innerHTML = '';
-    $('dimBody').innerHTML = '<div class="empty">这一年的数据文件不存在（数据集覆盖 1950–2026），只有盘面没有解读。</div>';
+    $('dimBody').innerHTML = `<div class="empty">这一年的数据文件不存在，只有盘面没有解读。<br>下面的「数据集」卡片里能看到已装了哪些年份，缺的可以一键补齐。</div>`;
     return;
   }
   $('dimnav').innerHTML = r.dims.map((d) => `
@@ -856,3 +856,94 @@ window.addEventListener('load', () => {
   if (/cz=1/.test(location.hash)) { $('czZi').value = '发'; $('czStrokes').value = '5'; $('czQ').value = '这笔款能不能到'; setTimeout(() => $('czGo').click(), 300); }
   if (/go=1/.test(location.hash)) setTimeout(() => $('lyGo').click(), 900);
 });
+
+/* ---------- 数据集卡片 ---------- */
+const fmtBytes = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? (n / 1024).toFixed(0) + ' KB' : n + ' B';
+
+function paintDataset(d) {
+  if (!d) return;
+  $('dsDir').textContent = d.dir || '—';
+  const span = d.manifest?.span || '';
+  const notes = [];
+  if (d.missing?.length) notes.push(`缺 ${d.missing.join(' ')}`);
+  if (d.badSize?.length) notes.push(`${d.badSize.join(' ')} 大小异常`);
+  $('dsYears').textContent = d.count
+    ? `${d.count} 个年份${span ? `（清单 ${span}）` : ''}，${notes.length ? notes.join('；') : '齐全'}`
+    : '没有找到 year-*.jsonl.zst';
+  $('dsVer').textContent = d.manifest ? `${d.manifest.tag} / ${d.manifest.version}` : '无 MANIFEST.json';
+  $('dsSize').textContent = fmtBytes(d.bytes);
+  $('dsZstd').textContent = d.zstd ? (d.zstd.match(/v\d+(\.\d+)+/) || [d.zstd])[0] : '未安装（13 维解读不可用）';
+  const badge = $('dsBadge');
+  const ok = d.count > 0 && !d.missing?.length && !d.badSize?.length && d.zstd;
+  const hasNew = d.check?.ok && d.check?.needsUpdate;
+  badge.textContent = hasNew ? '有更新' : ok ? '就绪' : !d.count ? '缺数据' : !d.zstd ? '缺 zstd' : '不完整';
+  badge.className = 'ds-badge ' + (hasNew ? 'warn' : ok ? 'good' : 'bad');
+  renderRemote(d.check);
+}
+
+function renderRemote(c) {
+  const el = $('dsRemote');
+  if (!c) { el.className = 'ds-remote'; el.textContent = '正在检查远端版本…'; return; }
+  const t = new Date(c.at);
+  const hh = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+  const incompat = c.incompatibleTag ? `（上游最新 ${c.incompatibleTag} 换成了甲子分片结构，本程序读不了，继续用 ${c.tag}）` : '';
+  if (!c.ok) {
+    el.className = 'ds-remote bad';
+    el.textContent = `远端检查失败：${c.error} · 30 分钟后自动重试，离线不影响本地使用 · ${hh} 检查`;
+    return;
+  }
+  if (c.newYears?.length) {
+    el.className = 'ds-remote warn';
+    el.textContent = `远端 ${c.tag} 有新年份：${c.newYears.join(' ')}，点「补齐缺失年份」下载 · ${hh} 自动检查${incompat}`;
+  } else if (c.needsUpdate) {
+    el.className = 'ds-remote warn';
+    el.textContent = `远端 ${c.tag}（${c.version}）与本地版本不同，可点「补齐缺失年份」 · ${hh} 自动检查${incompat}`;
+  } else if (c.tagUnknown) {
+    el.className = 'ds-remote warn';
+    el.textContent = `GitHub API 连不上，只按内置版本 ${c.tag} 核对了年份（齐全），可能漏掉新版 · ${hh} 检查`;
+  } else {
+    el.className = 'ds-remote';
+    el.textContent = `远端 ${c.tag} 与本地一致，无需更新 · ${hh} 自动检查${incompat}`;
+  }
+}
+
+async function loadDataset() {
+  try {
+    const r = await fetch('/api/data/status');
+    paintDataset(await r.json());
+  } catch { $('dsBadge').textContent = '读不到状态'; $('dsBadge').className = 'ds-badge bad'; }
+}
+
+async function runDataTask(mode, label) {
+  const btns = [$('dsCheck'), $('dsUpdate'), $('dsVerify')];
+  const log = $('dsLog');
+  btns.forEach((b) => (b.disabled = true));
+  $('dsHint').textContent = `${label}…（首次联网可能要等十几秒）`;
+  log.classList.remove('hidden');
+  log.textContent = `$ update-data ${mode === 'check' ? '--check' : mode === 'verify' ? '--verify' : ''}\n`;
+  try {
+    const r = await fetch('/api/data/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode }),
+    });
+    const d = await r.json();
+    log.textContent += d.log || '(无输出)';
+    log.scrollTop = log.scrollHeight;
+    paintDataset(d);
+    $('dsHint').textContent = d.ok ? `${label}完成` : `${label}失败，见下方日志`;
+  } catch (e) {
+    log.textContent += `\n请求失败：${e.message}`;
+    $('dsHint').textContent = '请求失败';
+  } finally {
+    btns.forEach((b) => (b.disabled = false));
+  }
+}
+
+$('dsCheck').addEventListener('click', () => runDataTask('check', '检查更新'));
+$('dsUpdate').addEventListener('click', () => runDataTask('update', '补齐数据'));
+$('dsVerify').addEventListener('click', () => runDataTask('verify', '校验文件'));
+loadDataset();
+
+/* 远端状态每天由服务端查，页面每 10 分钟同步一次（纯本地读，不发网络请求） */
+setInterval(loadDataset, 10 * 60 * 1000);

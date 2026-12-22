@@ -5,11 +5,15 @@
 const SOURCES = {
   binance: {
     symbol: 'BTCUSDT',
+    // 多个官方域名轮流试：不同网络下被 reset 的域名不一样，写死一个就会整站抓不到
     url: ({ interval, limit, end }) => {
-      // data-api.binance.vision 是 Binance 官方 CDN，本网络 api.binance.com 被 reset
       const t = interval === '1h' ? '1h' : '1d';
-      return `https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=${t}&limit=${limit}`
-        + (end ? `&endTime=${end}` : '');
+      const q = `klines?symbol=BTCUSDT&interval=${t}&limit=${limit}` + (end ? `&endTime=${end}` : '');
+      return [
+        `https://api.binance.com/api/v3/${q}`,
+        `https://data-api.binance.vision/api/v3/${q}`,
+        `https://api1.binance.com/api/v3/${q}`,
+      ];
     },
     // [openTime, open, high, low, close, volume, closeTime, ...]
     parse: (j) => j.map((r) => ({
@@ -45,19 +49,26 @@ const SOURCES = {
   },
 };
 
-async function getJson(url, tries = 2) {
-  for (let i = 0; i < tries; i++) {
-    try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const j = await res.json();
-      if (j && j.error) throw new Error(String(j.error));
-      return j;
-    } catch (e) {
-      if (i === tries - 1) throw e;
-      await new Promise((r) => setTimeout(r, 1500));
+// urlOrList 可以是单个 url，也可以是"同一份数据的多个镜像 url"。
+// 逐个试，全挂才算失败——不同网络下被墙的域名不一样。
+async function getJson(urlOrList, tries = 1) {
+  const list = Array.isArray(urlOrList) ? urlOrList : [urlOrList];
+  let lastErr;
+  for (let t = 0; t < tries; t++) {
+    for (const url of list) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const j = await res.json();
+        if (j && j.error) throw new Error(String(j.error));
+        return j;
+      } catch (e) {
+        lastErr = e;
+      }
     }
+    if (t < tries - 1) await new Promise((r) => setTimeout(r, 1000));
   }
+  throw lastErr;
 }
 
 // 只保留已经收线的 K 线：日线收线时间 = ts + 1 天，小时线 = ts + 1 小时

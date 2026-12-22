@@ -3,131 +3,248 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BTC 预测验证 · 本地台</title>
+<title>BTC 预测看板 · 本地台</title>
 <link rel="stylesheet" href="/style.css">
 <style>
-  .fc-tabs { display: flex; gap: 8px; margin: 4px 0 16px; }
-  .fc-tabs button { padding: 7px 16px; border: 1px solid var(--line); background: #fff; border-radius: 9px; cursor: pointer; font-family: inherit; font-size: 13px; color: var(--sub); }
-  .fc-tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .fc-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
-  .fc-bar select, .fc-bar input { height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font-family: inherit; font-size: 13px; background: #fff; }
-  .fc-bar button { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; font-family: inherit; font-size: 13px; }
-  .fc-bar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .fc-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow); margin-bottom: 16px; }
-  .fc-card h2 { font-size: 15px; margin: 0 0 12px; font-weight: 600; letter-spacing: 1px; }
-  .fc-card h2 small { font-weight: 400; color: var(--sub); font-size: 12px; letter-spacing: 0; margin-left: 8px; }
+  /* ===== 看板布局 ===== */
+  .dash-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 4px; }
+  .dash-head h1 { font-size: 22px; margin: 0; letter-spacing: 2px; font-weight: 600; }
+  .dash-head .tag { font-size: 12px; color: var(--sub); }
+  .lead { font-size: 13px; color: var(--sub); line-height: 1.9; margin: 0 0 16px; max-width: 920px; }
+  .lead b { color: var(--ink); font-weight: 600; }
+
+  .period-tabs { display: flex; gap: 8px; margin: 2px 0 18px; }
+  .period-tabs button { padding: 8px 20px; border: 1px solid var(--line); background: #fff; border-radius: 10px;
+    cursor: pointer; font-family: inherit; font-size: 13px; color: var(--sub); }
+  .period-tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  /* KPI 卡 */
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+  @media (max-width: 820px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow); }
+  .kpi .k { font-size: 12px; color: var(--sub); letter-spacing: .5px; }
+  .kpi .v { font-size: 26px; font-weight: 700; margin-top: 4px; letter-spacing: .5px; line-height: 1.2; }
+  .kpi .v.sm { font-size: 20px; }
+  .kpi .s { font-size: 12px; color: var(--sub); margin-top: 2px; }
+
+  /* 共识条 */
+  .consensus-bar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; margin-top: 8px; background: #eee5d5; }
+  .consensus-bar i { display: block; height: 100%; }
+
+  /* 卡片 */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow); margin-bottom: 16px; }
+  .card > h2 { font-size: 15px; margin: 0 0 4px; font-weight: 600; letter-spacing: .5px; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .card > h2 small { font-weight: 400; color: var(--sub); font-size: 12px; letter-spacing: 0; }
+  .card .hint { font-size: 12px; color: var(--sub); line-height: 1.8; margin: 0 0 12px; }
+  .card .hint b { color: var(--ink); font-weight: 600; }
+
+  /* 工具条 */
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+  .bar select, .bar input { height: 30px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font-family: inherit; font-size: 12px; background: #fff; }
+  .bar button { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; font-family: inherit; font-size: 12px; color: var(--ink); }
+  .bar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .bar .grow { flex: 1; }
+  .muted { color: var(--sub); }
+  .note { font-size: 12px; color: var(--sub); line-height: 1.8; }
+
+  /* 方法选择 chips */
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border: 1px solid var(--line); border-radius: 20px; font-size: 12px; cursor: pointer; user-select: none; background: #fff; color: var(--sub); }
+  .chip.on { color: #fff; border-color: transparent; }
+  .chip .dot { width: 8px; height: 8px; border-radius: 50%; }
+
+  /* 表格 */
   table.fc { width: 100%; border-collapse: collapse; font-size: 13px; }
-  table.fc th, table.fc td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  table.fc th, table.fc td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
   table.fc th:first-child, table.fc td:first-child { text-align: left; }
+  table.fc th:nth-child(2), table.fc td:nth-child(2) { text-align: left; }
   table.fc th { color: var(--sub); font-weight: 500; font-size: 12px; }
+  table.fc td.tl { text-align: left; }
   .up { color: var(--lu); } .down { color: var(--ji); } .flat { color: var(--sub); }
+  .cat { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; border: 1px solid var(--line); color: var(--sub); }
+  .cat.stat { border-color: #cdd9e5; color: #37628c; background: #f1f6fb; }
+  .cat.base { border-color: #d9d2c2; color: #7a7167; background: #f6f2ea; }
+  .cat.div { border-color: #d9c7e2; color: #7d4a8c; background: #f8f2fb; }
   .badge { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; border: 1px solid var(--line); color: var(--sub); }
   .badge.warn { border-color: #e5c07b; color: #9a6b00; background: #fff8e6; }
-  .badge.cold { border-color: #c9d4e2; color: #4b6b8f; background: #f2f6fb; }
-  .muted { color: var(--sub); }
-  .fc-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media (max-width: 900px) { .fc-grid2 { grid-template-columns: 1fr; } }
-  .sv-list { font-size: 13px; }
-  .sv-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
+  .badge.sim { border-color: #c9d4e2; color: #4b6b8f; background: #f2f6fb; }
+
+  /* 方法说明卡 */
+  .methods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 900px) { .methods { grid-template-columns: 1fr; } }
+  .method { border: 1px solid var(--line); border-radius: 12px; padding: 13px 14px; background: #fffdf8; }
+  .method .top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .method .top .nm { font-weight: 600; font-size: 14px; }
+  .method .how { font-size: 12.5px; line-height: 1.75; color: var(--ink); }
+  .method .read { font-size: 12px; line-height: 1.7; color: var(--sub); margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+  .method .read b { color: var(--accent); font-weight: 600; }
+
+  /* 成绩排行条 */
+  .rank-bar { height: 7px; border-radius: 4px; background: #eee5d5; overflow: hidden; min-width: 70px; display: inline-block; vertical-align: middle; }
+  .rank-bar i { display: block; height: 100%; background: var(--accent); }
+
+  /* 折叠区 */
+  details.fold { border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: var(--shadow); margin-bottom: 16px; }
+  details.fold > summary { cursor: pointer; padding: 14px 18px; font-weight: 600; font-size: 14px; list-style: none; }
+  details.fold > summary::-webkit-details-marker { display: none; }
+  details.fold > summary::before { content: '▸'; color: var(--sub); margin-right: 8px; }
+  details.fold[open] > summary::before { content: '▾'; }
+  details.fold .body { padding: 0 18px 18px; }
+  .sv-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
   .sv-row .grow { flex: 1; }
   .sv-row button { padding: 3px 10px; border: 1px solid var(--line); background: #fff; border-radius: 7px; cursor: pointer; font-size: 12px; font-family: inherit; }
-  .note { font-size: 12px; color: var(--sub); line-height: 1.8; }
+  .legend { font-size: 12px; color: var(--sub); margin-top: 6px; display: flex; flex-wrap: wrap; gap: 14px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+  .fc-tip { position: absolute; display: none; z-index: 5; pointer-events: none; background: #fffdf8; border: 1px solid #e6d8bd;
+    border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.7; box-shadow: 0 2px 10px rgba(0,0,0,.08); white-space: nowrap; }
+  .chart-host { position: relative; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <header class="top">
-    <h1>BTC 预测验证</h1>
-    <span class="tag">日线 / 小时双周期 · 预测 vs 实际 · 基线同框</span>
+  <div class="dash-head">
+    <h1>BTC 预测看板</h1>
+    <span class="tag">多种方法 · 定时预测 · 收线结算 · 预测 vs 实际</span>
     <a href="/" style="margin-left:auto;font-size:13px;color:var(--accent)">← 回紫微台</a>
-  </header>
+  </div>
+  <p class="lead" id="leadLine">每天 / 每小时，用 <b>11 种方法</b>（统计模型 + 术数）预测 BTC 下一根 K 线的涨跌；收线后用真实涨跌结算，日积月累回答一个问题：<b>哪套方法真的比瞎猜强</b>。</p>
 
-  <div class="fc-tabs">
-    <button data-h="1d" class="on">日线</button>
-    <button data-h="1h">1 小时</button>
-    <span id="fcTick" class="muted" style="margin-left:auto;font-size:12px"></span>
+  <div class="period-tabs">
+    <button data-h="1d" class="on">日线 · 看每天</button>
+    <button data-h="1h">小时线 · 看每小时</button>
   </div>
 
-  <div class="fc-bar">
-    <label class="muted">窗口</label>
-    <select id="fcWindow">
-      <option value="7">7 天</option>
-      <option value="30" selected>30 天</option>
-      <option value="90">90 天</option>
-      <option value="365">一年</option>
-      <option value="100000">全部</option>
-    </select>
-    <label class="muted"><input type="checkbox" id="fcSim" style="height:auto"> 含回填</label>
-    <label class="muted">曲线模型</label>
-    <select id="fcModel"></select>
-    <button id="fcPredict" class="primary">立即预测</button>
-    <button id="fcSettle">立即结算</button>
-    <button id="fcFetch">抓一次行情</button>
-    <span id="fcMsg" class="muted" style="font-size:12px"></span>
-  </div>
-
-  <div class="fc-card">
-    <h2>今日预测 <small id="fcTodayNote"></small></h2>
-    <div id="fcToday" class="muted">加载中…</div>
-  </div>
-
-  <div class="fc-card">
-    <h2><span id="fcSettleTitle">昨日结算</span> <small>实际涨跌与各模型对照</small></h2>
-    <div id="fcYesterday" class="muted">加载中…</div>
-  </div>
-
-  <div class="fc-card">
-    <h2>预测 vs 实际 <small id="fcSeriesNote"></small></h2>
-    <div id="fcChart"></div>
-    <div id="fcChart2" style="margin-top:10px"></div>
-  </div>
-
-  <div class="fc-card">
-    <h2>成绩单 <small id="fcStatsNote"></small></h2>
-    <div id="fcStats" class="muted">加载中…</div>
-    <div class="note" style="margin-top:10px">判定线：90 天窗口内命中率下限跑赢 naive 上限，才算“确有信息”。样本 &lt; 30 一律标灰，不要当结论。</div>
-  </div>
-
-  <div class="fc-card">
-    <h2>明细 <small>默认最近 60 条</small></h2>
-    <div class="fc-bar" style="margin-bottom:10px">
-      <select id="fcOnly">
-        <option value="">全部</option>
-        <option value="miss">只看错</option>
-        <option value="rerun">只看补跑</option>
-        <option value="suspicious">只看数据可疑</option>
-      </select>
+  <!-- KPI 概览 -->
+  <div class="kpis">
+    <div class="kpi">
+      <div class="k">今日多空共识</div>
+      <div class="v" id="kConsensus">—</div>
+      <div class="s" id="kConsensusSub">等预测生成</div>
+      <div class="consensus-bar" id="kConsBar"></div>
     </div>
-    <div id="fcDetail" class="muted">加载中…</div>
+    <div class="kpi">
+      <div class="k">当前 BTC 价格</div>
+      <div class="v sm" id="kPrice">—</div>
+      <div class="s" id="kPriceSub">—</div>
+    </div>
+    <div class="kpi">
+      <div class="k">本期实际涨跌</div>
+      <div class="v" id="kActual">—</div>
+      <div class="s" id="kActualSub">收线后结算</div>
+    </div>
+    <div class="kpi">
+      <div class="k">统计组合 · 累计命中</div>
+      <div class="v" id="kHit">—</div>
+      <div class="s" id="kHitSub">方向命中率（>50% 才算有本事）</div>
+    </div>
   </div>
 
-  <div class="fc-card">
-    <h2>运行 <small id="fcHealthNote"></small></h2>
-    <div id="fcHealth" class="muted">加载中…</div>
+  <!-- 主图：预测 vs 实际 -->
+  <div class="card">
+    <h2>实际涨跌 vs 各方法预测 <small id="comboNote"></small></h2>
+    <p class="hint"><b>柱子＝真实涨跌</b>（涨绿跌红），这是唯一代表"实际"的东西；细线＝各方法的预测幅度。<b>置零基线不是实际</b>，它只是一条"永远预测 0%"的参照线。<b>柱子断开/空白＝那段时间没有预测或没结算</b>（多为停机）。点下面芯片切换要和实际对比的方法，鼠标悬停看每格数值。</p>
+    <div class="chips" id="comboChips"></div>
+    <div class="chart-host" id="comboChart"></div>
+    <div class="legend" id="comboLegend"></div>
   </div>
 
-  <div class="fc-grid2">
-    <div class="fc-card">
-      <h2>备份 <small>每日自动，保留 10 份</small></h2>
-      <div class="fc-bar" style="margin-bottom:10px">
-        <button id="fcBackup" class="primary">立即备份</button>
+  <!-- 命中热力图 -->
+  <div class="card">
+    <h2>逐期对错热力图 <small>行＝方法，列＝时段</small></h2>
+    <p class="hint">每一格是该方法在该时段的<b>方向</b>是否猜对：<span style="color:var(--lu)">绿＝对</span>，<span style="color:var(--ji)">红＝错</span>，灰＝平盘/未结算（<b>整列灰白＝该时段没有预测</b>，通常是停机）。最右百分比＝该方法这段区间的总体命中率。鼠标悬停任意格子看预测/实际数值。这张图不受预测幅度量级影响，最能看清"谁一贯靠谱"。</p>
+    <div class="chart-host" id="heatChart"></div>
+  </div>
+
+  <!-- 累计命中率 -->
+  <div class="card">
+    <h2>累计方向命中率 <small id="cumNote"></small></h2>
+    <p class="hint"><b>每条线 = 一种方法</b>，线越高＝该方法<b>到目前为止的累计方向命中率</b>越高（只算方向对错，平盘不计）。<b>50% 虚线 = 抛硬币水平</b>，线压在虚线下方＝不如瞎猜；左端样本少会剧烈跳动，样本越多越平滑。鼠标移到图上可看每个时点的具体数值。</p>
+    <div class="chart-host" id="cumChart"></div>
+    <div class="legend" id="cumLegend"></div>
+  </div>
+
+  <!-- 今日预测 -->
+  <div class="card">
+    <h2 id="todayTitle">今日预测明细 <small id="todayNote"></small></h2>
+    <div class="bar">
+      <select id="fcWindow"></select>
+      <label class="muted" style="font-size:12px"><input type="checkbox" id="fcSim" style="height:auto"> 含回填模拟</label>
+      <span class="grow"></span>
+      <button id="fcPredict" class="primary">立即预测</button>
+      <button id="fcSettle">立即结算</button>
+      <button id="fcFetch">抓一次行情</button>
+      <span id="fcMsg" class="muted" style="font-size:12px"></span>
+    </div>
+    <div id="todayTable" class="muted">加载中…</div>
+  </div>
+
+  <div class="card">
+    <h2 id="prevTitle">上期结算 <small>实际 vs 各方法</small></h2>
+    <div id="prevTable" class="muted">加载中…</div>
+  </div>
+
+  <!-- 方法说明 -->
+  <div class="card">
+    <h2>预测方法说明 <small>每种方法在赌什么，怎么看</small></h2>
+    <p class="hint">前 7 个是统计/规则模型，后 4 个是术数。所有方法统一输出「上涨概率 + 预测幅度 + 80% 区间」，用同一把尺子比。</p>
+    <div class="methods" id="methodCards"></div>
+  </div>
+
+  <!-- 成绩排行 -->
+  <div class="card">
+    <h2>方法成绩排行 <small id="rankNote"></small></h2>
+    <p class="hint">按方向命中率排序（样本 &lt; 30 只作参考）。“与实际同向”越高越好；MAE＝预测幅度平均误差，越小越好；Brier＝概率校准，越低越好（0.25 约等于瞎猜）。</p>
+    <div id="rankTable" class="muted">加载中…</div>
+  </div>
+
+  <!-- 飞书推送设置（常驻可见） -->
+  <div class="card">
+    <h2>飞书推送 <small id="hookState">每日把预测摘要发到飞书群</small></h2>
+    <p class="hint">填自定义机器人 Webhook 后，每天 UTC 01:05 自动把「昨日实际 + 命中 + 今日预测」发到群里。地址只存本机 SQLite，不进 Git、不打日志。</p>
+    <div class="bar">
+      <input id="fcHook" placeholder="粘贴 Webhook 地址（只存本机数据库）" style="flex:1;min-width:260px">
+      <button id="fcSaveHook">保存</button>
+      <button id="fcPush">发一条测试</button>
+      <span id="fcHookMsg" class="muted" style="font-size:12px"></span>
+    </div>
+  </div>
+
+  <!-- 明细（折叠） -->
+  <details class="fold">
+    <summary>逐条明细（原始记录）</summary>
+    <div class="body">
+      <div class="bar">
+        <select id="fcOnly">
+          <option value="">全部</option>
+          <option value="miss">只看猜错</option>
+          <option value="rerun">只看补跑</option>
+          <option value="suspicious">只看数据可疑</option>
+        </select>
+        <span class="muted" style="font-size:12px">默认最近 60 条</span>
       </div>
-      <div id="fcBackups" class="sv-list muted">加载中…</div>
+      <div id="detailTable" class="muted">加载中…</div>
     </div>
-    <div class="fc-card">
-      <h2>设置 <small>飞书机器人</small></h2>
-      <div class="fc-bar" style="margin-bottom:8px">
-        <input id="fcHook" placeholder="粘贴 Webhook 地址（只存本机数据库）" style="flex:1;min-width:220px">
-        <button id="fcSaveHook">保存</button>
-      </div>
-      <div class="fc-bar"><button id="fcPush">发一条测试</button><span id="fcHookMsg" class="muted" style="font-size:12px"></span></div>
-      <div class="note">Webhook 存在本机 SQLite 的 settings 表里，不进 Git、不打日志。推送失败只记录任务日志，不影响预测。</div>
-    </div>
-  </div>
+  </details>
 
-  <div class="note" style="margin-top:6px">
-    口径：UTC 日线 / 小时线，close-to-close；日线每日 UTC 01:00 预测当天，UTC 00:10 结算前一天；小时线每小时 :05 预测下一个完整小时。
-    预测生成即冻结（带哈希）。本页是统计实验，不构成任何投资建议。
+  <!-- 运维（折叠） -->
+  <details class="fold">
+    <summary>系统运行 / 备份 / 推送</summary>
+    <div class="body">
+      <div class="note" id="healthNote" style="margin-bottom:10px"></div>
+      <div style="font-weight:600;margin:6px 0 4px">行情源</div>
+      <div id="healthCandles" class="muted">加载中…</div>
+      <div style="font-weight:600;margin:12px 0 4px">近 24 小时任务</div>
+      <div id="healthJobs" class="muted">加载中…</div>
+      <div style="font-weight:600;margin:16px 0 6px">备份（每日自动，保留 10 份）</div>
+      <div class="bar"><button id="fcBackup" class="primary">立即备份</button></div>
+      <div id="backups" class="muted">加载中…</div>
+    </div>
+  </details>
+
+  <div class="note" style="margin-top:6px;line-height:1.9">
+    口径：UTC 日线 / 小时线，close-to-close。日线每日 UTC 01:00 预测当天、00:10 结算前一天；小时线每小时 :05 预测下一整点、:05 结算上一小时。
+    预测生成即冻结（带哈希）。本页是统计实验，<b>不构成任何投资建议</b>。
   </div>
 </div>
 <script src="/forecast.js"></script>

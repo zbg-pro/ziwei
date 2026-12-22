@@ -33,19 +33,31 @@ export class Engine {
   async refresh() {
     for (const interval of ['1d', '1h']) {
       const limit = interval === '1d' ? 300 : 200;
-      const all = {};
-      for (const ex of Object.keys(SYMBOLS)) {
+      // 三家并行抓：串行时只要有一家被墙，超时会一家叠一家（1d+1h 能拖到 2 分钟）。
+      // 主源 binance 拿到就能用，校验源 gate/bitfinex 挂了不影响预测。
+      await Promise.allSettled(Object.keys(SYMBOLS).map(async (ex) => {
         try {
           // 校验源只取最近 30 根就够，主源取满
-          all[ex] = await fetchCandles(ex, interval, { limit: ex === 'binance' ? limit : 30 });
-          q.upsertCandles(this.db, ex, SYMBOLS[ex], interval, all[ex]);
+          const rows = await fetchCandles(ex, interval, { limit: ex === 'binance' ? limit : 30 });
+          q.upsertCandles(this.db, ex, SYMBOLS[ex], interval, rows);
         } catch (e) {
-          q.logJob(this.db, 'fetch', interval, false, `${ex}: ${e.message}`);
+          // 被墙的校验源（gate/bitfinex）每个 tick 都会失败，别每 10 分钟刷一条日志污染任务表：
+          // 同一个 源+周期 30 分钟内只记一次
+          const key = `fetchFailLog:${ex}:${interval}`;
+          const last = q.getSetting(this.db, key, '');
+          if (!last || Date.now() - Date.parse(last) > 30 * 60e3) {
+            q.logJob(this.db, 'fetch', interval, false, `${ex}: ${e.message}`);
+            q.setSetting(this.db, key, new Date().toISOString());
+          }
         }
-      }
-      // 主源这次没拉到也不能让内存空着：老数据至少还能预测，别把整点那一笔丢掉
+      }));
+      // 主源这次没拉到也不能让内存空着：老数据至少还能预测，别把整点那一笔丢掉。
+      // 只要库里比内存新，就采用库里（可能是另一个进程补抓进来的），别让内存一直卡在旧 K 线。
       const fresh = q.getCandles(this.db, 'binance', SYMBOLS.binance, interval, limit);
-      if (all.binance?.length || !this.candles[interval].length) this.candles[interval] = fresh;
+      const lastMem = this.candles[interval].at(-1)?.ts || 0;
+      const lastDb = fresh.at(-1)?.ts || 0;
+      if (fresh.length && lastDb > lastMem) this.candles[interval] = fresh;
+      else if (!this.candles[interval].length) this.candles[interval] = fresh;
     }
     this.lastFetch = Date.now();
   }
@@ -185,6 +197,19 @@ export class Engine {
       await this.predict('1h', hour + HOUR);
     }
     if (now >= hour + 5 * 60e3) await this.settle('1h', hour - HOUR);
+
+    // 补预测：停机/重启漏掉的整点，回看 24 小时补上，否则小时曲线会断档。
+    // 只用目标时刻之前已收线的数据（predict 内部 rows.ts < targetTs），无未来信息泄漏；
+    // 这些补出来的行 rerun=1，成绩单默认不计入，只用来补图。
+    const haveHour = new Set(this.db.prepare(`SELECT DISTINCT target_ts FROM forecasts WHERE horizon='1h'`).all().map((r) => r.target_ts));
+    for (let t = hourStart(now) - HOUR; t >= hourStart(now) - 24 * HOUR; t -= HOUR) {
+      if (!haveHour.has(t)) await this.predict('1h', t);
+    }
+    // 日线同理，回看 3 天（补出来的同样 rerun=1）
+    const haveDay = new Set(this.db.prepare(`SELECT DISTINCT target_ts FROM forecasts WHERE horizon='1d'`).all().map((r) => r.target_ts));
+    for (let t = dayStart(now) - DAY; t >= dayStart(now) - 3 * DAY; t -= DAY) {
+      if (!haveDay.has(t)) await this.predict('1d', t);
+    }
 
     // 补结算：睡觉/重启/关机期间漏结算的账，能补就补（1h 回看 48 小时，1d 回看 7 天）
     for (const t of q.pendingTargets(this.db, '1h', now - 48 * HOUR).map((x) => x.target_ts).slice(-24)) {
