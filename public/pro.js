@@ -1,0 +1,246 @@
+// 专业版页面逻辑：只调 /api/pro/*，不碰简单版的任何接口
+const $ = (id) => document.getElementById(id);
+const BRANCHES = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// 极简 markdown：只处理 **加粗**、【标题】、空行分段，够读原文用
+function md(text) {
+  if (!text) return '';
+  const blocks = String(text).split(/\n{2,}/);
+  return blocks.map((b) => {
+    const line = b.trim();
+    if (!line) return '';
+    const head = line.match(/^\*\*(.+?)\*\*$/);
+    if (head) return `<div class="h">${esc(head[1])}</div>`;
+    const html = esc(line)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\n/g, '<br>');
+    return `<p>${html}</p>`;
+  }).join('');
+}
+
+let lastQuery = null;
+let lastData = null;
+let yearPage = 0;
+
+async function loadStatus() {
+  const s = await fetch('/api/pro/status').then((r) => r.json());
+  const shards = s.shards.map((x) => `甲子${String(x.jz).padStart(2, '0')}（${x.days}天）`).join('、') || '尚未安装';
+  $('proStatus').innerHTML = [
+    `<span>基础索引 <b>${s.baseIndex.calendar ? '●' : '○'}</b> 日历 ${s.baseIndex.days} 天</span>`,
+    `<span>已装分片 <b>${s.shards.length}</b>/60：${esc(shards)}</span>`,
+    `<span>占用 <b>${(s.bytes / 1073741824).toFixed(2)} GB</b></span>`,
+    `<span>上游 <b>${s.remote ? (s.remote.ok ? `final-edition ${s.remote.shards} 片可下` : `检查失败：${esc(s.remote.error)}`) : '未检查'}</b></span>`,
+    `<span>预取 <b>${s.prefetch.enabled ? (s.prefetch.queue.length ? `队列 ${s.prefetch.queue.length} 片` : '空闲') : '已暂停'}</b>${s.job && !s.job.done ? ` · 正在下 甲子${String(s.job.jz).padStart(2, '0')}` : ''}</span>`,
+    `<span>剩余磁盘 <b>${s.prefetch.freeGB} GB</b>（低于 ${s.prefetch.minFreeGB}GB 自动停）</span>`,
+    `<span>数据目录 <b>${esc(s.dataDir)}</b></span>`,
+    `<span><button class="chip" id="pfToggle">${s.prefetch.enabled ? '暂停预取' : '继续预取'}</button></span>`,
+  ].join('');
+  const toggle = $('pfToggle');
+  if (toggle) toggle.onclick = async () => {
+    await fetch('/api/pro/install', { method: 'POST', body: JSON.stringify({ action: s.prefetch.enabled ? 'pause' : 'resume' }) });
+    loadStatus();
+  };
+  if (s.job && !s.job.done) {
+    $('proLog').style.display = 'block';
+    $('proLog').textContent = s.job.log || '任务启动中…';
+    $('proLog').scrollTop = $('proLog').scrollHeight;
+    setTimeout(loadStatus, 2000);
+  } else if (s.job && s.job.done) {
+    // 成功就收起来，失败才留日志给人看
+    const failed = s.job.ok === false;
+    $('proLog').style.display = failed ? 'block' : 'none';
+    $('proLog').textContent = failed ? s.job.log : '';
+  } else {
+    $('proLog').style.display = 'none';
+  }
+  return s;
+}
+
+async function submit(e) {
+  if (e) e.preventDefault();
+  const body = {
+    date: $('pDate').value.trim(),
+    time: $('pTime').value.trim() || '08:30',
+    gender: $('pGender').value,
+    city: $('pCity').value.trim(),
+    lon: $('pLon').value.trim(),
+    utc: $('pUtc').value.trim(),
+  };
+  lastQuery = body;
+  $('proResult').innerHTML = '<div class="card empty">查询中…（首次打开某一片的日块要解压约 100MB，稍等）</div>';
+  const r = await fetch('/api/pro/chart', { method: 'POST', body: JSON.stringify(body) }).then((x) => x.json());
+  if (r.error) { $('proResult').innerHTML = `<div class="card"><p class="empty">${esc(r.error)}</p></div>`; return; }
+  if (!r.ok) { renderNeedInstall(r); return; }
+  lastData = r;
+  yearPage = 0;
+  render(r);
+}
+
+// 缺片：服务端已自动排进预取队列，这里边等边显示进度，装好自动出盘
+function renderNeedInstall(r) {
+  const jz = r.meta.jz;
+  const pad = (n) => String(n).padStart(2, '0');
+  $('proResult').innerHTML = `<div class="card">
+    <h2>这一片正在后台下载</h2>
+    <p class="empty">${esc(r.hint)}</p>
+    <p class="empty">目标键：<code>${esc(r.meta.key)}</code> → 分片 <code>${esc(r.meta.shardFile)}</code>（甲子第 ${jz} 片，约 600MB，下载约 1 分钟 + 切块建索引约 5 分钟）</p>
+    <div class="chips">
+      <span class="chip on" id="needState">等待队列调度…</span>
+      <button class="chip" id="btnInstall">立刻优先下载</button>
+    </div>
+  </div>`;
+  $('proLog').style.display = 'block';
+  const startedAt = Date.now();
+  const timer = setInterval(async () => {
+    const s = await fetch('/api/pro/status').then((x) => x.json());
+    $('proLog').textContent = s.job?.log || '（后台队列空闲，正在拉起任务…）';
+    $('proLog').scrollTop = $('proLog').scrollHeight;
+    const st = $('needState');
+    if (st) {
+      st.textContent = s.job && !s.job.done
+        ? `正在处理 甲子${pad(s.job.jz)}（${Math.round((Date.now() - startedAt) / 1000)}s）`
+        : '等待队列调度…';
+    }
+    if (s.job && s.job.done && s.job.jz === jz) {
+      clearInterval(timer);
+      await loadStatus();
+      if (s.job.ok) submit();
+      else $('proLog').textContent += '\n这一片安装失败，看上面的报错';
+    }
+  }, 2000);
+  $('btnInstall').onclick = async () => {
+    await fetch('/api/pro/install', { method: 'POST', body: JSON.stringify({ jz }) });
+  };
+}
+
+function render(r) {
+  const { meta, record } = r;
+  const ts = meta.trueSolar;
+  const top = `<div class="card">
+    <h2>1 · 换算与定位</h2>
+    <div class="kv">
+      <div><span>公历</span><b>${esc(r.meta.solarDate)}</b></div>
+      <div><span>真太阳时</span><b>${esc(ts.text)}</b></div>
+      <div><span>时辰</span><b>${esc(ts.branchName)}</b></div>
+      <div><span>均时差</span><b>${ts.eotMin} 分</b></div>
+      <div><span>经度修正</span><b>${ts.lonCorrMin} 分</b></div>
+      <div><span>合计修正</span><b>${ts.totalCorrMin} 分</b></div>
+      <div><span>换日</span><b>${ts.dayOffset === 0 ? '不换日' : ts.dayOffset > 0 ? '顺延次日' : '回退前日'}</b></div>
+      <div><span>盘键</span><b><code>${esc(meta.key)}</code></b></div>
+      <div><span>日柱</span><b>${esc(meta.jzName)}（第 ${meta.jz} 片）</b></div>
+      <div><span>命宫 / 身宫</span><b>${BRANCHES[Number(record.mingBranch)] || record.mingBranch} / ${BRANCHES[Number(record.shenBranch)] || record.shenBranch}</b></div>
+      <div><span>五行局</span><b>${esc(record.wxj)}</b></div>
+      <div><span>命主</span><b>${esc(record.ms)}</b></div>
+      <div><span>经度 / 时区</span><b>${r.lon}° / ${r.utc} 分</b></div>
+      <div><span>引擎</span><b>${esc(record.engine)}</b></div>
+    </div>
+    <p class="empty" style="margin-top:10px">真太阳时 = 钟表时间 + 经度修正（每 1° 差 4 分钟）+ 均时差；晚子时按官方规则顺延次日。</p>
+  </div>`;
+
+  const NATAL = [
+    ['overview', '命格总览'], ['personality', '性格特质'], ['love', '感情婚姻'],
+    ['career', '事业职业'], ['wealth', '财富运势'], ['health', '健康状况'],
+    ['family', '兄弟合伙'], ['children', '子女缘分'], ['move', '迁移外出'],
+    ['friends', '人际贵人'], ['home', '田宅不动产'], ['spirit', '精神福德'], ['parents', '父母长辈'],
+  ];
+  const chips = NATAL.map(([k, label], i) => `<button class="chip ${i === 0 ? 'on' : ''}" data-topic="${k}">${label}</button>`).join('');
+  const natalCard = `<div class="card">
+    <h2>2 · 本命 13 维</h2>
+    <div class="chips" id="natalChips">${chips}</div>
+    <div class="md" id="natalBody" style="margin-top:12px">${md(record.natal.overview)}</div>
+  </div>`;
+
+  const dxRows = (record.daxian || []).map((d, i) => `
+    <tr class="clickable" data-dx="${i}">
+      <td>第 ${i + 1} 步</td>
+      <td>${d.age?.[0]}–${d.age?.[1]} 岁</td>
+      <td>${esc(d.palace)}</td>
+      <td>${BRANCHES[d.b] || ''}</td>
+    </tr>`).join('');
+  const dxCard = `<div class="card">
+    <h2>3 · 大限 12 步</h2>
+    <p class="empty">点任意一行展开这十年的原文解读</p>
+    <table class="plain"><thead><tr><th>步</th><th>年龄段</th><th>宫位</th><th>地支</th></tr></thead><tbody id="dxBody">${dxRows}</tbody></table>
+    <div class="md" id="dxText" style="margin-top:12px"></div>
+  </div>`;
+
+  const lnCard = `<div class="card">
+    <h2>4 · 流年（1–120 岁）</h2>
+    <p class="empty">每年都带太岁干支、四化与当年原文；点一行展开，按 10 年一组翻页</p>
+    <table class="plain"><thead><tr><th>虚岁</th><th>流年宫</th><th>太岁</th><th>四化</th></tr></thead><tbody id="lnBody"></tbody></table>
+    <div class="pager" id="lnPager"></div>
+    <div class="md" id="lnText" style="margin-top:12px"></div>
+  </div>`;
+
+  const flowRows = (record.flow12 || []).map((f) => `
+    <tr><td>${esc(f.branch)}</td><td>${esc(f.palace)}</td><td>${esc((f.major || []).join(' ') || '—')}</td>
+    <td>${esc((f.lucky || []).join(' ') || '—')}</td><td>${esc((f.sha || []).join(' ') || '—')}</td></tr>`).join('');
+  const flowCard = `<div class="card">
+    <h2>5 · 流月 / 流日 / 流时（十二宫引动表）</h2>
+    <table class="plain"><thead><tr><th>支</th><th>宫位</th><th>主星</th><th>吉星</th><th>煞星</th></tr></thead><tbody>${flowRows}</tbody></table>
+    <p class="empty" style="margin-top:8px">此表为固定四化、只移宫的应期参考，吉凶主轴仍以本命 + 大限 + 流年为准。</p>
+  </div>`;
+
+  $('proResult').innerHTML = top + natalCard + dxCard + lnCard + flowCard;
+
+  $('natalChips').onclick = (e) => {
+    const btn = e.target.closest('[data-topic]');
+    if (!btn) return;
+    [...$('natalChips').children].forEach((b) => b.classList.toggle('on', b === btn));
+    $('natalBody').innerHTML = md(record.natal[btn.dataset.topic]);
+  };
+  $('dxBody').onclick = (e) => {
+    const tr = e.target.closest('[data-dx]');
+    if (!tr) return;
+    const d = record.daxian[Number(tr.dataset.dx)];
+    $('dxText').innerHTML = `<h3>${esc(d.palace)} · ${d.age?.[0]}–${d.age?.[1]} 岁</h3>` + md(d.c?.overview);
+  };
+  renderYears(record, 0);
+}
+
+function renderYears(record, page) {
+  yearPage = page;
+  const list = record.liunian || [];
+  const per = 10;
+  const start = page * per;
+  const slice = list.slice(start, start + per);
+  $('lnBody').innerHTML = slice.map((y) => `
+    <tr class="clickable" data-age="${y.age}">
+      <td>${y.age}</td><td>${esc(y.palace)}</td>
+      <td>${esc(y.taisuiStemName || '')}${esc(y.taisuiBranchName || '')}</td>
+      <td>${esc((y.taisuiSihua || []).join('、') || '—')}</td>
+    </tr>`).join('');
+  const pages = Math.ceil(list.length / per);
+  const btns = [];
+  for (let i = 0; i < pages; i++) {
+    btns.push(`<button class="chip ${i === page ? 'on' : ''}" data-page="${i}">${i * per + 1}–${Math.min(list.length, i * per + per)}</button>`);
+  }
+  $('lnPager').innerHTML = btns.join('');
+  $('lnPager').onclick = (e) => {
+    const b = e.target.closest('[data-page]');
+    if (b) renderYears(record, Number(b.dataset.page));
+  };
+  $('lnBody').onclick = (e) => {
+    const tr = e.target.closest('[data-age]');
+    if (!tr) return;
+    const y = list.find((x) => String(x.age) === tr.dataset.age);
+    $('lnText').innerHTML = `<h3>虚岁 ${y.age} · ${esc(y.palace)}宫 · ${esc(y.taisuiStemName || '')}${esc(y.taisuiBranchName || '')} 年</h3>` + md(y.c?.overview);
+  };
+}
+
+loadStatus();
+$('proForm').onsubmit = submit;
+
+// 支持带参直接出盘：/pro?date=1990-05-05&time=08:30&gender=male&city=清远
+(() => {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('date')) return;
+  $('pDate').value = q.get('date');
+  if (q.get('time')) $('pTime').value = q.get('time');
+  if (q.get('gender')) $('pGender').value = q.get('gender');
+  if (q.get('city')) $('pCity').value = q.get('city');
+  if (q.get('lon')) $('pLon').value = q.get('lon');
+  if (q.get('utc')) $('pUtc').value = q.get('utc');
+  submit();
+})();

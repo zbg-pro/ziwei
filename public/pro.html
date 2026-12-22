@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>紫微斗数 · 专业版（final-edition）</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  .pro-wrap { max-width: 1180px; margin: 0 auto; padding: 18px 16px 72px; }
+  .pro-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+  .pro-head h1 { font-size: 21px; margin: 0; }
+  .pro-tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #eef2ff; color: #3b4cca; }
+  .pro-note { font-size: 13px; color: #6b7280; line-height: 1.7; margin: 8px 0 16px; }
+  .pro-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; align-items: end; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 14px; }
+  .pro-form label { font-size: 12px; color: #6b7280; display: block; margin-bottom: 4px; }
+  .pro-form input, .pro-form select { width: 100%; padding: 7px 9px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; background: #fff; }
+  .pro-form .wide { grid-column: span 2; }
+  .pro-form button { padding: 9px 16px; border: 0; border-radius: 8px; background: #111827; color: #fff; font-size: 14px; cursor: pointer; }
+  .pro-form button.ghost { background: #fff; color: #111827; border: 1px solid #d1d5db; }
+  .pro-status { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: #6b7280; margin: 10px 0 4px; }
+  .pro-status b { color: #111827; font-weight: 600; }
+  .pro-log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #0f172a; color: #cbd5e1; border-radius: 10px; padding: 10px 12px; max-height: 200px; overflow: auto; white-space: pre-wrap; margin-top: 8px; display: none; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; margin-top: 16px; }
+  .card h2 { font-size: 16px; margin: 0 0 10px; }
+  .card h3 { font-size: 14px; margin: 14px 0 6px; color: #374151; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; font-size: 13px; }
+  .kv div { display: flex; gap: 8px; }
+  .kv span:first-child { color: #6b7280; min-width: 74px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid #d1d5db; background: #fff; cursor: pointer; }
+  .chip.on { background: #111827; color: #fff; border-color: #111827; }
+  .md { font-size: 14px; line-height: 1.85; color: #1f2937; }
+  .md p { margin: 8px 0; }
+  .md strong { color: #b91c1c; }
+  .md .h { font-weight: 700; margin: 12px 0 4px; }
+  table.plain { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.plain th, table.plain td { border-bottom: 1px solid #f1f5f9; padding: 6px 8px; text-align: left; }
+  table.plain tr.clickable { cursor: pointer; }
+  table.plain tr.clickable:hover { background: #f8fafc; }
+  .empty { font-size: 13px; color: #9ca3af; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; }
+  .badge.good { background: #dcfce7; color: #166534; }
+  .badge.warn { background: #fef3c7; color: #92400e; }
+  .pager { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="pro-wrap">
+  <div class="pro-head">
+    <h1>紫微斗数 · 专业版</h1>
+    <span class="pro-tag">final-edition · 甲子分片</span>
+    <span class="pro-tag">大限 / 流年 / 流月日时 原文</span>
+  </div>
+  <p class="pro-note">
+    数据来源：上游 <b>final-edition</b> 数据集（按日柱六十甲子切成 60 个分片，每片 360 天 × 24 盘）。
+    本页只读专业版自己的索引 <code>data-pro/</code>，与简单版（首页）完全隔离，互不影响。
+    一次查询 = 真太阳时换算 → 唯一盘键 → 命中本机某一片的某一天块（约 0.1–0.8 秒）。
+  </p>
+
+  <form class="pro-form" id="proForm">
+    <div><label>出生公历日期</label><input id="pDate" value="1990-05-05" placeholder="YYYY-MM-DD"></div>
+    <div><label>出生钟表时刻</label><input id="pTime" value="08:30" placeholder="HH:MM"></div>
+    <div><label>性别</label><select id="pGender"><option value="male">男</option><option value="female">女</option></select></div>
+    <div class="wide"><label>地点（城市名，如 清远 / 北京 / Tokyo）</label><input id="pCity" value="清远" placeholder="可留空，改用经度"></div>
+    <div><label>经度（东经正）</label><input id="pLon" placeholder="留空则用城市"></div>
+    <div><label>时区（分钟）</label><input id="pUtc" placeholder="480 = 东八区"></div>
+    <div><button type="submit">排盘</button></div>
+  </form>
+
+  <div class="pro-status" id="proStatus"></div>
+  <div class="pro-log" id="proLog"></div>
+
+  <div id="proResult"></div>
+</div>
+<script src="/pro.js"></script>
+</body>
+</html>

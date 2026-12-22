@@ -6,3 +6,13 @@ dist/
 .DS_Store
 .idea/
 probe*.mjs
+
+# 专业版数据（600MB 级分片与切好的日块，不入库；用 tools/pro-install.mjs 按需下载）
+data-pro/*.jsonl.zst
+data-pro/*.part
+data-pro/chunks/
+data-pro/index/
+data-pro/calendar.json
+data-pro/eot.json
+data-pro/cities.json
+data-pro/usage.json

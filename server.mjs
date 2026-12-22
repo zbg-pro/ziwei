@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { astro } from 'iztro';
 import lunarPkg from 'lunar-javascript';
 import { decodePan, timeQiGua } from 'iching-shifa';
+import { compatible, fetchManifest, latestCompatible } from './tools/data-release.mjs';
+import * as proQuery from './tools/pro-query.mjs';
 
 const { Solar } = lunarPkg;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -490,7 +492,8 @@ async function handleChart(body) {
 
   const dk = toDatasetKey(adjY, adjM, adjD, adjH, g);
   let reading = null;
-  if (!body.noReading && dk.year >= 1950 && dk.year <= 2026) {
+  // 不写死年份范围：装了哪年就能读哪年，文件不存在时 lookupDataset 直接返回 null
+  if (!body.noReading) {
     const rec = await lookupDataset(dk.key, dk.year);
     if (rec) {
       reading = {
@@ -1468,6 +1471,261 @@ const fcRoutes = createForecastRoutes ? createForecastRoutes({
   },
 }) : null;
 
+// ---------- 数据集（13 维原文）状态与更新 ----------
+// 只有「13 维原文解读」读 data/year-YYYY.jsonl.zst；排盘、八字、大运、六爻、测字都是本机实时算的。
+const YEAR_FILE_RE = /^year-(\d{4})\.jsonl\.zst$/;
+
+// 启动后查一次、之后每 24 小时查一次：只比对版本和年份，不下载
+let dataCheck = null;
+let checking = false;
+async function checkRemoteData() {
+  if (checking) return dataCheck;
+  checking = true;
+  const at = new Date().toISOString();
+  try {
+    const local = (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'MANIFEST.json'), 'utf8')); } catch { return null; } })();
+    const present = new Set((() => {
+      try { return fs.readdirSync(DATA_DIR).filter((f) => YEAR_FILE_RE.test(f)).map((f) => Number(f.match(YEAR_FILE_RE)[1])); } catch { return []; }
+    })());
+    const r = await latestCompatible();
+    // GitHub API 被墙时退而求其次：至少按内置版本号核对一遍年份，别整个判失败
+    const manifest = r.manifest || (await fetchManifest(r.tag));
+    if (!compatible(manifest)) throw new Error('远端清单格式不认识');
+    const newYears = manifest.files.map((f) => f.year).filter((y) => !present.has(y)).sort((a, b) => a - b);
+    const versionChanged = !local || local.contentVersion !== manifest.contentVersion;
+    dataCheck = {
+      at, ok: true, tag: manifest.releaseTag, version: manifest.contentVersion, span: manifest.years,
+      newYears, needsUpdate: newYears.length > 0 || versionChanged, incompatibleTag: r.incompatibleTag, error: null,
+      tagUnknown: !!r.error, // API 没通，只核对了内置版本，不能断定"没有新版"
+    };
+  } catch (e) {
+    dataCheck = { at, ok: false, error: String(e.message || e), incompatibleTag: null };
+  } finally {
+    checking = false;
+  }
+  return dataCheck;
+}
+
+// spawnSync 会阻塞事件循环，版本号查一次就够
+let zstdVerCache;
+function zstdVersion() {
+  if (zstdVerCache === undefined) {
+    const z = spawnSync(ZSTD_BIN, ['--version'], { encoding: 'utf8' });
+    zstdVerCache = !z.error && z.status === 0 ? String(z.stdout).trim() : null;
+  }
+  return zstdVerCache;
+}
+
+function dataStatus() {
+  let files = [];
+  try { files = fs.readdirSync(DATA_DIR).filter((f) => YEAR_FILE_RE.test(f)); } catch {}
+  const years = files.map((f) => Number(f.match(YEAR_FILE_RE)[1])).sort((a, b) => a - b);
+  let bytes = 0;
+  for (const f of files) { try { bytes += fs.statSync(path.join(DATA_DIR, f)).size; } catch {} }
+  let manifest = null;
+  try { manifest = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'MANIFEST.json'), 'utf8')); } catch {}
+  const total = Array.isArray(manifest?.files) ? manifest.files.length : 0;
+  const missing = total ? manifest.files.map((f) => f.year).filter((y) => !years.includes(y)) : [];
+  // 大小对不上＝下载被截断，卡片上要能一眼看出来
+  const badSize = [];
+  if (Array.isArray(manifest?.files)) {
+    for (const f of manifest.files) {
+      if (!f.zstBytes || !years.includes(f.year)) continue;
+      try { if (fs.statSync(path.join(DATA_DIR, `year-${f.year}.jsonl.zst`)).size !== f.zstBytes) badSize.push(f.year); } catch {}
+    }
+  }
+  return {
+    dir: DATA_DIR,
+    zstd: zstdVersion(),
+    years, count: years.length, bytes, badSize,
+    manifest: manifest ? { tag: manifest.releaseTag, version: manifest.contentVersion, span: manifest.years, total } : null,
+    missing,
+    check: dataCheck,
+  };
+}
+
+// 同一时间只允许一个更新任务，避免重复下载
+let dataTask = null;
+function runUpdater(args) {
+  if (dataTask) return dataTask;
+  dataTask = new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(HERE, 'tools', 'update-data.mjs'), ...args], {
+      cwd: HERE,
+      env: { ...process.env, ZIWEI_DATA: DATA_DIR },
+    });
+    let out = '';
+    const cap = (c) => { out += c; if (out.length > 200000) out = out.slice(-200000); };
+    child.stdout.on('data', cap);
+    child.stderr.on('data', cap);
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 10 * 60 * 1000);
+    child.on('error', (e) => { clearTimeout(timer); dataTask = null; resolve({ ok: false, log: out + String(e.message) }); });
+    child.on('close', (code) => { clearTimeout(timer); dataTask = null; resolve({ ok: code === 0, code, log: out }); });
+  });
+  return dataTask;
+}
+
+// 专业版：上游 final-edition 监控（启动查一次 + 每 24 小时一次，只比对不下载）
+const PRO_RELEASE = 'https://github.com/Renhuai123/ziwei-doushu/releases/download/final-edition';
+let proRemote = null;      // { ok, at, files, shards, error, newer }
+let proRemoteAt = 0;
+
+async function checkProRemote(force = false) {
+  if (!force && Date.now() - proRemoteAt < 24 * 3600 * 1000) return proRemote;
+  try {
+    const r = await fetch(`${PRO_RELEASE}/MANIFEST.json`, { headers: { 'User-Agent': 'ziwei-local' }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const m = await r.json();
+    const files = (m.files || m.shards || []);
+    const shards = files.filter((f) => /^jiazi-\d{2}-/.test(String(f.name || f.file || ''))).length;
+    const local = proQuery.shardStatus();
+    const newer = files
+      .filter((f) => /^jiazi-\d{2}-/.test(String(f.name || f.file || '')))
+      .filter((f) => {
+        const jz = Number(String(f.name || f.file).slice(6, 8));
+        const have = local[`jiazi-${String(jz).padStart(2, '0')}`];
+        return have && f.sha256 && have.records === null;
+      }).length;
+    proRemote = { ok: true, at: new Date().toISOString(), version: m.version || m.tag || null, releasedAt: m.releasedAt || m.publishedAt || null, files: files.length, shards, newer };
+  } catch (e) {
+    proRemote = { ok: false, at: new Date().toISOString(), error: String(e.message || e) };
+  }
+  proRemoteAt = Date.now();
+  return proRemote;
+}
+
+// 专业版：使用统计（哪些甲子片查得多 → 预取优先级）
+const PRO_USAGE_FILE = path.join(HERE, 'data-pro', 'usage.json');
+let proUsage = null;
+function proUsageLoad() {
+  if (proUsage) return proUsage;
+  try { proUsage = JSON.parse(fs.readFileSync(PRO_USAGE_FILE, 'utf8')); } catch { proUsage = {}; }
+  return proUsage;
+}
+function proUsageNote(jz, missing) {
+  const u = proUsageLoad();
+  const row = u[jz] || (u[jz] = { hits: 0, misses: 0 });
+  if (missing) row.misses += 1; else row.hits += 1;
+  row.lastAt = new Date().toISOString();
+  try { fs.mkdirSync(path.dirname(PRO_USAGE_FILE), { recursive: true }); fs.writeFileSync(PRO_USAGE_FILE, JSON.stringify(u)); } catch {}
+}
+
+// 专业版：状态 / 安装任务（单任务串行，避免同时下几个 600MB）
+let proJob = null;
+const proCache = new Map();
+
+// ── 预取：把「查过但缺片」的甲子片排队后台下好，避免下次再等 1 分钟 ──
+// 队列来源：① 页面上遇到缺片自动入队（最优先，排最前）② 历史 miss 次数排序
+// 保护：磁盘剩余 < PRO_MIN_FREE_GB（默认 30GB）就停；总共最多预取 PRO_PREFETCH_LIMIT（默认 12）片
+const PRO_MIN_FREE_GB = Number(process.env.PRO_MIN_FREE_GB || 30);
+const PRO_PREFETCH_LIMIT = Number(process.env.PRO_PREFETCH_LIMIT || 12);
+const proQueue = [];        // 待下 jz（去重、按优先级）
+let proPrefetchOn = process.env.PRO_PREFETCH !== '0';
+let proPrefetchDone = 0;    // 本次进程已预取成功的片数
+
+function diskFreeGB() {
+  try {
+    const s = spawnSync('df', ['-g', HERE], { encoding: 'utf8' });
+    const line = String(s.stdout || '').trim().split('\n').pop() || '';
+    const cols = line.split(/\s+/);
+    return Number(cols[3]) || 0;
+  } catch { return 0; }
+}
+
+function proInstalledJz() {
+  const set = new Set();
+  for (const name of Object.keys(proQuery.shardStatus())) set.add(Number(name.replace('jiazi-', '')));
+  return set;
+}
+
+function proEnqueue(jz, front = false) {
+  if (!Number.isInteger(jz) || jz < 0 || jz > 59) return;
+  if (proInstalledJz().has(jz)) return;
+  if (proJob && proJob.jz === jz && !proJob.done) return;
+  const i = proQueue.indexOf(jz);
+  if (i >= 0) { if (front && i > 0) { proQueue.splice(i, 1); proQueue.unshift(jz); } return; }
+  if (front) proQueue.unshift(jz); else proQueue.push(jz);
+}
+
+function proPrefetchNext() {
+  if (!proPrefetchOn) return;
+  if (proJob && !proJob.done) return;                       // 串行
+  if (proPrefetchDone >= PRO_PREFETCH_LIMIT) return;         // 上限保护
+  if (!proQueue.length) return;
+  if (diskFreeGB() < PRO_MIN_FREE_GB) {                      // 磁盘保护
+    console.log(`专业版预取暂停：剩余磁盘 ${diskFreeGB()}GB < ${PRO_MIN_FREE_GB}GB`);
+    return;
+  }
+  const jz = proQueue.shift();
+  if (proInstalledJz().has(jz)) { proPrefetchNext(); return; }
+  console.log(`专业版预取开始：jiazi-${String(jz).padStart(2, '0')}（队列剩 ${proQueue.length} 片）`);
+  startProInstall(jz, true);
+}
+
+function startProInstall(jz, prefetch = false) {
+  proJob = { jz, log: [], done: false, ok: null, startedAt: Date.now(), prefetch };
+  const child = spawn(process.execPath, [path.join(HERE, 'tools', 'pro-install.mjs'), String(jz)], { cwd: HERE });
+  const cap = (c) => {
+    const s = String(c);
+    proJob.log.push(s);
+    if (proJob.log.length > 400) proJob.log = proJob.log.slice(-400);
+  };
+  child.stdout.on('data', cap);
+  child.stderr.on('data', cap);
+  child.on('error', (e) => { proJob.ok = false; proJob.done = true; cap(`\n${e.message}\n`); });
+  child.on('close', (code) => {
+    proJob.ok = code === 0;
+    proJob.done = true;
+    proJob.endedAt = Date.now();
+    proCache.clear();
+    if (code === 0) proPrefetchDone += 1;
+    console.log(`专业版${prefetch ? '预取' : '安装'}${code === 0 ? '完成' : '失败'}：jiazi-${String(jz).padStart(2, '0')}`);
+    setTimeout(proPrefetchNext, 2000);
+  });
+  return proJob;
+}
+
+function proStatus() {
+  const chunks = proQuery.shardStatus();
+  let bytes = 0;
+  for (const v of Object.values(chunks)) bytes += v.bytes;
+  const shards = Object.entries(chunks).map(([name, v]) => ({
+    shard: name,
+    jz: Number(name.replace('jiazi-', '')),
+    days: v.chunks,
+    records: v.records,
+    bytes: v.bytes,
+    builtAt: v.builtAt,
+  }));
+  const zst = spawnSync(ZSTD_BIN, ['--version'], { encoding: 'utf8' });
+  return {
+    ok: proQuery.staticReady(),
+    dataDir: path.join(HERE, 'data-pro'),
+    baseIndex: {
+      calendar: fs.existsSync(path.join(HERE, 'data-pro', 'calendar.json')),
+      eot: fs.existsSync(path.join(HERE, 'data-pro', 'eot.json')),
+      cities: fs.existsSync(path.join(HERE, 'data-pro', 'cities.json')),
+      days: proQuery.indexCoverage(),
+    },
+    shards,
+    totalDays: shards.reduce((a, s) => a + s.days, 0),
+    bytes,
+    zstd: zst.status === 0 ? String(zst.stdout).trim() : null,
+    remote: proRemote,
+    prefetch: {
+      enabled: proPrefetchOn,
+      queue: proQueue.slice(),
+      done: proPrefetchDone,
+      limit: PRO_PREFETCH_LIMIT,
+      minFreeGB: PRO_MIN_FREE_GB,
+      freeGB: diskFreeGB(),
+      usage: Object.entries(proUsageLoad())
+        .map(([k, v]) => ({ jz: Number(k), hits: v.hits || 0, misses: v.misses || 0, lastAt: v.lastAt || null }))
+        .sort((a, b) => (b.misses * 100 + b.hits) - (a.misses * 100 + a.hits)),
+    },
+    job: proJob ? { jz: proJob.jz, done: proJob.done, ok: proJob.ok, prefetch: !!proJob.prefetch, log: proJob.log.join('').slice(-20000) } : null,
+  };
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/fc/')) {
@@ -1476,6 +1734,91 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     return fcRoutes(req, res, url);
+  }
+  // ── 专业版（final-edition 甲子分片）──────────────────────────────
+  if (req.method === 'GET' && (url.pathname === '/pro' || url.pathname === '/pro.html')) {
+    return send(res, 200, fs.readFileSync(path.join(PUBLIC, 'pro.html'), 'utf8'), 'text/html; charset=utf-8');
+  }
+  if (req.method === 'GET' && url.pathname === '/api/pro/status') {
+    return j(res, proStatus());
+  }
+  if (req.method === 'GET' && url.pathname === '/api/pro/city') {
+    return j(res, { items: proQuery.searchCity(url.searchParams.get('q')) });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/pro/chart') {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      try {
+        const b = JSON.parse(raw || '{}');
+        let lon = b.lon === undefined || b.lon === '' ? null : Number(b.lon);
+        let utc = b.utc === undefined || b.utc === '' ? 480 : Number(b.utc);
+        if (b.city) {
+          const hit = proQuery.searchCity(b.city)[0];
+          if (!hit) throw new Error(`找不到地点「${b.city}」，可只填经度/时区`);
+          if (lon === null) lon = hit.lon;
+          if (b.utc === undefined || b.utc === '') utc = hit.utc ?? utc;
+        }
+        if (lon === null || Number.isNaN(lon)) throw new Error('缺少经度（可填城市名，或直接给经度）');
+        const meta = proQuery.resolveKey({ date: b.date, time: b.time || '08:30', lon, utcOffsetMin: utc, gender: b.gender === 'female' ? 'female' : 'male' });
+        const got = proQuery.readRecord({ jz: meta.jz, dayChunk: meta.dayChunk, key: meta.key });
+        if (!got.ok) {
+          proUsageNote(meta.jz, true);
+          proEnqueue(meta.jz, true);       // 缺片立刻排到队首，后台自动下，不用等用户点
+          setTimeout(proPrefetchNext, 300);
+          return j(res, { ok: false, meta, install: got.needShard, reason: got.reason, autoQueued: proPrefetchOn,
+            hint: `本机还没装 ${meta.shardFile}（甲子第 ${meta.jz} 片，约 600MB）——已自动排进后台预取队列，下好会自动出盘` });
+        }
+        proUsageNote(meta.jz, false);
+        j(res, { ok: true, meta, lon, utc, record: got.record });
+      } catch (e) {
+        send(res, 400, JSON.stringify({ ok: false, error: String(e.message || e) }));
+      }
+    });
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/api/pro/install') {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch {}
+      if (body.action === 'pause') { proPrefetchOn = false; return j(res, { ok: true, ...proStatus() }); }
+      if (body.action === 'resume') { proPrefetchOn = true; setTimeout(proPrefetchNext, 100); return j(res, { ok: true, ...proStatus() }); }
+      if (body.action === 'enqueue') {
+        const arr = Array.isArray(body.jz) ? body.jz : [body.jz];
+        for (const x of arr) proEnqueue(Number(x));
+        setTimeout(proPrefetchNext, 100);
+        return j(res, { ok: true, ...proStatus() });
+      }
+      const jz = Number(body.jz);
+      if (!Number.isInteger(jz) || jz < 0 || jz > 59) return send(res, 400, JSON.stringify({ ok: false, error: 'jz 必须是 0-59' }));
+      if (proJob && !proJob.done) {   // 正在下别的片：排到队首，下完接着下这片
+        proEnqueue(jz, true);
+        return j(res, { ok: true, queued: true, ...proStatus() });
+      }
+      if (proInstalledJz().has(jz)) return j(res, { ok: true, already: true, ...proStatus() });
+      startProInstall(jz, false);
+      j(res, { ok: true, job: { jz, done: false } });
+    });
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/api/data/status') {
+    return j(res, dataStatus());
+  }
+  if (req.method === 'POST' && url.pathname === '/api/data/update') {
+    if (dataTask) return send(res, 429, JSON.stringify({ ok: false, log: '已有更新任务在进行，请等它结束\n', ...dataStatus() }));
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', async () => {
+      let mode = 'update';
+      try { mode = JSON.parse(raw || '{}').mode || 'update'; } catch {}
+      const args = mode === 'check' ? ['--check'] : mode === 'verify' ? ['--verify'] : [];
+      const r = await runUpdater(args);
+      if (mode !== 'verify') await checkRemoteData(); // 更新/检查后立刻刷新远端状态
+      j(res, { ...r, ...dataStatus() });
+    });
+    return;
   }
   if (req.method === 'GET' && (url.pathname === '/forecast' || url.pathname === '/forecast.html')) {
     return send(res, 200, fs.readFileSync(path.join(PUBLIC, 'forecast.html'), 'utf8'), 'text/html; charset=utf-8');
@@ -1594,6 +1937,46 @@ server.listen(PORT, () => {
   if (fcEngine && !process.env.NO_SCHED) {
     fcEngine.start();
     console.log(`预测台：${FC_DB_FILE}（调度器已启动，NO_SCHED=1 可关）`);
+  }
+  // 专业版预取：启动 20 秒后按历史 miss 次数播种队列，之后每 60 秒巡查一次（串行、有磁盘和数量上限）
+  if (proPrefetchOn) {
+    setTimeout(() => {
+      const u = proUsageLoad();
+      const miss = Object.entries(u)
+        .filter(([, v]) => (v.misses || 0) > 0)
+        .sort((a, b) => (b[1].misses || 0) - (a[1].misses || 0))
+        .map(([k]) => Number(k));
+      for (const jz of miss) proEnqueue(jz);
+      if (miss.length) console.log(`专业版预取：按历史命中情况排了 ${miss.length} 片`);
+      proPrefetchNext();
+      setInterval(proPrefetchNext, 60 * 1000);
+    }, 20000);
+  }
+  // 专业版上游监控：启动 8 秒后查一次，之后每 24 小时一次（PRO_NO_CHECK=1 可关）
+  if (!process.env.PRO_NO_CHECK) {
+    setTimeout(() => {
+      const loopPro = async () => {
+        const r = await checkProRemote(true);
+        console.log(r.ok ? `专业版上游：final-edition ${r.shards} 个分片${r.version ? `（${r.version}）` : ''}` : `专业版上游检查失败：${r.error}`);
+        setTimeout(loopPro, 24 * 3600 * 1000);
+      };
+      loopPro();
+    }, 8000);
+  }
+  // 数据集远端体检：启动 5 秒后查一次；成功则 24 小时后再查，失败 30 分钟后重试（只比对，不下载）
+  if (!process.env.NO_DATA_CHECK) {
+    const DAY = 24 * 3600 * 1000;
+    const RETRY = 30 * 60 * 1000;
+    const loop = (delay) => setTimeout(async () => {
+      const c = await checkRemoteData();
+      if (c) {
+        if (!c.ok) console.log(`数据集检查失败：${c.error}（30 分钟后重试，不影响本地使用）`);
+        else if (c.needsUpdate) console.log(`数据集有更新：远端 ${c.tag}${c.newYears.length ? `，新增 ${c.newYears.join(' ')}` : ''}`);
+        else console.log(`数据集已是最新（${c.tag}）`);
+      }
+      loop(c && c.ok ? DAY : RETRY);
+    }, delay);
+    loop(5000);
   }
   if (!process.env.NO_OPEN) {
     import('node:child_process').then(({ spawn }) => {

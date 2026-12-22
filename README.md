@@ -71,6 +71,25 @@ TAG=v4.1 ./tools/update-data.sh  # 换 release 版本
 - 单个年份约 2MB，只想留某几年就只放那几个文件，其余年份的盘照排，只是没有原文。
 - 磁盘占用：压缩包 166MB；原始文本解开是 56GB，但程序**流式**读取（`zstd -dc --long=27` 边解压边匹配 key，命中即终止），不会解压落盘。
 
+## 专业版（/pro）：大限 / 流年原文
+
+简单版（首页）读的是 `year-YYYY.jsonl.zst`，只有本命 13 维；**专业版**另起一套数据与页面，直接读上游 `final-edition` 数据集，一次查询给出本命 13 维 + **大限 12 步** + **流年 120 年** + **流月/流日/流时**（都带原文）。
+
+- 页面：`http://localhost:8787/pro`，也支持带参直接出盘：`/pro?date=1990-05-05&time=08:30&gender=male&city=清远`
+- 数据目录：`data-pro/`（与简单版的 `data/` 完全隔离，简单版一行没动）
+- 分片规则：final-edition 按**日柱六十甲子**切 60 片，每片 360 天 × 24 盘；某人生日落在第几片由日柱决定，用谁才下谁
+- 查询链路：真太阳时（经度修正 + 均时差）→ 唯一盘键 `jz-lm-ld-时辰-性别` → 命中本机某片的**当天日块**（约 100MB 原始 / 3.5MB 压缩），实测 0.1–0.8 秒
+
+```bash
+node tools/pro-install.mjs 6        # 下载 jiazi-06 分片（约 617MB）+ 校验 + 切块建索引（约 5 分钟）
+node tools/pro-assets.mjs           # 重建轻量索引：日历 1600–2099 / 均时差 / 35,050 城市经纬度
+node tools/pro-index.mjs jiazi-06-gengwu.jsonl.zst   # 只重建某一分片的日块索引
+```
+
+- 索引产物：`data-pro/chunks/jiazi-XX/<月>-<日>.jsonl.zst`（一天一块，24 条记录）+ `data-pro/index/jiazi-XX.json`（天数/条数/耗时）
+- 上游监控：服务启动 8 秒后查一次 `MANIFEST.json`，之后每 24 小时一次（`PRO_NO_CHECK=1` 关），页面顶部显示上游分片数；**只比对，不自动下载**
+- 磁盘：单片原始 617MB + 日块 1.3GB；60 片全下约 36GB 原始。不要全下 —— 谁来看就下谁那一片
+
 ## 配置项
 
 | 环境变量 | 默认 | 作用 |
@@ -80,6 +99,7 @@ TAG=v4.1 ./tools/update-data.sh  # 换 release 版本
 | `NO_OPEN` | 空 | 设 `1` 不自动开浏览器 |
 | `ZSTD` | `zstd` | zstd 可执行文件路径（Windows 便携包用） |
 | `OLLAMA` | `http://127.0.0.1:11434` | 本机模型服务地址 |
+| `PRO_NO_CHECK` | 空 | 设 `1` 关闭专业版上游监控 |
 | `OLLAMA_MODEL` | `qwen3:8b` | 白话解读用的模型 |
 
 ## 功能说明
