@@ -12,6 +12,9 @@ import * as q from './db.mjs';
 export const SYMBOLS = { binance: 'BTCUSDT', gate: 'BTC_USDT', bitfinex: 'BTCUSD' };
 const HOUR = 3600e3;
 const DAY = 86400e3;
+// 一次"下注"要付的往返成本（%）。现货 taker 双边约 0.2%，这里取 0.1% 的乐观值：
+// 连最便宜的成本都赚不回来，就是明确没有交易价值——用它做否定判断是安全的。
+export const COST_PCT = 0.1;
 const dayStart = (t) => Math.floor(t / DAY) * DAY;
 const hourStart = (t) => Math.floor(t / HOUR) * HOUR;
 const iso = (ts) => new Date(ts).toISOString();
@@ -455,6 +458,12 @@ export class Engine {
       const hit = xs.filter((r) => r.hit_dir === 1).length;
       const rate = dirN ? hit / dirN : null;
       const ci = rate === null ? null : wilson(hit, dirN);
+      // 扣成本口径：给方向就下注 1 单位（本金），吃满实际涨跌，再扣一次往返成本。
+      // 命中率高但幅度小的时候，"赚的次数×小赚 − 亏的次数×大亏 − 每笔成本" 很容易是负的。
+      const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct) && (r.dir_pred === 'up' || r.dir_pred === 'down'));
+      const rets = bets.map((r) => (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT);
+      const netSum = rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null;
+      const netWin = rets.filter((v) => v > 0).length;
       return {
         model, n, dirN, hit,
         abstain: n - dirN,                                        // 弃权（含平盘）
@@ -468,6 +477,12 @@ export class Engine {
         coverage: pctOf(xs, 'in_interval'),
         hitRateStrict: n ? round((hit / n) * 100, 1) : null,   // 严口径：弃权也当错
         sample: dirN < 30 ? '样本不足' : dirN < 100 ? '偏少' : '正常',
+        // 交易视角：bets=下注次数，netPerBet=每笔期望收益(%本金)，netSum=累计收益(单利、每笔都押 1 单位)
+        // netWinRate=扣成本后真正赚钱的笔数占比 —— 这才是"能不能赚钱"
+        bets: bets.length,
+        netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
+        netSum,
+        netWinRate: rets.length ? round((netWin / rets.length) * 100, 1) : null,
         baseline: false,
       };
     });
@@ -488,6 +503,7 @@ export class Engine {
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
         mae: null, brier: null, coverage: null, hitRateStrict: bn ? round((hit / bn) * 100, 1) : null,
         sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
+        bets: bn, netPerBet: null, netSum: null, netWinRate: null,
         baseline: true,
       });
     }
@@ -509,12 +525,20 @@ export class Engine {
     const use = rows.filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
       && (want === 'all' || !want || r.code_ver === want));
     let hit = 0; let dirN = 0;
+    let equity = 0;   // 扣成本净值（单利：每期押 1 单位本金）
     return use.map((r) => {
       if (r.hit_dir !== null) { dirN++; if (r.hit_dir) hit++; }
+      // 有方向才下注；弃权/平盘不动仓，净值横着走
+      let bet = null;
+      if ((r.dir_pred === 'up' || r.dir_pred === 'down') && Number.isFinite(r.actual_pct)) {
+        bet = round((r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT, 4);
+        equity = round(equity + bet, 4);
+      }
       return {
         ts: r.target_ts, pred: r.pct_pred, lo: r.lo, hi: r.hi,
         actual: r.actual_pct, hit: r.hit_dir, suspicious: !!r.suspicious, sim: !!r.sim, rerun: !!r.rerun,
         cumHitRate: dirN ? round((hit / dirN) * 100, 1) : null,
+        bet, equity,
       };
     });
   }

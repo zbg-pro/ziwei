@@ -108,6 +108,16 @@
   .fc-tip { position: absolute; display: none; z-index: 5; pointer-events: none; background: #fffdf8; border: 1px solid #e6d8bd;
     border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.7; box-shadow: 0 2px 10px rgba(0,0,0,.08); white-space: nowrap; }
   .chart-host { position: relative; }
+  /* 业务分区标题：把"今天/谁准/能不能赚/对照/回测/体检/附录"分开 */
+  .sec { display: flex; align-items: baseline; gap: 10px; margin: 26px 2px 12px; }
+  .sec .n { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 7px; background: var(--accent); color: #fff;
+    display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; align-self: center; }
+  .sec h2 { font-size: 15px; margin: 0; }
+  .sec small { font-size: 12px; color: var(--sub); font-weight: 400; }
+  .sec-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+  .sec-nav a { font-size: 12px; color: var(--sub); text-decoration: none; border: 1px solid var(--line);
+    background: #fff; border-radius: 999px; padding: 5px 12px; }
+  .sec-nav a:hover { color: var(--accent); border-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -128,7 +138,14 @@
     <button id="tzBtn" type="button" style="margin-left:auto" title="K 线按 UTC 切；这里只切换‘显示的钟点’用哪个时区">时间轴：本地</button>
   </div>
 
-  <!-- KPI 概览 -->
+  <div class="sec-nav">
+    <a href="#s1">① 今天</a><a href="#s2">② 谁更靠谱</a><a href="#s3">③ 能不能赚钱</a>
+    <a href="#s4">④ 预测 vs 实际</a><a href="#s5">⑤ 滚动回测</a><a href="#s6">⑥ 系统在跑吗</a><a href="#s7">⑦ 附录</a>
+  </div>
+
+  <!-- ============ ① 今天 ============ -->
+  <div class="sec" id="s1"><span class="n">1</span><h2>今天：现在是什么判断，上一期错在哪</h2><small>先看结论，再看证据</small></div>
+
   <div class="kpis">
     <div class="kpi">
       <div class="k">今日多空共识</div>
@@ -153,36 +170,12 @@
     </div>
   </div>
 
-  <!-- 主图：预测 vs 实际 -->
-  <div class="card">
-    <h2>实际涨跌 vs 各方法预测 <small id="comboNote"></small></h2>
-    <p class="hint"><b>柱子＝真实涨跌</b>（涨绿跌红），这是唯一代表"实际"的东西；细线＝各方法的预测幅度。<b>置零基线不是实际</b>，它只是一条"永远预测 0%"的参照线。<b>柱子断开/空白＝那段时间没有预测或没结算</b>（多为停机）。点下面芯片切换要和实际对比的方法，鼠标悬停看每格数值。</p>
-    <div class="chips" id="comboChips"></div>
-    <div class="chart-host" id="comboChart"></div>
-    <div class="legend" id="comboLegend"></div>
-  </div>
-
-  <!-- 命中热力图 -->
-  <div class="card">
-    <h2>逐期对错热力图 <small>行＝方法，列＝时段</small></h2>
-    <p class="hint">每一格是该方法在该时段的<b>方向</b>是否猜对：<span style="color:var(--lu)">绿＝对</span>，<span style="color:var(--ji)">红＝错</span>，灰＝平盘/未结算（<b>整列灰白＝该时段没有预测</b>，通常是停机）。最右百分比＝该方法这段区间的总体命中率。鼠标悬停任意格子看预测/实际数值。这张图不受预测幅度量级影响，最能看清"谁一贯靠谱"。</p>
-    <div class="chart-host" id="heatChart"></div>
-  </div>
-
-  <!-- 累计命中率 -->
-  <div class="card">
-    <h2>累计方向命中率 <small id="cumNote"></small></h2>
-    <p class="hint"><b>每条线 = 一种方法</b>，读法是"该方法的累计方向命中率"：从这段区间的第一格起，把所有<b>给了方向</b>的时段累加，对 ÷（对＋错）。<b>50% 虚线 = 抛硬币</b>，线在虚线下方＝不如瞎猜。<br>
-      三点必读：① <b>左端剧烈跳动是样本少</b>，一个时段就能拉动几个百分点，越往右越可信；② <b>弃权的时段不进分母</b>，所以"只回答少数题"的方法线会跳得厉害，看排行表里的弃权率；③ 口径用上方下拉切换——<b>只有「只看赛前预测」能当成绩</b>，"补算/模拟"是事后补的图，别拿它比较谁更准。鼠标悬停看每个时点的数值。</p>
-    <div class="chart-host" id="cumChart"></div>
-    <div class="legend" id="cumLegend"></div>
-  </div>
-
   <!-- 今日预测 -->
   <div class="card">
     <h2 id="todayTitle">今日预测明细 <small id="todayNote"></small></h2>
+    <p class="hint">这张表回答"下一根 K 线怎么押"：每行一种方法，看它给的方向、幅度、区间。<b>置零/抛硬币</b>是两条对照线（它们不提供信息，只用来判断别人有没有信息量）。</p>
     <div class="bar">
-      <select id="fcWindow"></select>
+      <select id="fcWindow" title="回看多长的区间做统计"></select>
       <select id="fcScope" title="只算赛前真实预测才叫成绩；补算/模拟只是补图">
         <option value="live">口径：只看赛前预测</option>
         <option value="rerun">口径：赛前＋事后补算</option>
@@ -199,38 +192,77 @@
   </div>
 
   <div class="card">
-    <h2 id="prevTitle">上期结算 <small>实际 vs 各方法</small></h2>
+    <h2 id="prevTitle">上期结算 <small>真实答案 vs 各方法</small></h2>
+    <p class="hint">上一根 K 线已经收线，这一栏是"揭晓答案"：实际涨跌多少、谁猜对谁猜错。这张表每期都会被替换，历史沉淀进下面第 ②③ 节的图表。</p>
     <div id="prevTable" class="muted">加载中…</div>
   </div>
 
-  <!-- 方法说明 -->
-  <div class="card">
-    <h2>预测方法说明 <small>每种方法在赌什么，怎么看</small></h2>
-    <p class="hint">共 12 条：2 条零信息基线（置零、抛硬币）、6 条统计/规则模型、4 条术数。统计模型输出「上涨概率 + 预测幅度 + 80% 区间」，术数只给方向（看涨/看跌/弃权），不给幅度——它本来就不承诺涨多少，硬折算会把 ATR 混进方向判定。</p>
-    <div class="methods" id="methodCards"></div>
-  </div>
+  <!-- ============ ② 谁更靠谱 ============ -->
+  <div class="sec" id="s2"><span class="n">2</span><h2>谁更靠谱：方向命中率排行</h2><small>只看"赛前预测"口径，弃权不进分母</small></div>
 
-  <!-- 成绩排行 -->
   <div class="card">
     <h2>方法成绩排行 <small id="rankNote"></small></h2>
-    <p class="hint">按方向命中率排序，但请先看两列：<b>可判</b>＝它真正给出方向的次数（这才是分母），<b>弃权</b>＝没给方向的占比——弃权 90% 的方法，命中率只是"它愿意说话的那几次"。方括号里是 <b>95% 置信区间</b>：区间跨过 50% 就等于"还在瞎猜范围里"。<b>全押上涨 / 全押下跌</b>是零信息基线，任何方法赢不过它们就说明没有信息量。MAE＝幅度平均误差（越小越好）；Brier＝概率校准（0.25 ≈ 瞎猜）；区间覆盖＝实际落在 80% 区间里的比例（应接近 80%）。</p>
+    <p class="hint">按方向命中率排序，但请先看三列：<b>可判</b>＝它真正给出方向的次数（这才是分母），<b>弃权</b>＝没给方向的占比——弃权 90% 的方法，命中率只是"它愿意说话的那几次"。方括号里是 <b>95% 置信区间</b>：区间跨过 50% 就等于"还在瞎猜范围里"。<b>全押上涨 / 全押下跌</b>是零信息基线，任何方法赢不过它们就说明没有信息量。<b>扣成本/笔</b>与<b>累计%</b>见第 ③ 节。</p>
     <div id="rankTable" class="muted">加载中…</div>
     <p class="hint mutedsm" id="rankSample" style="margin:6px 0 0"></p>
     <p class="hint mutedsm" id="rankVerNote" style="margin:4px 0 0"></p>
   </div>
 
-  <!-- 滚动回测（模拟下注） -->
+  <!-- 累计命中率 -->
+  <div class="card">
+    <h2>累计方向命中率 <small id="cumNote"></small></h2>
+    <p class="hint"><b>每条线 = 一种方法</b>，读法是"该方法的累计方向命中率"：从这段区间的第一格起，把所有<b>给了方向</b>的时段累加，对 ÷（对＋错）。<b>50% 虚线 = 抛硬币</b>，线在虚线下方＝不如瞎猜。<br>
+      三点必读：① <b>左端剧烈跳动是样本少</b>，一个时段就能拉动几个百分点，越往右越可信；② <b>弃权的时段不进分母</b>，所以"只回答少数题"的方法线会跳得厉害，看排行表里的弃权率；③ 口径用上方下拉切换——<b>只有「只看赛前预测」能当成绩</b>，"补算/模拟"是事后补的图，别拿它比较谁更准。鼠标悬停看每个时点的数值。</p>
+    <div class="chart-host" id="cumChart"></div>
+    <div class="legend" id="cumLegend"></div>
+  </div>
+
+  <!-- 命中热力图 -->
+  <div class="card">
+    <h2>逐期对错热力图 <small>行＝方法，列＝时段</small></h2>
+    <p class="hint">每一格是该方法在该时段的<b>方向</b>是否猜对：<span style="color:var(--lu)">绿＝对</span>，<span style="color:var(--ji)">红＝错</span>，灰＝平盘/未结算（<b>整列灰白＝该时段没有预测</b>，通常是停机）。最右百分比＝该方法这段区间的总体命中率。鼠标悬停任意格子看预测/实际数值。这张图不受预测幅度量级影响，最能看清"谁一贯靠谱"。</p>
+    <div class="chart-host" id="heatChart"></div>
+  </div>
+
+  <!-- ============ ③ 能不能赚钱 ============ -->
+  <div class="sec" id="s3"><span class="n">3</span><h2>能不能赚钱：扣掉手续费之后的净值</h2><small>命中率 ≠ 赚钱，这一节是换算</small></div>
+
+  <div class="card">
+    <h2>扣成本净值曲线 <small id="eqNote"></small></h2>
+    <p class="hint">规则写死，不做任何杠杆和仓位管理：<b>该方法说涨就按 1 单位本金做多、说跌就做空，说平/弃权就不动</b>；每笔开平各扣一半，合计 <b>0.1% 往返成本</b>（乐观值，实际现货 taker 约 0.2%）。纵轴是<b>累计收益（% 本金）</b>，<b>0 线以上才是真的赚</b>。<br>
+      为什么命中率高也可能亏：赢的时候只赚 0.2%、输的时候亏 0.9%，胜率 60% 也是负的。所以这条线比命中率更能回答"能不能用"。<b>样本少时净值曲线的形状不必当真</b>——它只说明这段时间的账，不预测未来。</p>
+    <div class="chart-host" id="eqChart"></div>
+    <div class="legend" id="eqLegend"></div>
+    <p class="hint mutedsm" id="eqFoot" style="margin:8px 0 0"></p>
+  </div>
+
+  <!-- ============ ④ 预测 vs 实际 ============ -->
+  <div class="sec" id="s4"><span class="n">4</span><h2>预测 vs 实际：原始对照</h2><small>每期一根柱子＋各方法的线</small></div>
+
+  <div class="card">
+    <h2>实际涨跌 vs 各方法预测 <small id="comboNote"></small></h2>
+    <p class="hint"><b>柱子＝真实涨跌</b>（涨绿跌红），这是唯一代表"实际"的东西；细线＝各方法的预测幅度。<b>置零基线不是实际</b>，它只是一条"永远预测 0%"的参照线。<b>柱子断开/空白＝那段时间没有预测或没结算</b>（多为停机）。点下面芯片切换要和实际对比的方法，鼠标悬停看每格数值。想知道某个方法到底在赌什么，看第 ⑦ 节「方法说明」。</p>
+    <div class="chips" id="comboChips"></div>
+    <div class="chart-host" id="comboChart"></div>
+    <div class="legend" id="comboLegend"></div>
+  </div>
+
+  <!-- ============ ⑤ 滚动回测 ============ -->
+  <div class="sec" id="s5"><span class="n">5</span><h2>滚动回测：拿历史 K 线把规则重放一遍</h2><small>模拟下注 · 不进成绩单</small></div>
+
   <div class="card">
     <h2>滚动回测 <small id="wfNote">模拟下注 · 不进成绩单</small></h2>
-    <p class="hint">和上面的成绩单是两件事：成绩单等真实收线，一小时只有 1 个样本；回测拿历史 K 线把规则重放一遍，几百个样本，用来提前看"规则到底有没有信号"。<b>每步只用当时能看到的数据</b>（看到第 i 根，就只用第 i 根及以前预测第 i+1 根），所以不会偷看未来。但它终究是<b>假设的下注</b>——真成绩看上面的赛前预测。</p>
+    <p class="hint">和第 ② 节是两件事：成绩单等真实收线，一小时只有 1 个样本；回测拿历史 K 线把规则重放一遍，几百个样本，用来提前看"规则到底有没有信号"。<b>每步只用当时能看到的数据</b>（看到第 i 根，就只用第 i 根及以前预测第 i+1 根），所以不会偷看未来。但它终究是<b>假设的下注</b>——真成绩看第 ② 节的赛前预测。</p>
     <div id="wfTable" class="muted">加载中…</div>
     <p class="hint mutedsm" id="wfFoot" style="margin:6px 0 0"></p>
   </div>
 
-  <!-- 运行脉动 -->
+  <!-- ============ ⑥ 系统在跑吗 ============ -->
+  <div class="sec" id="s6"><span class="n">6</span><h2>系统在跑吗：运行脉动</h2><small>体检用，不是成绩</small></div>
+
   <div class="card">
     <h2>运行脉动 <small id="pulseNote"></small></h2>
-    <p class="hint">体检用，不是成绩。上半部分按<b>目标时段</b>列出三场考试——<b>赛前</b>（窗口开始前就落库，唯一算成绩的）、<b>补算</b>（窗口收盘后才补，算补考）、<b>模拟</b>（回填/回测，只是画图）；"提前 X 分"表示它在窗口开始前多久落库。中间的<b>逐时段覆盖条</b>是判断"后台到底断没断"最快的一眼：一格 = 一个时段，绿色=赛前就落了、黄色=只是收盘后补算的（说明当时没跑成）、红色=完全没记录（服务停了或整点错过）；连续红格就是停机空档。下半部分是最近的任务日志，能看出抓行情 / 预测 / 结算 / 备份 / 推送各自在几点跑过、成没成；同一个毛病反复失败会做 5–30 分钟退避并只记一条，不会刷屏。</p>
+    <p class="hint">按<b>目标时段</b>列出三场考试——<b>赛前</b>（窗口开始前就落库，唯一算成绩的）、<b>补算</b>（窗口收盘后才补，算补考）、<b>模拟</b>（回填/回测，只是画图）；"提前 X 分"表示它在窗口开始前多久落库。中间的<b>逐时段覆盖条</b>是判断"后台到底断没断"最快的一眼：一格 = 一个时段，绿色=赛前就落了、黄色=只是收盘后补算的（说明当时没跑成）、红色=完全没记录（服务停了或整点错过）；连续红格就是停机空档。下半部分是最近的任务日志，同一个毛病反复失败会做 5–30 分钟退避并只记一条，不会刷屏。</p>
     <div class="note" id="pulseHealth" style="margin-bottom:10px">加载中…</div>
     <div id="pulseTop" class="muted">加载中…</div>
     <div id="pulseSlots" style="margin-top:12px"></div>
@@ -238,17 +270,17 @@
     <div id="pulseJobs"></div>
   </div>
 
-  <!-- 飞书推送设置（常驻可见） -->
-  <div class="card">
-    <h2>飞书推送 <small id="hookState">每日把预测摘要发到飞书群</small></h2>
-    <p class="hint">填自定义机器人 Webhook 后，每天 UTC 01:05 自动把「昨日实际 + 命中 + 今日预测」发到群里。地址只存本机 SQLite，不进 Git、不打日志。</p>
-    <div class="bar">
-      <input id="fcHook" placeholder="粘贴 Webhook 地址（只存本机数据库）" style="flex:1;min-width:260px">
-      <button id="fcSaveHook">保存</button>
-      <button id="fcPush">发一条测试</button>
-      <span id="fcHookMsg" class="muted" style="font-size:12px"></span>
+  <!-- ============ ⑦ 附录 ============ -->
+  <div class="sec" id="s7"><span class="n">7</span><h2>附录：方法说明 · 原始记录 · 运维</h2><small>平时不用看，查的时候再展开</small></div>
+
+  <!-- 方法说明 -->
+  <details class="fold" open>
+    <summary>预测方法说明（12 条方法各在赌什么）</summary>
+    <div class="body">
+      <p class="hint">共 12 条：2 条零信息基线（置零、抛硬币）、6 条统计/规则模型、4 条术数。统计模型输出「上涨概率 + 预测幅度 + 80% 区间」，术数只给方向（看涨/看跌/弃权），不给幅度——它本来就不承诺涨多少，硬折算会把 ATR 混进方向判定。</p>
+      <div class="methods" id="methodCards"></div>
     </div>
-  </div>
+  </details>
 
   <!-- 明细（折叠） -->
   <details class="fold">
@@ -269,7 +301,7 @@
 
   <!-- 运维（折叠） -->
   <details class="fold">
-    <summary>系统运行 / 备份 / 推送</summary>
+    <summary>备份与数据维护</summary>
     <div class="body">
       <div class="note" id="healthNote" style="margin-bottom:10px"></div>
       <div style="font-weight:600;margin:16px 0 6px">备份（每日自动，保留 10 份）</div>
@@ -277,6 +309,18 @@
       <div id="backups" class="muted">加载中…</div>
     </div>
   </details>
+
+  <!-- 飞书推送设置 -->
+  <div class="card">
+    <h2>飞书推送 <small id="hookState">每日把预测摘要发到飞书群</small></h2>
+    <p class="hint">填自定义机器人 Webhook 后，每天 UTC 01:05 自动把「昨日实际 + 命中 + 今日预测」发到群里。地址只存本机 SQLite，不进 Git、不打日志。</p>
+    <div class="bar">
+      <input id="fcHook" placeholder="粘贴 Webhook 地址（只存本机数据库）" style="flex:1;min-width:260px">
+      <button id="fcSaveHook">保存</button>
+      <button id="fcPush">发一条测试</button>
+      <span id="fcHookMsg" class="muted" style="font-size:12px"></span>
+    </div>
+  </div>
 
   <div class="note" style="margin-top:6px;line-height:1.9">
     口径：UTC 日线 / 小时线，close-to-close。日线每日 UTC 01:00 预测当天、00:10 结算前一天；小时线每小时 :05 预测下一整点、:05 结算上一小时。

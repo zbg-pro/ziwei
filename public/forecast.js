@@ -353,18 +353,125 @@ function renderChips() {
 function renderCharts() {
   if (!state.data) return;
   const s = state.data;
+  // 芯片选择同时作用于三张图；没选时：主图/命中率只看组合，净值图默认摆出几条最常表态的对照
   const sel = state.selected.length ? state.selected : ['ens'];
+  const selCum = sel;
+  const selEq = state.selected.length ? state.selected : ['ens', 'logit', 'mom', 'meanrev', 'bazi'];
   drawCombo('comboChart', s, sel);
-  drawCum('cumChart', s, sel);
+  drawCum('cumChart', s, selCum);
   drawHeat('heatChart', s, ALL_IDS);
+  drawEquity('eqChart', s, selEq);
   const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟';
   $('comboNote').textContent = `${s.timeline.length} 个时段 · ${scopeText}`;
-  $('cumNote').textContent = `${sel.length} 条方法 · ${scopeText} · 虚线为 50%`;
+  $('cumNote').textContent = `${selCum.length} 条方法 · ${scopeText} · 虚线为 50%`;
   const cl = $('cumLegend');
-  if (cl) cl.innerHTML = METHODS.filter((m) => sel.includes(m.id)).map((m) => `<span><i style="background:${m.color}"></i>${m.name}</span>`).join('')
+  if (cl) cl.innerHTML = METHODS.filter((m) => selCum.includes(m.id)).map((m) => `<span><i style="background:${m.color}"></i>${m.name}</span>`).join('')
     + `<span><i style="background:#c9b48d;height:0;border-top:2px dashed #c9b48d"></i>50% 抛硬币线</span>`;
   $('comboLegend').innerHTML = `<span><i style="background:#2f7d32;height:9px;width:9px;border-radius:2px"></i>真实上涨（柱）</span><span><i style="background:#a8201a;height:9px;width:9px;border-radius:2px"></i>真实下跌（柱）</span>`
     + METHODS.filter((m) => sel.includes(m.id)).map((m) => `<span><i style="background:${m.color}"></i>${m.name}（预测线）</span>`).join('');
+}
+
+// 扣成本净值：每期押 1 单位本金，按该方法方向吃满涨跌，再扣往返成本
+function drawEquity(hostId, series, selected) {
+  const host = $(hostId);
+  const pts = series.timeline;
+  if (!pts || pts.length < 2) { host.innerHTML = `<div class="muted">数据不足，暂时画不出。</div>`; return; }
+  const ids = selected.filter((id) => (series.byModel[id] || []).some((p) => p && p.bet !== null));
+  if (!ids.length) {
+    host.innerHTML = `<div class="muted">这段区间里没有"给出方向"的下注，净值画不出来（全都弃权了）。</div>`;
+    $('eqLegend').innerHTML = ''; $('eqFoot').textContent = '';
+    return;
+  }
+  let lo = 0; let hi = 0;
+  for (const id of ids) for (const p of series.byModel[id]) {
+    if (!p || p.equity === null || p.equity === undefined) continue;
+    lo = Math.min(lo, p.equity); hi = Math.max(hi, p.equity);
+  }
+  const span = Math.max(1, hi - lo);
+  lo -= span * 0.08; hi += span * 0.08;
+  const W = 1080; const H = 230; const padL = 52; const padR = 16; const padT = 12; const padB = 24;
+  const n = pts.length;
+  const x = (i) => padL + (i * (W - padL - padR)) / Math.max(1, n - 1);
+  const y = (v) => padT + ((hi - v) / (hi - lo)) * (H - padT - padB);
+  // 网格：0 线加粗（赚/亏的分界），刻度取 1/2/5×10^n 的整数步长，读起来才不别扭
+  let grid = '';
+  const rawStep = (hi - lo) / 5;
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 1e-6))));
+  const stepV = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= rawStep - 1e-9) || rawStep;
+  const marks = [];
+  for (let v = Math.ceil(lo / stepV) * stepV; v <= hi + 1e-9; v += stepV) marks.push(Math.round(v * 100) / 100);
+  for (const v of marks) {
+    const zero = v === 0;
+    grid += `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="${zero ? '#8a7a5c' : '#efe6d6'}" ${zero ? 'stroke-width="1.2"' : ''} />`
+      + `<text x="${padL - 6}" y="${y(v) + 3}" font-size="10" fill="#9b9184" text-anchor="end">${v > 0 ? '+' : ''}${fmt(v, Number.isInteger(stepV) ? 0 : stepV < 0.1 ? 2 : 1)}%</text>`;
+  }
+  let lines = '';
+  for (const id of ids) {
+    const color = (M[id] || {}).color || '#888';
+    const segs = []; let cur = [];
+    series.byModel[id].forEach((p, i) => {
+      if (!p || p.equity === null || p.equity === undefined) { if (cur.length) segs.push(cur); cur = []; }
+      else cur.push(`${x(i)},${y(p.equity)}`);
+    });
+    if (cur.length) segs.push(cur);
+    lines += segs.map((c) => (c.length > 1
+      ? `<polyline points="${c.join(' ')}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" />`
+      : `<circle cx="${c[0].split(',')[0]}" cy="${c[0].split(',')[1]}" r="1.2" fill="${color}" />`)).join('');
+  }
+  const tickIdx = [0, Math.floor(n / 2), n - 1].filter((v, i, a) => a.indexOf(v) === i);
+  const xlab = tickIdx.map((i) => `<text x="${x(i)}" y="${H - 8}" font-size="10" fill="#9b9184" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${stampOf(pts[i])}</text>`).join('');
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${grid}${lines}${xlab}</svg>`;
+  attachEquityHover(host, pts, ids, series, { padL, padR, W, H });
+
+  // 图例 + 一句结论
+  $('eqLegend').innerHTML = ids.map((id) => `<span><i style="background:${(M[id] || {}).color || '#888'}"></i>${(M[id] || {}).name || id}</span>`).join('')
+    + `<span><i style="background:#8a7a5c;height:0;border-top:2px solid #8a7a5c"></i>0 线（不赚不亏）</span>`;
+  const last = (id) => {
+    const arr = series.byModel[id] || [];
+    for (let i = arr.length - 1; i >= 0; i--) if (arr[i] && arr[i].equity !== null && arr[i].equity !== undefined) return arr[i].equity;
+    return null;
+  };
+  const ranked = ids.map((id) => ({ id, v: last(id) })).filter((r) => r.v !== null).sort((a, b) => b.v - a.v);
+  const best = ranked[0]; const worst = ranked[ranked.length - 1];
+  $('eqNote').textContent = `扣 0.1% 往返成本 · ${ids.length} 条方法`;
+  $('eqFoot').textContent = ranked.length
+    ? `这段区间扣成本后：最好 ${(M[best.id] || {}).name || best.id} ${best.v > 0 ? '+' : ''}${fmt(best.v, 2)}%，最差 ${(M[worst.id] || {}).name || worst.id} ${worst.v > 0 ? '+' : ''}${fmt(worst.v, 2)}%；`
+      + `${ranked.filter((r) => r.v > 0).length} / ${ranked.length} 条在 0 线以上。`
+    : '';
+}
+
+// 净值图悬停：竖线 + 列出各方法在该时点的累计收益
+function attachEquityHover(host, pts, ids, series, geo) {
+  const svg = host.querySelector('svg');
+  if (!svg) return;
+  let tip = host.querySelector('.fc-tip');
+  if (!tip) { tip = document.createElement('div'); tip.className = 'fc-tip'; host.appendChild(tip); }
+  const step = (geo.W - geo.padL - geo.padR) / Math.max(1, pts.length - 1);
+  const guide = document.createElementNS(SVGNS, 'line');
+  guide.setAttribute('stroke', '#c9b48d'); guide.setAttribute('stroke-dasharray', '3 3');
+  guide.setAttribute('y1', '12'); guide.setAttribute('y2', String(geo.H - 24)); guide.style.display = 'none';
+  svg.appendChild(guide);
+  svg.addEventListener('mousemove', (e) => {
+    const rect = svg.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * geo.W;
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round((px - geo.padL) / step)));
+    const gx = geo.padL + i * step;
+    guide.setAttribute('x1', gx); guide.setAttribute('x2', gx); guide.style.display = '';
+    const rows = ids.map((id) => {
+      const p = (series.byModel[id] || [])[i];
+      const v = p && p.equity !== null && p.equity !== undefined ? p.equity : null;
+      return v === null ? null : `<span style="color:${(M[id] || {}).color || '#888'}">●</span> ${(M[id] || {}).name || id}: <b>${v > 0 ? '+' : ''}${v}%</b>`;
+    }).filter(Boolean);
+    const act = series.actual[i];
+    tip.innerHTML = `<div style="font-weight:600;margin-bottom:3px">${stampOf(pts[i])}</div>`
+      + (act === null || act === undefined ? '' : `<div class="mutedsm">实际 ${act > 0 ? '+' : ''}${fmt(act, 2)}%</div>`)
+      + (rows.length ? rows.join('<br>') : '<div class="mutedsm">此时点都没有持仓</div>');
+    tip.style.display = 'block';
+    const left = (gx / geo.W) * rect.width;
+    tip.style.left = `${Math.min(rect.width - tip.offsetWidth - 8, Math.max(4, left + 10))}px`;
+    tip.style.top = `${Math.max(4, e.clientY - rect.top - 10)}px`;
+  });
+  svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; guide.style.display = 'none'; });
 }
 
 // 今日预测 + 概览
@@ -521,13 +628,17 @@ async function renderRank() {
       String(m.dirN),
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
       hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm">（± 跨 50%）</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}`,
+      // 交易视角：每笔期望收益 + 累计。命中率高但每笔期望为负 → 这套规则赚不到钱
+      m.netPerBet === null || m.netPerBet === undefined ? '—'
+        : `<span class="${m.netPerBet > 0 ? 'up' : 'down'}">${m.netPerBet > 0 ? '+' : ''}${fmt(m.netPerBet, 2)}%</span>`,
+      m.netSum === null || m.netSum === undefined ? '—' : `<span class="${m.netSum > 0 ? 'up' : 'down'}">${m.netSum > 0 ? '+' : ''}${fmt(m.netSum, 1)}%</span>`,
       fmt(m.mae),
       fmt(m.brier, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
       flag[m.sample] || '',
     ];
   });
-  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', '可判', '弃权', '方向命中 [95%CI]', 'MAE%', 'Brier', '区间覆盖', '样本']);
+  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', '可判', '弃权', '方向命中 [95%CI]', '扣成本/笔', '累计%', 'MAE%', 'Brier', '区间覆盖', '样本']);
 
   // 样本量提示：让"命中率 57% 但只测了 40 次"这件事在页面上自己说出来
   const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
