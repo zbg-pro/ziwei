@@ -24,6 +24,8 @@ export function createRoutes(ctx) {
   // ctx: { getEngine(), getDb(), dbFile, backupsDir, reopen() }
   const horizonOf = (v) => (v === '1h' ? '1h' : '1d');
   const windowOf = (v) => Math.max(1, Math.min(3650, Number(v) || 30));
+  // 口径：live=只看赛前真实预测（默认，唯一能当成绩的）；rerun=赛前+补算；all=再加模拟
+  const scopeOf = (v) => (v === 'all' || v === 'rerun' ? v : 'live');
 
   return async function handle(req, res, url) {
     const p = url.pathname;
@@ -107,12 +109,12 @@ export function createRoutes(ctx) {
     if (p === '/api/fc/series') {
       const h = horizonOf(url.searchParams.get('horizon'));
       return json(res, e.series(h, windowOf(url.searchParams.get('window')), url.searchParams.get('model') || 'ens',
-        { includeSim: url.searchParams.get('sim') === '1' }));
+        { scope: scopeOf(url.searchParams.get('scope')) }));
     }
 
     if (p === '/api/fc/stats') {
       const h = horizonOf(url.searchParams.get('horizon'));
-      return json(res, e.stats(h, windowOf(url.searchParams.get('window')), { includeSim: url.searchParams.get('sim') === '1' }));
+      return json(res, e.stats(h, windowOf(url.searchParams.get('window')), { scope: scopeOf(url.searchParams.get('scope')) }));
     }
 
     if (p === '/api/fc/detail') {

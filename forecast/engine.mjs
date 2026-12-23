@@ -296,55 +296,76 @@ export class Engine {
   }
 
   // ---------- 统计 ----------
-  stats(horizon = '1d', window = 30, { excludeSuspicious = true, excludeRerun = true, includeSim = false } = {}) {
+  // scope 决定"算不算数"：
+  //   live  = 只算赛前真实预测（rerun=0 且 sim=0）—— 唯一能当成绩单的口径
+  //   rerun = 赛前 + 事后补算（不含模拟），能看清全部历史但含补考
+  //   all   = 再加上 sim 模拟行（回测/补图用，绝不能当成绩）
+  stats(horizon = '1d', window = 30, { scope = 'live', excludeSuspicious = true } = {}) {
     const since = Date.now() - window * DAY;
+    const keep = (r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim));
     const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim,
       s.actual_pct, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
-      WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since);
+      WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
+      .filter((r) => keep(r) && (!excludeSuspicious || !r.suspicious));
     const simCount = rows.filter((r) => r.sim).length;
-    // 回填行必然 rerun=1（都是窗口收盘后才生成的），既然用户主动勾了「含回填」，
-    // 就不能再按 rerun 把它们全滤掉，否则成绩单永远显示 0 条
-    const kept = rows.filter((r) => (includeSim || !r.sim)
-      && (!excludeSuspicious || !r.suspicious)
-      && (!excludeRerun || !r.rerun || r.sim));
+
     const list = MODELS.map((model) => {
-      const xs = rows.filter((r) =>
-        r.model === model
-        && (!excludeSuspicious || !r.suspicious)
-        && (!excludeRerun || !r.rerun || r.sim)
-        && (includeSim || !r.sim));
+      const xs = rows.filter((r) => r.model === model);
       const n = xs.length;
-      const dirN = xs.filter((r) => r.hit_dir !== null).length;
+      const dirN = xs.filter((r) => r.hit_dir !== null).length;   // 给出方向的次数（分母）
       const hit = xs.filter((r) => r.hit_dir === 1).length;
       const rate = dirN ? hit / dirN : null;
       const ci = rate === null ? null : wilson(hit, dirN);
       return {
         model, n, dirN, hit,
+        abstain: n - dirN,                                        // 弃权（含平盘）
+        abstainRate: n ? round(((n - dirN) / n) * 100, 1) : null,
         hitRate: rate === null ? null : round(rate * 100, 1),
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
         mae: n ? round(xs.reduce((s, r) => s + (r.abs_err || 0), 0) / n, 2) : null,
         brier: n ? round(xs.reduce((s, r) => s + (r.brier || 0), 0) / n, 4) : null,
         coverage: n ? round((xs.reduce((s, r) => s + (r.in_interval || 0), 0) / n) * 100, 1) : null,
-        sample: n < 30 ? '样本不足' : '正常',
+        sample: dirN < 30 ? '样本不足' : dirN < 100 ? '偏少' : '正常',
+        baseline: false,
       };
     });
-    return { horizon, window, total: kept.length, simCount, all: rows.length, models: list };
+
+    // 两条"零信息"基线：算出同一批时段里，永远押涨 / 永远押跌 各能中多少
+    // 基线必须和上面同一口径（同一 scope），否则会出现"基线 163 个时段、模型只有 41 个"的错位
+    const base = this.db.prepare(`SELECT s.dir_actual, f.rerun, f.sim FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon=? AND f.target_ts>=? AND f.model='coin' GROUP BY f.target_ts`).all(horizon, since)
+      .filter((r) => keep(r) && r.dir_actual && r.dir_actual !== 'flat');
+    const bn = base.length;
+    for (const [model, pick] of [['alwaysUp', 'up'], ['alwaysDown', 'down']]) {
+      const hit = base.filter((r) => r.dir_actual === pick).length;
+      const ci = bn ? wilson(hit, bn) : null;
+      list.push({
+        model, n: bn, dirN: bn, hit, abstain: 0, abstainRate: 0,
+        hitRate: bn ? round((hit / bn) * 100, 1) : null,
+        ciLow: ci ? round(ci[0] * 100, 1) : null,
+        ciHigh: ci ? round(ci[1] * 100, 1) : null,
+        mae: null, brier: null, coverage: null,
+        sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
+        baseline: true,
+      });
+    }
+    return { horizon, window, scope, total: rows.length, simCount, all: rows.length, targets: bn, models: list };
   }
 
-  series(horizon = '1d', window = 30, model = 'ens', { includeSim = true } = {}) {
+  series(horizon = '1d', window = 30, model = 'ens', { scope = 'live' } = {}) {
     const since = Date.now() - window * DAY;
     const rows = this.db.prepare(`SELECT f.target_ts, f.pct_pred, f.lo, f.hi, f.dir_pred,
-      s.actual_pct, s.hit_dir, s.suspicious, f.sim FROM forecasts f JOIN scores s ON s.forecast_id=f.id
+      s.actual_pct, s.hit_dir, s.suspicious, f.sim, f.rerun FROM forecasts f JOIN scores s ON s.forecast_id=f.id
       WHERE f.horizon=? AND f.model=? AND f.target_ts>=? ORDER BY f.target_ts`).all(horizon, model, since);
-    const use = rows.filter((r) => includeSim || !r.sim);
+    const use = rows.filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim)));
     let hit = 0; let dirN = 0;
     return use.map((r) => {
       if (r.hit_dir !== null) { dirN++; if (r.hit_dir) hit++; }
       return {
         ts: r.target_ts, pred: r.pct_pred, lo: r.lo, hi: r.hi,
-        actual: r.actual_pct, hit: r.hit_dir, suspicious: !!r.suspicious, sim: !!r.sim,
+        actual: r.actual_pct, hit: r.hit_dir, suspicious: !!r.suspicious, sim: !!r.sim, rerun: !!r.rerun,
         cumHitRate: dirN ? round((hit / dirN) * 100, 1) : null,
       };
     });

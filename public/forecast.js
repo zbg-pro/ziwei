@@ -39,14 +39,20 @@ const METHODS = [
     how: '按日干取字、按宋系字形计笔画起卦。',
     read: '术数派。笔画起上下卦、和数定动爻。' },
 ];
-const M = Object.fromEntries(METHODS.map((m) => [m.id, m]));
+const BASELINES = [
+  { id: 'alwaysUp', name: '全押上涨', cat: 'base', color: '#8fa88a',
+    how: '每个时段都押涨，不做任何判断。', read: '零信息基线：赢不过它等于没本事。' },
+  { id: 'alwaysDown', name: '全押下跌', cat: 'base', color: '#b08a8a',
+    how: '每个时段都押跌，不做任何判断。', read: '零信息基线：赢不过它等于没本事。' },
+];
+const M = Object.fromEntries([...METHODS, ...BASELINES].map((m) => [m.id, m]));
 const CAT_LABEL = { base: '基线', stat: '统计', div: '术数' };
 const ALL_IDS = METHODS.map((m) => m.id);
 
 const state = {
   horizon: '1d',
   window: 90,
-  sim: true,                                  // 默认带历史回填，否则没图可看
+  scope: 'live',                             // live=只看赛前预测（默认）；rerun=含补算；all=含模拟
   selected: ['ens', 'liuyao', 'bazi', 'ziwei', 'cezi'], // 主图/累计图默认对比这 5 条
   data: null,                                 // 当前周期的 series 缓存：{id -> [{ts,pred,actual,hit,cumHitRate}]}
   tz: (() => { try { return localStorage.getItem('fcTz') || 'local'; } catch { return 'local'; } })(), // 时间轴：local | utc
@@ -298,8 +304,7 @@ function attachHover(host, pts, selected, actual, series) {
 // ============================================================
 async function loadSeries() {
   // 一次拿所有方法在当前周期/窗口下的序列，前端复用
-  const sim = state.sim ? '&sim=1' : '';
-  const reqs = ALL_IDS.map((id) => api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${id}${sim}`));
+  const reqs = ALL_IDS.map((id) => api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${id}&scope=${state.scope}`));
   const lists = await Promise.all(reqs);
   const byModel = {}; const tsSet = new Set();
   ALL_IDS.forEach((id, k) => {
@@ -348,8 +353,9 @@ function renderCharts() {
   drawCombo('comboChart', s, sel);
   drawCum('cumChart', s, sel);
   drawHeat('heatChart', s, ALL_IDS);
-  $('comboNote').textContent = `${s.timeline.length} 个时段` + (state.sim ? ' · 含历史回填' : ' · 仅真实账本');
-  $('cumNote').textContent = `${sel.length} 条方法 · 虚线为 50%`;
+  const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟';
+  $('comboNote').textContent = `${s.timeline.length} 个时段 · ${scopeText}`;
+  $('cumNote').textContent = `${sel.length} 条方法 · ${scopeText} · 虚线为 50%`;
   const cl = $('cumLegend');
   if (cl) cl.innerHTML = METHODS.filter((m) => sel.includes(m.id)).map((m) => `<span><i style="background:${m.color}"></i>${m.name}</span>`).join('')
     + `<span><i style="background:#c9b48d;height:0;border-top:2px dashed #c9b48d"></i>50% 抛硬币线</span>`;
@@ -464,33 +470,37 @@ function renderMethodCards() {
 
 // 成绩排行
 async function renderRank() {
-  const sim = state.sim ? '&sim=1' : '';
-  const st = await api(`/api/fc/stats?horizon=${state.horizon}&window=${state.window}${sim}`);
-  const list = st.models.filter((m) => m.n > 0).sort((a, b) => {
+  const st = await api(`/api/fc/stats?horizon=${state.horizon}&window=${state.window}&scope=${state.scope}`);
+  const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟行';
+  const list = st.models.filter((m) => m.dirN > 0).sort((a, b) => {
     const ra = a.hitRate === null ? -1 : a.hitRate;
     const rb = b.hitRate === null ? -1 : b.hitRate;
     return rb - ra;
   });
-  $('rankNote').textContent = `窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'} · ${st.total} 条已结算`
-    + (state.sim && st.simCount ? ` · 含 ${st.simCount} 条回填` : '');
-  if (!list.length) { $('rankTable').innerHTML = '<div class="muted">该窗口没有已结算数据。</div>'; return; }
+  const note = `窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'} · ${scopeText} · 共 ${st.targets} 个时段`;
+  $('rankNote').textContent = note;
+  if (!list.length) { $('rankTable').innerHTML = '<div class="muted">该窗口/口径下没有已结算数据。切到「赛前＋事后补算」能看到更多历史。</div>'; return; }
+  const flag = { '样本不足': '<span class="badge warn">样本不足</span>', '偏少': '<span class="badge">样本偏少</span>', '正常': '' };
   const rows = list.map((m, i) => {
     const meta = M[m.model] || { name: m.model, color: '#888', cat: 'stat' };
     const hr = m.hitRate;
     const barW = hr === null ? 0 : Math.max(2, Math.min(100, hr));
-    const dim = m.sample === '样本不足' ? ' <span class="badge">样本不足</span>' : '';
+    const ci = (m.ciLow === null || m.ciHigh === null) ? '' : ` <span class="mutedsm">[${m.ciLow}–${m.ciHigh}]</span>`;
+    const crosses = m.ciLow !== null && m.ciLow <= 50 && m.ciHigh >= 50;
     return [
-      `<b>${i + 1}</b>`,
-      `<span style="color:${meta.color}">●</span> ${meta.name}${dim}`,
+      `<b>${m.baseline ? '·' : i + 1}</b>`,
+      `<span style="color:${meta.color}">●</span> ${meta.name} ${m.baseline ? '<span class="badge">基线</span>' : ''}`,
       `<span class="cat ${meta.cat}">${CAT_LABEL[meta.cat]}</span>`,
-      String(m.n),
-      hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span> <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>`,
+      String(m.dirN),
+      m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
+      hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm">（± 跨 50%）</span>' : ''}`,
       fmt(m.mae),
       fmt(m.brier, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
+      flag[m.sample] || '',
     ];
   });
-  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', '样本', '方向命中', 'MAE%', 'Brier', '区间覆盖']);
+  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', '可判', '弃权', '方向命中 [95%CI]', 'MAE%', 'Brier', '区间覆盖', '样本']);
 }
 
 // 明细
@@ -597,7 +607,7 @@ function buildWindowOptions() {
 }
 
 $('fcWindow').addEventListener('change', (e) => { state.window = Number(e.target.value); reloadPeriod(); });
-$('fcSim').addEventListener('change', (e) => { state.sim = e.target.checked; loadAll(); });
+$('fcScope').addEventListener('change', (e) => { state.scope = e.target.value; loadAll(); });
 $('fcOnly').addEventListener('change', renderDetail);
 
 $('fcPredict').addEventListener('click', async () => {
@@ -641,7 +651,7 @@ paintTzBtn();
 renderChips();
 renderMethodCards();
 buildWindowOptions();
-$('fcSim').checked = state.sim;
+$('fcScope').value = state.scope;
 
 loadAll().catch((e) => { $('leadLine').textContent = `加载失败：${e.message}`; });
 setInterval(() => { loadAll().catch(() => {}); }, 60e3);

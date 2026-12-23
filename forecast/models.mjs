@@ -176,11 +176,14 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
     // 区间宽度 0.75×ATR：实测 |涨跌|/ATR 的 80 分位是 0.73（268 个日线样本），
     // 之前拍 1.3 让覆盖率虚高到 92%，等于把区间开成了废话
     const half = 0.75 * atr;
+    // 方向必须按"展示出来的那个数"判：之前用未取整的 pct 判平/涨，却把取整后的 0.10 显示出来，
+    // 于是会出现"预测 +0.10% 却标 flat"的自相矛盾。这里统一先取整再判方向。
+    const pctR = round(v.pct);
     return {
       model: m,
-      pctPred: round(v.pct),
+      pctPred: pctR,
       pUp: round(v.p),
-      dirPred: v.dir,
+      dirPred: v.dir === 'flat' ? 'flat' : dirOf(pctR),
       lo: round(v.pct - half),
       hi: round(v.pct + half),
       features: v.divine

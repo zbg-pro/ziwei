@@ -13,6 +13,7 @@
   .lead { font-size: 13px; color: var(--sub); line-height: 1.9; margin: 0 0 16px; max-width: 920px; }
   .lead b { color: var(--ink); font-weight: 600; }
 
+  .mutedsm { color: #9b9184; font-size: 11px; }
   .period-tabs { display: flex; gap: 8px; margin: 2px 0 18px; }
   .period-tabs button { padding: 8px 20px; border: 1px solid var(--line); background: #fff; border-radius: 10px;
     cursor: pointer; font-family: inherit; font-size: 13px; color: var(--sub); }
@@ -163,7 +164,8 @@
   <!-- 累计命中率 -->
   <div class="card">
     <h2>累计方向命中率 <small id="cumNote"></small></h2>
-    <p class="hint"><b>每条线 = 一种方法</b>，线越高＝该方法<b>到目前为止的累计方向命中率</b>越高（只算方向对错，平盘不计）。<b>50% 虚线 = 抛硬币水平</b>，线压在虚线下方＝不如瞎猜；左端样本少会剧烈跳动，样本越多越平滑。鼠标移到图上可看每个时点的具体数值。</p>
+    <p class="hint"><b>每条线 = 一种方法</b>，读法是"该方法的累计方向命中率"：从这段区间的第一格起，把所有<b>给了方向</b>的时段累加，对 ÷（对＋错）。<b>50% 虚线 = 抛硬币</b>，线在虚线下方＝不如瞎猜。<br>
+      三点必读：① <b>左端剧烈跳动是样本少</b>，一个时段就能拉动几个百分点，越往右越可信；② <b>弃权的时段不进分母</b>，所以"只回答少数题"的方法线会跳得厉害，看排行表里的弃权率；③ 口径用上方下拉切换——<b>只有「只看赛前预测」能当成绩</b>，"补算/模拟"是事后补的图，别拿它比较谁更准。鼠标悬停看每个时点的数值。</p>
     <div class="chart-host" id="cumChart"></div>
     <div class="legend" id="cumLegend"></div>
   </div>
@@ -173,7 +175,11 @@
     <h2 id="todayTitle">今日预测明细 <small id="todayNote"></small></h2>
     <div class="bar">
       <select id="fcWindow"></select>
-      <label class="muted" style="font-size:12px"><input type="checkbox" id="fcSim" style="height:auto"> 含回填模拟</label>
+      <select id="fcScope" title="只算赛前真实预测才叫成绩；补算/模拟只是补图">
+        <option value="live">口径：只看赛前预测</option>
+        <option value="rerun">口径：赛前＋事后补算</option>
+        <option value="all">口径：全部（含模拟）</option>
+      </select>
       <span class="grow"></span>
       <button id="fcPredict" class="primary">立即预测</button>
       <button id="fcSettle">立即结算</button>
@@ -198,7 +204,7 @@
   <!-- 成绩排行 -->
   <div class="card">
     <h2>方法成绩排行 <small id="rankNote"></small></h2>
-    <p class="hint">按方向命中率排序（样本 &lt; 30 只作参考）。“与实际同向”越高越好；MAE＝预测幅度平均误差，越小越好；Brier＝概率校准，越低越好（0.25 约等于瞎猜）。</p>
+    <p class="hint">按方向命中率排序，但请先看两列：<b>可判</b>＝它真正给出方向的次数（这才是分母），<b>弃权</b>＝没给方向的占比——弃权 90% 的方法，命中率只是"它愿意说话的那几次"。方括号里是 <b>95% 置信区间</b>：区间跨过 50% 就等于"还在瞎猜范围里"。<b>全押上涨 / 全押下跌</b>是零信息基线，任何方法赢不过它们就说明没有信息量。MAE＝幅度平均误差（越小越好）；Brier＝概率校准（0.25 ≈ 瞎猜）；区间覆盖＝实际落在 80% 区间里的比例（应接近 80%）。</p>
     <div id="rankTable" class="muted">加载中…</div>
   </div>
 
