@@ -45,6 +45,15 @@
   .badge.good { background: #dcfce7; color: #166534; }
   .badge.warn { background: #fef3c7; color: #92400e; }
   .pager { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .pro-saved { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 10px 14px; margin-top: 10px; }
+  .pro-saved-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+  .pro-saved-hint { font-size: 11.5px; color: #9ca3af; }
+  .pro-saved table { margin-top: 8px; }
+  .pro-saved td { vertical-align: middle; }
+  .pro-saved .ops { white-space: nowrap; }
+  .pro-saved .ops button { border: 1px solid #d1d5db; background: #fff; border-radius: 6px; padding: 1px 7px; font-size: 12px; cursor: pointer; margin-left: 4px; }
+  .pro-saved .ops button:hover { border-color: #111827; }
+  .pro-saved small { color: #9ca3af; }
   .pro-printbtn { border: 1px solid #d1d5db; background: #fff; color: #111827; border-radius: 8px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
   .pro-printbtn:hover { border-color: #111827; }
   .pro-printopt { font-size: 12px; color: #6b7280; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
@@ -102,6 +111,15 @@
   </form>
 
   <div class="pro-status" id="proStatus"></div>
+
+  <div class="pro-saved" id="proSaved" style="display:none">
+    <div class="pro-saved-head">
+      <b id="psTitle">历史记录</b>
+      <span class="pro-saved-hint">只存在这台电脑这个浏览器（localStorage <code>zwp.saved</code>），存的是查询参数，不含盘面</span>
+      <button class="chip" id="psClear" style="margin-left:auto">清空</button>
+    </div>
+    <div id="psList"></div>
+  </div>
   <div class="pro-log" id="proLog"></div>
 
   <div id="proResult"></div>

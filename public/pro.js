@@ -19,9 +19,57 @@ function md(text) {
   }).join('');
 }
 
+/* ---------- 历史记录：只存查询参数 + 三个摘要字段，存在本机 localStorage ---------- */
+const SAVED_KEY = 'zwp.saved';
+const SAVED_MAX = 50;           // 每条约 120 字节，50 条≈6KB，上限只为列表可读，不是容量问题
 let lastQuery = null;
 let lastData = null;
 let yearPage = 0;
+
+function loadSaved() {
+  try { return JSON.parse(localStorage.getItem(SAVED_KEY) || '[]'); } catch { return []; }
+}
+function saveSaved(list) {
+  try { localStorage.setItem(SAVED_KEY, JSON.stringify(list.slice(0, SAVED_MAX))); } catch {}
+}
+function sameQuery(a, b) {
+  return ['date', 'time', 'gender', 'city', 'lon', 'utc'].every((k) => String(a[k] || '') === String(b[k] || ''));
+}
+function rememberChart(q, r) {
+  const rec = {
+    ...q,
+    ming: r.record.mingBranch, shen: r.record.shenBranch, wxj: r.record.wxj, jzName: r.meta.jzName,
+    at: Date.now(),
+  };
+  const list = loadSaved().filter((x) => !sameQuery(x, q));
+  list.unshift(rec);
+  saveSaved(list);
+  renderSaved();
+}
+function fmtAgo(ts) {
+  const m = Math.round((Date.now() - ts) / 60000);
+  if (m < 1) return '刚刚';
+  if (m < 60) return `${m} 分钟前`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} 小时前`;
+  return new Date(ts).toLocaleDateString('zh-CN');
+}
+function renderSaved() {
+  const list = loadSaved();
+  const box = $('proSaved');
+  if (!box) return;
+  box.style.display = list.length ? 'block' : 'none';
+  $('psTitle').textContent = `历史记录（${list.length}/${SAVED_MAX}）`;
+  $('psList').innerHTML = list.length ? `<table class="plain"><thead><tr>
+      <th>公历</th><th>时刻</th><th>性别</th><th>地点</th><th>命宫/身宫 · 五行局</th><th>查询于</th><th></th>
+    </tr></thead><tbody>${list.map((x, i) => `<tr>
+      <td>${esc(x.date)}</td><td>${esc(x.time)}</td><td>${x.gender === 'female' ? '女' : '男'}</td>
+      <td>${esc(x.city || (x.lon ? x.lon + '°E' : '默认'))}</td>
+      <td>${esc(BRANCHES[x.ming] ?? '')}/${esc(BRANCHES[x.shen] ?? '')} · ${esc(x.wxj || '')} <small>${esc(x.jzName || '')}</small></td>
+      <td><small>${fmtAgo(x.at)}</small></td>
+      <td class="ops"><button data-act="view" data-i="${i}">查看</button><button data-act="fill" data-i="${i}">填入</button><button data-act="del" data-i="${i}">删除</button></td>
+    </tr>`).join('')}</tbody></table>` : '';
+}
 
 async function loadStatus() {
   const s = await fetch('/api/pro/status').then((r) => r.json());
@@ -74,6 +122,7 @@ async function submit(e) {
   if (!r.ok) { renderNeedInstall(r); return; }
   lastData = r;
   yearPage = 0;
+  rememberChart(body, r);
   render(r);
   if (/[?&]print=1/.test(location.search)) doPrint(/[?&]preview=1/.test(location.search));
 }
@@ -241,6 +290,39 @@ function renderYears(record, page) {
   };
 }
 
+$('psList').onclick = (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const list = loadSaved();
+  const x = list[Number(btn.dataset.i)];
+  if (!x) return;
+  if (btn.dataset.act === 'del') {
+    list.splice(Number(btn.dataset.i), 1);
+    saveSaved(list);
+    renderSaved();
+    return;
+  }
+  if (btn.dataset.act === 'fill') {
+    $('pDate').value = x.date; $('pTime').value = x.time; $('pGender').value = x.gender;
+    $('pCity').value = x.city || ''; $('pLon').value = x.lon || ''; $('pUtc').value = x.utc || '';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  // 查看：填表 + 立即查询
+  $('pDate').value = x.date; $('pTime').value = x.time; $('pGender').value = x.gender;
+  $('pCity').value = x.city || ''; $('pLon').value = x.lon || ''; $('pUtc').value = x.utc || '';
+  submit();
+};
+
+$('psClear').onclick = () => {
+  const n = loadSaved().length;
+  if (!n) return;
+  if (!confirm(`确定清空 ${n} 条历史记录？只影响这台电脑这个浏览器。`)) return;
+  localStorage.removeItem(SAVED_KEY);
+  renderSaved();
+};
+
+renderSaved();
 loadStatus();
 $('proForm').onsubmit = submit;
 
