@@ -724,7 +724,11 @@ async function renderPulse() {
     : `1h 已收到 ${utcHour(c.last)} 这根`) + (staleH(c) ? ' <span class="down">（落后）</span>' : '')).join(' · ');
   $('pulseHealth').innerHTML = `<b>调度心跳：</b>${tick} · 已运行 ${Math.round(h.uptime / 60)} 分 · 待结算 1h ${h.pending['1h']} / 1d ${h.pending['1d']}`
     + (h.overdue['1h'] || h.overdue['1d'] ? ` · <span class="down">到期未结 1h ${h.overdue['1h']} / 1d ${h.overdue['1d']}</span>` : ' · 无积压')
-    + `<br><b>行情（binance 主源）：</b>${cnd || '—'}`;
+    + `<br><b>行情（binance 主源）：</b>${cnd || '—'}`
+    + `<br><b>掉线告警：</b>${
+      (h.jobs24 || []).some((j) => j.name === 'alert')
+        ? '最近 24 小时触发过（见下方日志）'
+        : '开启中（断线 ≥2 小时会在下次启动时发飞书，行情 4 小时不更新也会发）'}`;
   $('pulseNote').textContent = `当前代码版本 ${d.codeVer}`;
   const c = d.counts || {};
   const chip = (label, v, cls2) => `<div class="kpi-mini"><div class="v ${cls2 || ''}">${v.targets} 时段</div><div class="k">${label}<br><span class="mutedsm">${v.rows} 条记录</span></div></div>`;
@@ -759,7 +763,7 @@ async function renderPulse() {
     ? table(rows, ['目标时段', '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
     : '<div class="muted">最近没有预测记录。</div>';
 
-  const nameCn = { fetch: '抓行情', predict: '预测', settle: '结算', backup: '备份', push: '推送', tick: '心跳' };
+  const nameCn = { fetch: '抓行情', predict: '预测', settle: '结算', backup: '备份', push: '推送', tick: '心跳', alert: '掉线告警' };
   const jobs = (d.jobs || []).slice(0, 30).map((j) => [
     `<span class="mutedsm">${String(j.started_at).slice(5, 16).replace('T', ' ')}</span>`,
     nameCn[j.name] || j.name,

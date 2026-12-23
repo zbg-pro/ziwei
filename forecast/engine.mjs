@@ -19,6 +19,13 @@ const dayStart = (t) => Math.floor(t / DAY) * DAY;
 const hourStart = (t) => Math.floor(t / HOUR) * HOUR;
 const iso = (ts) => new Date(ts).toISOString();
 
+// 人类可读的时长：5.2 小时 → "5 小时 12 分"
+const fmtH = (h) => {
+  const hh = Math.floor(h);
+  const mm = Math.round((h - hh) * 60);
+  return hh ? `${hh} 小时${mm ? ` ${mm} 分` : ''}` : `${mm} 分`;
+};
+
 const round = (n, d = 3) => (n === null || n === undefined ? null : Math.round(n * 10 ** d) / 10 ** d);
 
 export class Engine {
@@ -249,7 +256,14 @@ export class Engine {
 
   async tick() {
     const now = Date.now();
+    // 心跳落库：进程重启后才知道"上次活到几点"
+    const prevBeat = q.getSetting(this.db, 'lastTickAt', '');
     this.lastTick = new Date().toISOString();
+    q.setSetting(this.db, 'lastTickAt', this.lastTick);
+    // 每次 tick 都比一下上次心跳：这样"进程没死、只是电脑睡了"也能发现
+    // （睡眠恢复后进程不重启，只在原地继续跑，靠 beatChecked 那种一次性检查会漏掉）
+    // 缺口小于门槛时 checkGapAlert 直接 return，同一缺口靠 alertGapEnd 去重，不会刷屏
+    await this.checkGapAlert(prevBeat).catch((e) => q.logJob(this.db, 'alert', '', false, e.message));
     const day = dayStart(now);
     const hour = hourStart(now);
 
@@ -303,10 +317,73 @@ export class Engine {
       q.setSetting(this.db, 'lastClean', today);
     }
 
+    // 行情陈旧：进程活着、但 binance 1h 最新一根超过 4 小时没更新 → 抓取/网络出问题了。
+    // 4 小时是"允许一次网络抖动 + 一次补抓"的余量；6 小时只报一次，别刷屏。
+    {
+      const last = this.db.prepare(`SELECT MAX(ts) t FROM candles WHERE exchange='binance' AND interval='1h'`).get().t;
+      const staleH = last ? (now - last) / HOUR : 0;
+      if (last && staleH >= 4 && now - Number(q.getSetting(this.db, 'alertStaleAt', '0')) > 6 * HOUR) {
+        q.setSetting(this.db, 'alertStaleAt', String(now));
+        await this.sendFeishu(`⚠️ BTC 行情停止更新\n最新 1h K 线：${iso(last).slice(0, 16).replace('T', ' ')}（UTC），已 ${fmtH(staleH)} 未更新\n进程活着但抓不到数据，多半是网络/交易所接口问题，可打开 /forecast 第 ⑥ 区看任务日志`, 'alert')
+          .catch(() => {});
+      }
+    }
+
     const pushed = q.getSetting(this.db, 'lastPush', '');
     if (now >= day + HOUR + 5 * 60e3 && pushed !== today) {
       await this.pushDaily().catch((e) => q.logJob(this.db, 'push', '', false, e.message));
     }
+  }
+
+  // ---------- 飞书 ----------
+  // 发一条纯文本到自建机器人。失败不抛异常：告警本身失败也不能把调度器带走。
+  async sendFeishu(text, kind = 'push') {
+    const hook = q.getSetting(this.db, 'feishuWebhook', '').trim();
+    if (!hook) { q.logJob(this.db, kind, '', false, '未配置 Webhook，消息未发出'); return { ok: false, reason: '未配置 Webhook' }; }
+    try {
+      const res = await fetch(hook, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ msg_type: 'text', content: { text } }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const body = await res.text().catch(() => '');
+      q.logJob(this.db, kind, '', res.ok, `HTTP ${res.status} ${body.slice(0, 120)}`);
+      return { ok: res.ok, status: res.status };
+    } catch (e) {
+      q.logJob(this.db, kind, '', false, `网络错误：${e.message}`);
+      return { ok: false, reason: `网络错误：${e.message}` };
+    }
+  }
+
+  // ---------- 掉线告警 ----------
+  // 进程自己停了是没法报警的，所以只能"下次醒来第一件事先自首"：
+  // 开机第一条 tick 先比对上次心跳，缺口 ≥ N 小时就发飞书说明断在哪、漏了几个时段。
+  // 行情陈旧（进程活着但抓不到数据）是另一回事，用 4 小时门槛单独告警。
+  async checkGapAlert(prevBeatIso) {
+    const now = Date.now();
+    const gapH = Number(process.env.FC_ALERT_GAP_H || 2);
+    const prev = prevBeatIso ? Date.parse(prevBeatIso) : 0;
+    if (!prev) { // 第一次跑，没有可比的心跳
+      q.logJob(this.db, 'alert', '', true, `首次记录心跳 ${iso(now)}`);
+      return;
+    }
+    // 同一次缺口只报一次：反复重启不能反复轰炸
+    if (q.getSetting(this.db, 'alertGapEnd', '') === String(prev)) return;
+    const hours = (now - prev) / HOUR;
+    if (hours < gapH) return;
+
+    // 这段时间里事后补算的小时段数 = 真正漏掉的预测次数
+    const missed = this.db.prepare(`SELECT COUNT(DISTINCT target_ts) n FROM forecasts
+      WHERE horizon='1h' AND rerun=1 AND target_ts>? AND target_ts<=?`).get(prev, now).n;
+    const text = [
+      `⚠️ BTC 预测台掉线 ${fmtH(hours)}`,
+      `断线：${iso(prev).slice(0, 16).replace('T', ' ')} → ${iso(now).slice(0, 16).replace('T', ' ')}（UTC）`,
+      `影响：漏掉约 ${Math.round(hours)} 个小时预测，其中 ${missed} 个时段已事后补算（不算成绩）`,
+      `原因：进程退出或电脑休眠/断网。现已恢复，可打开 /forecast 看覆盖条`,
+    ].join('\n');
+    q.setSetting(this.db, 'alertGapEnd', String(prev));
+    await this.sendFeishu(text, 'alert');
   }
 
   // ---------- 飞书推送 ----------
