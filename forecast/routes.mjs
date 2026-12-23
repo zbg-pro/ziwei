@@ -112,6 +112,12 @@ export function createRoutes(ctx) {
         { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
     }
 
+    if (p === '/api/fc/pulse') {
+      const h = horizonOf(url.searchParams.get('horizon'));
+      const limit = Math.min(60, Number(url.searchParams.get('limit')) || 14);
+      return json(res, e.pulse(h, limit));
+    }
+
     if (p === '/api/fc/stats') {
       const h = horizonOf(url.searchParams.get('horizon'));
       return json(res, e.stats(h, windowOf(url.searchParams.get('window')),

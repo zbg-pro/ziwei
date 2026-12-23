@@ -528,6 +528,104 @@ async function renderRank() {
     ];
   });
   $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', '可判', '弃权', '方向命中 [95%CI]', 'MAE%', 'Brier', '区间覆盖', '样本']);
+
+  // 样本量提示：让"命中率 57% 但只测了 40 次"这件事在页面上自己说出来
+  const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
+  const need = 380;
+  $('rankSample').textContent = maxN >= need
+    ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
+    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`;
+}
+
+// 滚动回测（读脚本写的 JSON，页面只负责显示）
+function renderWalkforward(wf) {
+  const d = wf && wf[state.horizon];
+  if (!d) {
+    $('wfTable').innerHTML = `<div class="muted">还没跑过${state.horizon}的回测。命令行执行一次就有：<br><code>node tools/walkforward.mjs ${state.horizon} ${state.horizon === '1h' ? 800 : 240}</code></div>`;
+    $('wfFoot').textContent = '';
+    return;
+  }
+  $('wfNote').textContent = `${d.horizon} · ${d.steps} 步 · 模拟下注，不进成绩单`;
+  const rows = (d.models || []).map((m) => {
+    const meta = M[m.model] || { name: m.model, color: '#888', cat: 'stat', base: false };
+    const hr = m.hitRate;
+    return [
+      `<span style="color:${meta.color}">●</span> ${meta.name}`,
+      String(m.dirN),
+      m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
+      hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>`,
+      fmt(m.mae),
+      fmt(m.brier, 4),
+      m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
+    ];
+  });
+  $('wfTable').innerHTML = table(rows, ['方法', '可判', '弃权', '命中%', 'MAE%', 'Brier', '覆盖%']);
+  $('wfFoot').innerHTML = `区间 ${String(d.from).slice(0, 16).replace('T', ' ')} → ${String(d.to).slice(0, 16).replace('T', ' ')} · 代码版本 <b>${d.codeVer}</b> · 生成于 ${String(d.generatedAt).slice(0, 16).replace('T', ' ')}`
+    + `<br>重新生成：<code>node tools/walkforward.mjs ${d.horizon} ${d.steps}</code>（默认只回放统计模型，加 <code>--divine</code> 连术数一起）`;
+}
+
+// 运行脉动：三场考试 + 任务日志
+async function renderPulse() {
+  const [d, h] = await Promise.all([api(`/api/fc/pulse?horizon=${state.horizon}&limit=14`), api('/api/fc/health')]);
+  const tick = h.tickAgoSec == null ? '未运行' : h.tickAgoSec < 90 ? `${h.tickAgoSec} 秒前` : `⚠ ${Math.round(h.tickAgoSec / 60)} 分钟前`;
+  // last 是毫秒时间戳，统一转成 UTC 日期再展示（1d 只到天，1h 到小时）
+  const utcDay = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '—');
+  const utcHour = (ms) => (ms ? `${new Date(ms).toISOString().slice(5, 16).replace('T', ' ')} UTC` : '—');
+  // ageMin 是从 K 线"开盘时间"算的，日线看着会很吓人（一根 24 小时），
+  // 所以这里只说"已收到哪一根"，只有明显落后才报红。
+  const staleH = (c) => c.interval === '1h' ? c.ageMin > 180 : c.ageMin > 2 * 1440;
+  const cnd = (h.candles || []).filter((c) => c.exchange === 'binance').map((c) => (c.interval === '1d'
+    ? `1d 已收到 ${utcDay(c.last)} 这根`
+    : `1h 已收到 ${utcHour(c.last)} 这根`) + (staleH(c) ? ' <span class="down">（落后）</span>' : '')).join(' · ');
+  $('pulseHealth').innerHTML = `<b>调度心跳：</b>${tick} · 已运行 ${Math.round(h.uptime / 60)} 分 · 待结算 1h ${h.pending['1h']} / 1d ${h.pending['1d']}`
+    + (h.overdue['1h'] || h.overdue['1d'] ? ` · <span class="down">到期未结 1h ${h.overdue['1h']} / 1d ${h.overdue['1d']}</span>` : ' · 无积压')
+    + `<br><b>行情（binance 主源）：</b>${cnd || '—'}`;
+  $('pulseNote').textContent = `当前代码版本 ${d.codeVer}`;
+  const c = d.counts || {};
+  const chip = (label, v, cls2) => `<div class="kpi-mini"><div class="v ${cls2 || ''}">${v.targets} 时段</div><div class="k">${label}<br><span class="mutedsm">${v.rows} 条记录</span></div></div>`;
+  $('pulseTop').innerHTML = `<div class="bar" style="gap:18px;align-items:flex-start">`
+    + chip('赛前预测（算成绩）', c.live || { targets: 0, rows: 0 }, 'up')
+    + chip('补算（补考）', c.rerun || { targets: 0, rows: 0 })
+    + chip('模拟 / 回填（只画图）', c.sim || { targets: 0, rows: 0 })
+    + `</div>`;
+
+  // 逐时段覆盖条：一格一个时段，能立刻看出中间有没有断档
+  const slots = d.slots || [];
+  const label = (ts) => (d.horizon === '1h' ? String(new Date(ts).toISOString()).slice(11, 16) : String(new Date(ts).toISOString()).slice(5, 10));
+  $('pulseSlots').innerHTML = `<div style="font-size:12px;color:var(--sub);margin-bottom:5px">逐时段覆盖（${d.horizon === '1h' ? '近 24 小时，UTC' : '近 14 天'}）：<span style="color:#4c9a63">■赛前</span> <span style="color:#b08a2e">■仅补算</span> <span style="color:#b45454">■无记录</span></div>`
+    + `<div class="slots">${slots.map((sx) => {
+      const k = sx.live > 0 ? 'live' : sx.rerun > 0 ? 'rerun' : 'miss';
+      return `<div class="slot ${k}" title="${new Date(sx.ts).toISOString().slice(0, 16).replace('T', ' ')} UTC · 赛前 ${sx.live} / 补算 ${sx.rerun} / 模拟 ${sx.sim}"></div>`;
+    }).join('')}</div>`
+    + `<div class="mutedsm" style="margin-top:4px">左 = ${label(slots[0]?.ts || Date.now())}，右 = ${label(slots.at(-1)?.ts || Date.now())}；空格填灰/红说明那一段没落下预测。</div>`;
+
+  const rows = (d.targets || []).map((t) => {
+    const kind = t.sim ? '<span class="badge sim">模拟</span>' : t.rerun ? '<span class="badge warn">补算</span>' : '<span class="badge">赛前</span>';
+    const when = t.earlyMin > 0
+      ? `<span class="mutedsm">提前 ${t.earlyMin} 分</span>`
+      : `<span class="down">晚 ${-t.earlyMin} 分</span>`;
+    const settled = t.scored > 0 && t.scored === t.n
+      ? `<span class="up">已结算</span>`
+      : t.scored > 0 ? `<span class="mutedsm">部分 ${t.scored}/${t.n}</span>` : '<span class="muted">待结算</span>';
+    const actual = t.actual === null || t.actual === undefined ? '—' : `<span class="${cls(t.actual)}">${signed(t.actual)}</span>`;
+    return [stampOf(t.ts), kind, String(t.n), when, settled, actual, `<span class="mutedsm">${t.codeVer}</span>`];
+  });
+  $('pulseTargets').innerHTML = rows.length
+    ? table(rows, ['目标时段', '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
+    : '<div class="muted">最近没有预测记录。</div>';
+
+  const nameCn = { fetch: '抓行情', predict: '预测', settle: '结算', backup: '备份', push: '推送', tick: '心跳' };
+  const jobs = (d.jobs || []).slice(0, 30).map((j) => [
+    `<span class="mutedsm">${String(j.started_at).slice(5, 16).replace('T', ' ')}</span>`,
+    nameCn[j.name] || j.name,
+    j.horizon || '',
+    j.ok ? '<span class="up">成功</span>' : '<span class="down">失败</span>',
+    `<span class="mutedsm">${esc(String(j.note || '').slice(0, 90))}</span>`,
+  ]);
+  $('pulseJobs').innerHTML = '<h3 style="font-size:13px;margin:14px 0 6px">最近 30 条任务日志 <span class="mutedsm">（时间 UTC）</span></h3>'
+    + table(jobs, ['时间', '任务', '周期', '结果', '备注']);
+
+  renderWalkforward(d.walkforward);
 }
 
 // 明细
@@ -557,9 +655,10 @@ async function renderOps() {
   const tick = h.tickAgoSec == null ? '未运行' : h.tickAgoSec < 90 ? `${h.tickAgoSec} 秒前` : `⚠ ${Math.round(h.tickAgoSec / 60)} 分钟前`;
   $('healthNote').textContent = `调度心跳：${tick} · Node ${h.node} · 已运行 ${Math.round(h.uptime / 60)} 分 · 待结算 1h ${h.pending['1h']} / 1d ${h.pending['1d']}`
     + (h.overdue['1h'] || h.overdue['1d'] ? ` · 到期未结 1h ${h.overdue['1h']} / 1d ${h.overdue['1d']}` : ' · 无积压');
-  $('healthCandles').innerHTML = table(h.candles.map((c) => [c.exchange, c.interval, String(c.n), c.last ? new Date(c.last).toLocaleString('zh-CN') : '—', `${c.ageMin} 分钟前`]),
+  // 行情源与任务明细已挪到「运行脉动」卡片，这里只在元素存在时渲染（向后兼容老页面）
+  if ($('healthCandles')) $('healthCandles').innerHTML = table(h.candles.map((c) => [c.exchange, c.interval, String(c.n), c.last ? new Date(c.last).toLocaleString('zh-CN') : '—', `${c.ageMin} 分钟前`]),
     ['交易所', '周期', '根数', '最后一根', '距今']);
-  $('healthJobs').innerHTML = h.jobs24.length
+  if ($('healthJobs')) $('healthJobs').innerHTML = h.jobs24.length
     ? table(h.jobs24.map((j) => [`${j.name}${j.horizon ? ' ' + j.horizon : ''}`, j.ok ? '成功' : '失败', String(j.n)]), ['任务', '结果', '次数'])
     : '<div class="muted">没有任务记录</div>';
 
@@ -589,14 +688,14 @@ async function loadAll() {
   await loadSeries();
   renderCharts();
   renderToday(st);
-  await Promise.all([renderRank(), renderDetail(), renderOps()]);
+  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse()]);
 }
 
 // 只切换周期/窗口时重载图表和统计，不重建方法卡
 async function reloadPeriod() {
   await loadSeries();
   renderCharts();
-  await Promise.all([renderRank(), renderDetail()]);
+  await Promise.all([renderRank(), renderDetail(), renderPulse()]);
   const st = await api('/api/fc/status');
   renderToday(st);
 }

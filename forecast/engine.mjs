@@ -99,6 +99,15 @@ export class Engine {
     }
     dbg('done');
     this.lastFetch = Date.now();
+    // 成功也要留痕：只在"上次成功记录 > 30 分钟"时写一条，避免每分钟刷一行。
+    // 失败有节流、成功没有记录，会让任务表看起来永远在失败，判断不了系统是否在跑。
+    const okKey = 'fetchOkLog';
+    const lastOk = q.getSetting(this.db, okKey, '');
+    if (!lastOk || Date.now() - Date.parse(lastOk) > 30 * 60e3) {
+      const cnt = (iv) => this.candles[iv]?.length || 0;
+      q.logJob(this.db, 'fetch', '', true, `binance 成功：1h 内存 ${cnt('1h')} 根 / 1d ${cnt('1d')} 根，用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+      q.setSetting(this.db, okKey, new Date().toISOString());
+    }
   }
 
   async ensureFresh(maxAgeMs = 10 * 60e3) {
@@ -124,7 +133,9 @@ export class Engine {
       pctPred: p.pctPred, pUp: p.pUp, dirPred: p.dirPred,
       lo: p.lo, hi: p.hi, features: p.features, rerun, sim, codeVer: CODE_VER,
     })).length;
-    q.logJob(this.db, 'predict', horizon, true, `target=${iso(targetTs)} 新增 ${made}/${preds.length}`);
+    // 日志里写清这一批是赛前还是补算：补算的账不能和赛前的账混着看
+    q.logJob(this.db, 'predict', horizon, true,
+      `target=${iso(targetTs)} ${rerun ? '补算' : '赛前'} 新增 ${made}/${preds.length}`);
     return { ok: true, made, rows: rows.length };
   }
 
@@ -145,6 +156,9 @@ export class Engine {
 
   // ---------- 结算 ----------
   async settle(horizon, targetTs) {
+    // 上一次刚判过"缺 K 线"的，5 分钟内不再重试
+    const skipAt = q.getSetting(this.db, `settleSkip:${horizon}:${targetTs}`, '');
+    if (skipAt && Date.now() - Number(skipAt) < 5 * 60e3) return { ok: false, reason: '缺 K 线退避中' };
     await this.ensureFresh();
     const pending = q.pendingScores(this.db, horizon, targetTs);
     if (!pending.length) return { ok: true, scored: 0 };
@@ -158,7 +172,15 @@ export class Engine {
     }
     const [close, prev] = pick();
     if (!close || !prev) {
-      q.logJob(this.db, 'settle', horizon, false, `缺 K 线 target=${iso(targetTs)}`);
+      // 缺 K 线多半是行情没抓回来。原来每个 tick（每分钟）都会重试一遍并写一条日志，
+      // 一小时能刷出上百行 "缺 K 线"，把任务表淹了。改成：等 5 分钟再试，日志 30 分钟一条。
+      q.setSetting(this.db, `settleSkip:${horizon}:${targetTs}`, String(Date.now()));
+      const logKey = `settleMissLog:${horizon}:${targetTs}`;
+      const lastLog = q.getSetting(this.db, logKey, '');
+      if (!lastLog || Date.now() - Date.parse(lastLog) > 30 * 60e3) {
+        q.logJob(this.db, 'settle', horizon, false, `缺 K 线 target=${iso(targetTs)}（等行情，5 分钟后再试）`);
+        q.setSetting(this.db, logKey, new Date().toISOString());
+      }
       return { ok: false, reason: '目标 K 线还没收线' };
     }
     const actualPct = (close.close / prev.close - 1) * 100;
@@ -339,6 +361,73 @@ export class Engine {
       today.length ? `今日预测：\n${t}` : '今日预测未生成',
       `详情：http://localhost:${process.env.PORT || 8787}/forecast`,
     ].join('\n');
+  }
+
+  // ---------- 运行脉动 ----------
+  // 回答"系统还在跑吗、跑得对不对"：按目标时段把三场考试分开列出来，
+  // 再看最近的任务日志。和成绩无关，纯粹是体检。
+  pulse(horizon = '1h', limit = 14) {
+    const since = Date.now() - (horizon === '1h' ? 7 * DAY : 60 * DAY);
+    const groups = this.db.prepare(`SELECT f.target_ts, f.rerun, f.sim, f.code_ver,
+        COUNT(*) n, MIN(f.made_at) first_at, MAX(f.made_at) last_at,
+        SUM(CASE WHEN s.forecast_id IS NULL THEN 0 ELSE 1 END) scored,
+        MAX(s.actual_pct) actual
+      FROM forecasts f LEFT JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon=? AND f.target_ts>=?
+      GROUP BY f.target_ts, f.rerun, f.sim, f.code_ver
+      ORDER BY f.target_ts DESC LIMIT ?`).all(horizon, since, limit * 3);
+
+    const targets = groups.map((g) => {
+      const earlyMin = Math.round((g.target_ts - Date.parse(g.first_at)) / 60e3);
+      return {
+        ts: g.target_ts, n: g.n, scored: g.scored, actual: g.actual,
+        rerun: !!g.rerun, sim: !!g.sim, codeVer: g.code_ver,
+        firstAt: g.first_at, lastAt: g.last_at,
+        earlyMin,                                  // >0 = 窗口开始前就落库（赛前）
+        onTime: earlyMin > 0,
+      };
+    }).slice(0, limit);
+
+    const bucket = (k) => {
+      const xs = this.db.prepare(`SELECT COUNT(*) n, COUNT(DISTINCT target_ts) t FROM forecasts
+        WHERE horizon=? AND target_ts>=? AND ${k}`).get(horizon, since);
+      return { rows: xs.n, targets: xs.t };
+    };
+
+    const jobs = this.db.prepare(`SELECT id, name, horizon, started_at, ok, note FROM jobs
+      ORDER BY id DESC LIMIT 60`).all();
+
+    // 滚动回测结果（脚本写出的 JSON，页面只读不算）
+    const wf = {};
+    for (const h of ['1h', '1d']) {
+      try {
+        const f = path.join(path.dirname(this.dbFile), `walkforward-${h}.json`);
+        if (fs.existsSync(f)) wf[h] = JSON.parse(fs.readFileSync(f, 'utf8'));
+      } catch { /* 没跑过就没有，不算错 */ }
+    }
+    // 逐时段覆盖：近 24 个 1h 时段（或 14 天日线）各自有没有落过预测。
+    // 停机空档在这里会直接表现为"空白格"，一眼就能看出后台断没断。
+    const period = horizon === '1h' ? HOUR : DAY;
+    const slots = [];
+    const have = new Map();
+    for (const r of this.db.prepare(`SELECT target_ts, SUM(rerun=0 AND sim=0) live, SUM(rerun=1 AND sim=0) rerun, SUM(sim=1) sim
+        FROM forecasts WHERE horizon=? AND target_ts>=? GROUP BY target_ts`).all(horizon, Date.now() - (horizon === '1h' ? 24 : 14) * period)) {
+      have.set(r.target_ts, r);
+    }
+    const lastSlot = Math.floor(Date.now() / period) * period;
+    for (let t = lastSlot; t > lastSlot - (horizon === '1h' ? 24 : 14) * period; t -= period) {
+      const r = have.get(t);
+      slots.push({ ts: t, live: r ? r.live : 0, rerun: r ? r.rerun : 0, sim: r ? r.sim : 0 });
+    }
+    return {
+      horizon, codeVer: CODE_VER,
+      counts: {
+        live: bucket('sim=0 AND rerun=0'),
+        rerun: bucket('sim=0 AND rerun=1'),
+        sim: bucket('sim=1'),
+      },
+      targets, jobs, slots: slots.reverse(), walkforward: wf,
+    };
   }
 
   // ---------- 统计 ----------
