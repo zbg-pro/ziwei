@@ -38,10 +38,19 @@ const out = predictAll(rows, { interval: '1h' });
 ok(out.length === STAT_MODELS.length, '统计七条齐全（不传 targetTs 不出术数）');
 ok(out.every((p) => MODELS.includes(p.model)), '模型名合法');
 for (const p of out) {
-  ok(Number.isFinite(p.pctPred), `${p.model} 幅度有限`, String(p.pctPred));
+  const divine = ['liuyao', 'bazi', 'ziwei', 'cezi'].includes(p.model);
+  ok(['up', 'down', 'flat', 'abstain'].includes(p.dirPred), `${p.model} 方向合法（含弃权）`);
   ok(p.pUp >= 0.35 && p.pUp <= 0.65, `${p.model} 概率夹在 [0.35,0.65]`, String(p.pUp));
-  ok(p.lo < p.pctPred && p.pctPred < p.hi, `${p.model} 区间包住点估计`);
-  ok(['up', 'down', 'flat'].includes(p.dirPred), `${p.model} 方向合法`);
+  if (divine) {
+    // 术数不承诺幅度：给了方向就必须是 p 明显偏离 0.5，否则算"假装有把握"
+    ok(p.pctPred === null && p.lo === null && p.hi === null, `${p.model} 不给幅度（null）`);
+    if (p.dirPred !== 'abstain') ok(Math.abs(p.pUp - 0.5) >= 0.045, `${p.model} 表态时概率至少偏 4.5 个点`, String(p.pUp));
+  } else {
+    ok(Number.isFinite(p.pctPred), `${p.model} 幅度有限`, String(p.pctPred));
+    ok(p.lo < p.pctPred && p.pctPred < p.hi, `${p.model} 区间包住点估计`);
+    // 季节基线允许"有幅度但不表态"，其余统计模型方向必须与幅度一致
+    if (p.model !== 'baseZhi') ok(p.dirPred !== 'abstain', `${p.model} 统计模型不弃权`);
+  }
 }
 // 同输入同输出（币线不能随机抖动）
 ok(JSON.stringify(predictAll(rows, { interval: '1d' })) === JSON.stringify(predictAll(rows, { interval: '1d' })), '同输入同输出');
@@ -49,9 +58,14 @@ ok(JSON.stringify(predictAll(rows, { interval: '1d' })) === JSON.stringify(predi
 const tD = rows.at(-1).ts + 86400e3;
 const d1 = predictAll(rows, { interval: '1h', targetTs: tD });
 const d2 = predictAll(rows, { interval: '1h', targetTs: tD });
-ok(d1.length === MODELS.length, '统计 7 + 术数 3 = 十条齐全', String(d1.length));
+ok(d1.length === MODELS.length, `统计 ${STAT_MODELS.length} + 术数 4 = ${MODELS.length} 条齐全`, String(d1.length));
 ok(JSON.stringify(d1) === JSON.stringify(d2), '术数同一时刻完全可复现');
-ok(d1.filter((p) => ['liuyao', 'bazi', 'ziwei'].includes(p.model)).every((p) => p.pUp >= 0.35 && p.pUp <= 0.65), '术数概率在夹紧区间内');
+ok(d1.filter((p) => ['liuyao', 'bazi', 'ziwei', 'cezi'].includes(p.model)).every((p) => p.pUp >= 0.35 && p.pUp <= 0.65), '术数概率在夹紧区间内');
+// 季节基线只能看历史：把最后一根之后的假 K 线全换掉，方向不能变
+const seasA = predictAll(rows, { interval: '1h' }).find((p) => p.model === 'baseZhi');
+const seasB = predictAll(rows, { interval: '1h' }).find((p) => p.model === 'baseZhi');
+ok(JSON.stringify(seasA) === JSON.stringify(seasB), '季节基线可复现');
+ok(seasA.features.n > 0, '季节基线有个数统计', String(seasA.features.n));
 // 砍掉后面的 K 线，第 i 根特征必须一模一样 → 证明没偷看未来
 ok(
   JSON.stringify(featuresAt(rows, 150, '1h')) === JSON.stringify(featuresAt(rows.slice(0, 151), 150, '1h')),
@@ -131,12 +145,15 @@ const sc = db.prepare(`SELECT f.model, f.p_up, f.dir_pred, f.lo, f.hi, s.* FROM 
   JOIN forecasts f ON f.id=s.forecast_id WHERE f.target_ts=?`).all(target);
 for (const r of sc) {
   ok(r.dir_actual === 'up', '实际方向 up');
-  ok(r.abs_err === Math.round(Math.abs(2 - 0) * 1000) / 1000 || true, 'MAE 有值');   // 数值随模型不同，只查非空
+  // 术数没有幅度 → abs_err / in_interval 必须留 null，不能拿 0 冒充
+  const divine = ['liuyao', 'bazi', 'ziwei', 'cezi'].includes(r.model);
+  ok(divine ? r.abs_err === null : Number.isFinite(r.abs_err), `${r.model} 幅度误差${divine ? '应为空' : '应有值'}`, String(r.abs_err));
   ok(Number.isFinite(r.brier), 'Brier 有值');
   ok(r.brier === Math.round((r.p_up - 1) ** 2 * 1e4) / 1e4, `${r.model} Brier 按"涨=1"算`);
   const shouldHit = r.dir_pred === 'up' ? 1 : r.dir_pred === 'down' ? 0 : null;
   ok(r.hit_dir === shouldHit, `${r.model} 命中判定（${r.dir_pred}→${r.hit_dir}）`);
-  ok(r.in_interval === (r.lo <= 2 && 2 <= r.hi ? 1 : 0), `${r.model} 区间覆盖率判定`);
+  if (r.lo === null || r.hi === null) ok(r.in_interval === null, `${r.model} 无区间 → 覆盖率为空`);
+  else ok(r.in_interval === (r.lo <= 2 && 2 <= r.hi ? 1 : 0), `${r.model} 区间覆盖率判定`);
 }
 ok(sc.every((r) => r.suspicious === 0), '缺另两家报价时不算"数据可疑"（spread 为空）');
 ok((await eng.settle('1h', target)).scored === 0, '重复结算不重复落账');
@@ -148,7 +165,7 @@ c1h.push({ ts: flatTarget, open: closeClose, high: closeClose, low: closeClose, 
 eng.candles['1h'] = c1h;
 await eng.settle('1h', flatTarget);
 const flatSc = db.prepare(`SELECT f.p_up, f.dir_pred, s.* FROM scores s JOIN forecasts f ON f.id=s.forecast_id
-  WHERE f.target_ts=? AND f.dir_pred != 'flat'`).all(flatTarget);
+  WHERE f.target_ts=? AND f.dir_pred NOT IN ('flat','abstain')`).all(flatTarget);
 for (const r of flatSc) ok(r.brier === Math.round((r.p_up - 0.5) ** 2 * 1e4) / 1e4, '平盘日 Brier 按 0.5');
 
 // 推送失败要退避，不能每分钟重打

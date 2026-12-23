@@ -26,6 +26,9 @@ const METHODS = [
   { id: 'ens', name: '统计组合', cat: 'stat', color: '#8b5e34',
     how: '把 逻辑回归 / 5日动量 / 均值回归 按"近期谁更准"加权合成。',
     read: '统计派的代表线。单模型不稳时的兜底。' },
+  { id: 'baseZhi', name: '时辰季节基线', cat: 'base', color: '#9a8fa8',
+    how: '只统计"历史上同一个时辰（日线看同一个星期几）涨的比例"，不学任何别的东西；样本不足 12 个就弃权。',
+    read: '零信息基线之二。任何模型赢不过它，就说明它学到的不如"这个钟点爱涨"这条常识。' },
   { id: 'liuyao', name: '六爻·占财', cat: 'div', color: '#1f5f9e',
     how: '以预测时刻起卦，用神取"妻财"（问价格），按旺衰空破给分。',
     read: '术数派。看它是否稳定地偏多或偏空。' },
@@ -249,7 +252,7 @@ function drawHeat(hostId, series, ids) {
       else if (p.hit === 0) color = '#c8463f';
       else if (p.actual !== null) color = '#cdbfa6'; // 平盘
       const cx = labelW + i * cellW;
-      svg += `<rect x="${cx + 0.5}" y="${cy + 3}" width="${Math.max(1, cellW - 1)}" height="${rowH - 6}" rx="1.5" fill="${color}"><title>${M[id].name} · ${stampOf(p.ts)} · ${p.hit === 1 ? '对' : p.hit === 0 ? '错' : '平/未结'}${p.pred !== null ? ` · 预测 ${signed(p.pred)}` : ''}${p.actual !== null ? ` · 实际 ${signed(p.actual)}` : ''}</title></rect>`;
+      svg += `<rect x="${cx + 0.5}" y="${cy + 3}" width="${Math.max(1, cellW - 1)}" height="${rowH - 6}" rx="1.5" fill="${color}"><title>${M[id].name} · ${stampOf(p.ts)} · ${p.hit === 1 ? '对' : p.hit === 0 ? '错' : '弃权/平盘/未结'}${p.pred !== null ? ` · 预测 ${signed(p.pred)}` : ''}${p.actual !== null ? ` · 实际 ${signed(p.actual)}` : ''}</title></rect>`;
     });
     // 右列命中率
     const dirN = arr.filter((p) => p && p.hit !== null).length;
@@ -379,14 +382,20 @@ function renderToday(st) {
   }));
   const up = preds.filter((p) => p.dir === 'up').length;
   const down = preds.filter((p) => p.dir === 'down').length;
-  const flat = preds.length - up - down;
+  // 弃权与看平是两件事：看平是"觉得会横"，弃权是"这条方法这小时不说话"，必须分开数
+  const abstain = preds.filter((p) => p.dir === 'abstain').length;
+  const flat = preds.length - up - down - abstain;
   const total = preds.length || 1;
   $('kConsensus').innerHTML = preds.length
-    ? `<span class="up">${up}涨</span> / <span class="down">${down}跌</span>` + (flat ? ` / <span class="flat">${flat}平</span>` : '')
+    ? `<span class="up">${up}涨</span> / <span class="down">${down}跌</span>`
+      + (flat ? ` / <span class="flat">${flat}平</span>` : '')
+      + (abstain ? ` / <span class="muted">${abstain}弃权</span>` : '')
     : '—';
   $('kConsensusSub').textContent = preds.length ? `${preds.length} 个方法 · ${isH ? '本小时' : '今日'}` : '等预测生成';
   $('kConsBar').innerHTML = preds.length
-    ? `<i style="width:${up / total * 100}%;background:#2f7d32"></i><i style="width:${flat / total * 100}%;background:#cdbfa6"></i><i style="width:${down / total * 100}%;background:#a8201a"></i>`
+    ? `<i style="width:${up / total * 100}%;background:#2f7d32"></i><i style="width:${flat / total * 100}%;background:#cdbfa6"></i>`
+      + `<i style="width:${abstain / total * 100}%;background:#d8d2c6"></i>`
+      + `<i style="width:${down / total * 100}%;background:#a8201a"></i>`
     : '';
 
   // ---- 实时价 / 实际 ----
@@ -424,7 +433,7 @@ function renderToday(st) {
       return [
         `<span style="color:${m.color}">●</span> ${m.name}`,
         `<span class="cat ${m.cat}">${CAT_LABEL[m.cat]}</span>`,
-        `<span class="${cls(pct)}">${dir === 'up' ? '看涨 ↑' : dir === 'down' ? '看跌 ↓' : '看平 →'}</span>`,
+        `<span class="${dir === 'up' ? 'up' : dir === 'down' ? 'down' : 'flat'}">${dir === 'up' ? '看涨 ↑' : dir === 'down' ? '看跌 ↓' : dir === 'abstain' ? '弃权 —' : '看平 →'}</span>`,
         `<span class="${cls(pct)}">${signed(pct)}</span>`,
         fmt(pUp, 3),
         `${signed(lo)} ~ ${signed(hi)}`,
@@ -493,7 +502,7 @@ async function renderRank() {
       `<span class="cat ${meta.cat}">${CAT_LABEL[meta.cat]}</span>`,
       String(m.dirN),
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
-      hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm">（± 跨 50%）</span>' : ''}`,
+      hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm">（± 跨 50%）</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}`,
       fmt(m.mae),
       fmt(m.brier, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
@@ -515,7 +524,7 @@ async function renderDetail() {
       `<span style="color:${m.color}">●</span> ${m.name}`,
       `<span class="${cls(r.pct_pred)}">${signed(r.pct_pred)}</span>`,
       r.actual_pct === null ? '<span class="muted">未结算</span>' : `<span class="${cls(r.actual_pct)}">${signed(r.actual_pct)}</span>`,
-      r.hit_dir === null || r.hit_dir === undefined ? '<span class="muted">—</span>' : r.hit_dir ? '<span class="up">✓</span>' : '<span class="down">✗</span>',
+      r.hit_dir === null || r.hit_dir === undefined ? `<span class="muted">${r.dir_pred === 'abstain' ? '弃权' : '—'}</span>` : r.hit_dir ? '<span class="up">✓</span>' : '<span class="down">✗</span>',
       r.abs_err == null ? '—' : fmt(r.abs_err),
       r.sim ? '<span class="badge sim">回填</span>' : r.rerun ? '<span class="badge">补跑</span>' : '',
       r.suspicious ? '<span class="badge warn">可疑</span>' : '',

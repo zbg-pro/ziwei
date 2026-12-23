@@ -13,7 +13,7 @@ const sd = (a) => {
   return Math.sqrt(mean(a.map((x) => (x - m) ** 2)) || 0);
 };
 
-export const STAT_MODELS = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens'];
+export const STAT_MODELS = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens', 'baseZhi'];
 // ens 只合统计组：术数组要单独露脸，拌进去就分不清"统计派 vs 占卜派"谁对了
 export const MODELS = [...STAT_MODELS, ...DIVINE_MODELS];
 
@@ -120,6 +120,30 @@ function logitPredict(model, rows, interval) {
 
 const dirOf = (pct) => (pct >= 0.1 ? 'up' : pct <= -0.1 ? 'down' : 'flat');
 
+// 时辰季节基线（baseZhi）：只回答一个问题——"历史上同一个时辰/同一个星期几，涨的概率是多少"。
+// 严格只用第 i 根之前的数据（样本外），所以它和任何模型都站在同一条起跑线上：
+// 模型赢不过它，就说明"模型学到的"还不如"这个钟点历史上爱涨"。
+function seasonalBase(rows, i, interval) {
+  const bucketOf = (ts) => {
+    const d = new Date(ts);
+    if (interval === '1d') return d.getUTCDay();                 // 星期 0-6
+    const bj = (d.getUTCHours() + 8) % 24;                       // 北京时间钟点 → 地支
+    return Math.floor(((bj + 1) % 24) / 2);                      // 0=子时 … 11=亥时
+  };
+  const b = bucketOf(rows[i].ts);
+  let up = 0; let n = 0;
+  for (let k = 1; k <= i; k++) {
+    if (bucketOf(rows[k].ts) !== b) continue;
+    n++;
+    if (rows[k].close > rows[k - 1].close) up++;
+  }
+  const minN = interval === '1d' ? 8 : 12;
+  if (n < minN) return { p: 0.5, pct: 0, dir: 'abstain', cold: true, n, bucket: b };
+  const p = clamp(up / n, 0.35, 0.65);
+  const strong = Math.abs(p - 0.5) >= 0.08;                      // 至少 58/42 才表态
+  return { p, pct: 0, dir: strong ? (p > 0.5 ? 'up' : 'down') : 'abstain', cold: !strong, n, bucket: b };
+}
+
 // 主入口：rows 是已收线的 K 线（升序，末尾是最近一根），weights 为 ens 的三方权重
 // targetTs 给了才出术数组：起卦必须有目标时刻；回测/单测不传就只算统计组
 export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null } = {}) {
@@ -154,6 +178,16 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
   const pctEns = wl * raw.logit.pct + wm * raw.mom5.pct + wr * raw.meanrev.pct;
   raw.ens = { p: clamp(pEns, 0.35, 0.65), pct: clamp(pctEns, -8, 8), dir: dirOf(pctEns) };
 
+  // 时段季节基线：概率来自"同钟点历史涨跌比例"，幅度只是给图一个参考值
+  const seas = seasonalBase(rows, i, interval);
+  raw.baseZhi = {
+    p: seas.p,
+    pct: clamp((seas.p - 0.5) * 2 * atr * 0.5, -8, 8),
+    dir: seas.dir,
+    cold: seas.cold,
+    seasonal: { bucket: seas.bucket, n: seas.n },
+  };
+
   if (targetTs) {
     for (const kind of DIVINE_MODELS) {
       let sc = 0;
@@ -165,9 +199,14 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
       } catch (e) {
         detail = `起卦失败：${e.message}`;
       }
-      const p = clamp(0.5 + 0.05 * sc, 0.35, 0.65);
-      const pct = clamp((p - 0.5) * 2 * atr, -8, 8);
-      raw[kind] = { p, pct, dir: dirOf(pct), divine: { score: round(sc), detail } };
+      // 三态：|score| ≥ 0.35 才表态，中间明确弃权。
+      // 之前用 pct=(p-0.5)*2*ATR 判方向，而 |p-0.5| ≤ 0.05，于是要 ATR>1% 才可能越过 ±0.1% 门限，
+      // 术数被悄悄筛成"只在大波动时段说话"。现在方向只看 score，幅度不再假装能给。
+      // 概率斜率跟着表态阈值走：|score|=0.35 对应 p≈0.55，score=1 对应 0.65，
+      // 这样"给了方向"就至少偏离抛硬币 5 个百分点，Brier 才不是白送分
+      const p = clamp(0.5 + 0.15 * sc, 0.35, 0.65);
+      const dir = sc >= 0.35 ? 'up' : sc <= -0.35 ? 'down' : 'abstain';
+      raw[kind] = { p, pct: null, dir, divine: { score: round(sc), detail } };
     }
   }
 
@@ -178,17 +217,23 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
     const half = 0.75 * atr;
     // 方向必须按"展示出来的那个数"判：之前用未取整的 pct 判平/涨，却把取整后的 0.10 显示出来，
     // 于是会出现"预测 +0.10% 却标 flat"的自相矛盾。这里统一先取整再判方向。
-    const pctR = round(v.pct);
+    const hasPct = v.pct !== null && v.pct !== undefined;
+    const pctR = hasPct ? round(v.pct) : null;
+    // 三态原样传递：abstain 就是弃权（不猜），别硬掰成 flat 冒充"看平"
+    // 没有幅度（术数）就直接用模型给的三态，不能拿 null 去判方向（null 会被判成 flat）
+    const dir = !hasPct ? v.dir : v.dir === 'abstain' ? 'abstain' : v.dir === 'flat' ? 'flat' : dirOf(pctR);
     return {
       model: m,
       pctPred: pctR,
       pUp: round(v.p),
-      dirPred: v.dir === 'flat' ? 'flat' : dirOf(pctR),
-      lo: round(v.pct - half),
-      hi: round(v.pct + half),
+      dirPred: dir,
+      lo: hasPct ? round(v.pct - half) : null,
+      hi: hasPct ? round(v.pct + half) : null,
       features: v.divine
         ? { atr: round(atr), ...v.divine }
-        : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false },
+        : v.seasonal
+          ? { atr: round(atr), ...v.seasonal, cold: v.cold || false }
+          : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false },
     };
   });
 }

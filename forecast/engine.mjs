@@ -89,14 +89,17 @@ export class Engine {
     return { ok: true, made, rows: rows.length };
   }
 
-  // ens 的权重：近 60 条已结算 Brier 的倒数（没有记录时等权）
+  // ens 的权重：近 60 条已结算 Brier 的"技能分"，再压到 [0.3, 1.7]。
+  // 原来直接用 1/Brier：只要某个模型最近几十次运气好（Brier 0.20），权重就 5 倍于别人，
+  // 组合被单一模型绑走，等于"追着最近手气好的跑"。现在改成线性技能 + 上下限。
   ensWeights(horizon) {
     const w = {};
     for (const m of ['logit', 'mom5', 'meanrev']) {
       const rows = q.recentScores(this.db, m, horizon, 60).filter((r) => Number.isFinite(r.brier));
       if (!rows.length) { w[m] = 1; continue; }
       const b = rows.reduce((s, r) => s + r.brier, 0) / rows.length;
-      w[m] = b > 0.001 ? 1 / b : 1000;
+      // 0.25 = 抛硬币水平；比它好 → 加权，比它差 → 减权，幅度锁死在 ±0.7
+      w[m] = 1 + Math.max(-0.7, Math.min(0.7, (0.25 - b) * 8));
     }
     return w;
   }
@@ -129,15 +132,19 @@ export class Engine {
     const suspicious = spreadPct !== null && spreadPct > 0.5;
 
     for (const f of pending) {
-      const hitDir = f.dir_pred === 'flat' || dirActual === 'flat' ? null : f.dir_pred === dirActual ? 1 : 0;
+      // abstain（弃权）和平盘一样，不参与方向对错
+      const hitDir = f.dir_pred === 'flat' || f.dir_pred === 'abstain' || dirActual === 'flat'
+        ? null : f.dir_pred === dirActual ? 1 : 0;
+      const hasPct = Number.isFinite(f.pct_pred);
+      const hasBand = Number.isFinite(f.lo) && Number.isFinite(f.hi);
       q.saveScore(this.db, f.id, {
         actualPct: round(actualPct), actualClose: close.close,
         actualGate: g, actualBfx: b, spreadPct: round(spreadPct),
         dirActual, hitDir,
-        absErr: round(Math.abs(f.pct_pred - actualPct)),
+        absErr: hasPct ? round(Math.abs(f.pct_pred - actualPct)) : null,
         // 平盘日按 0.5 记，不当成跌
         brier: round((f.p_up - (dirActual === 'up' ? 1 : dirActual === 'down' ? 0 : 0.5)) ** 2, 4),
-        inInterval: f.lo <= actualPct && actualPct <= f.hi ? 1 : 0,
+        inInterval: hasBand ? (f.lo <= actualPct && actualPct <= f.hi ? 1 : 0) : null,
         suspicious,
       });
     }
@@ -324,9 +331,11 @@ export class Engine {
         hitRate: rate === null ? null : round(rate * 100, 1),
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
-        mae: n ? round(xs.reduce((s, r) => s + (r.abs_err || 0), 0) / n, 2) : null,
-        brier: n ? round(xs.reduce((s, r) => s + (r.brier || 0), 0) / n, 4) : null,
-        coverage: n ? round((xs.reduce((s, r) => s + (r.in_interval || 0), 0) / n) * 100, 1) : null,
+        // 幅度类指标只按"真的给了幅度"的行算，否则术数弃权到 null 会把 MAE 稀释成假的漂亮
+        mae: avgOf(xs, 'abs_err', 2),
+        brier: avgOf(xs, 'brier', 4),
+        coverage: pctOf(xs, 'in_interval'),
+        hitRateStrict: n ? round((hit / n) * 100, 1) : null,   // 严口径：弃权也当错
         sample: dirN < 30 ? '样本不足' : dirN < 100 ? '偏少' : '正常',
         baseline: false,
       };
@@ -346,7 +355,7 @@ export class Engine {
         hitRate: bn ? round((hit / bn) * 100, 1) : null,
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
-        mae: null, brier: null, coverage: null,
+        mae: null, brier: null, coverage: null, hitRateStrict: bn ? round((hit / bn) * 100, 1) : null,
         sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
         baseline: true,
       });
@@ -370,6 +379,18 @@ export class Engine {
       };
     });
   }
+}
+
+// 只对"有值"的行求平均/占比，null 不参与
+function avgOf(rows, key, d) {
+  const v = rows.map((r) => r[key]).filter((x) => Number.isFinite(x));
+  return v.length ? Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 10 ** d) / 10 ** d : null;
+}
+function pctOf(rows, key) {
+  const v = rows.map((r) => r[key]).filter((x) => x !== null && x !== undefined);
+  if (!v.length) return null;
+  const s = v.reduce((a, b) => a + (b ? 1 : 0), 0);
+  return Math.round((s / v.length) * 1000) / 10;
 }
 
 // Wilson 95% 置信区间（小样本也不失真）
