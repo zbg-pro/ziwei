@@ -112,6 +112,13 @@ export function createRoutes(ctx) {
         { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
     }
 
+    if (p === '/api/fc/gate') {
+      // 阈值实验：同一批已结算的预测，按"表态强度"分层看扣成本结果
+      const h = horizonOf(url.searchParams.get('horizon'));
+      return json(res, e.gateSweep(h, windowOf(url.searchParams.get('window')),
+        { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
+    }
+
     if (p === '/api/fc/pulse') {
       const h = horizonOf(url.searchParams.get('horizon'));
       const limit = Math.min(60, Number(url.searchParams.get('limit')) || 14);

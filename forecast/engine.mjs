@@ -516,6 +516,41 @@ export class Engine {
       total: rows.length, simCount, all: rows.length, targets: bn, models: list };
   }
 
+  // ---------- 阈值实验（gate sweep） ----------
+  // 问题：现在的规则是"有方向就满仓下注"，可方向对了也可能亏。
+  // 更朴素的改进是"只在更有把握时才下注"：|p_up - 0.5| ≥ 门槛 才押。
+  // 这里直接扫一遍门槛，看"少下注、下重注"到底比"每期都下"好还是差。
+  gateSweep(horizon = '1h', window = 90, { scope = 'live', ver = 'all' } = {}) {
+    const gates = [0, 0.05, 0.10, 0.15, 0.20];
+    const since = Date.now() - window * DAY;
+    const want = ver === 'current' ? CODE_VER : ver;
+    const rows = this.db.prepare(`SELECT f.model, f.p_up, f.dir_pred, f.rerun, f.sim, f.code_ver,
+      s.actual_pct, s.hit_dir, s.suspicious
+      FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
+      .filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
+        && (want === 'all' || !want || r.code_ver === want) && !r.suspicious);
+
+    const models = MODELS.map((model) => {
+      const mine = rows.filter((r) => r.model === model);
+      const cells = gates.map((gate) => {
+        // 门槛只筛"表态强度"，不改变方向：方向早就冻结在 forecasts 里
+        const picks = mine.filter((r) => (r.dir_pred === 'up' || r.dir_pred === 'down')
+          && Number.isFinite(r.p_up) && Math.abs(r.p_up - 0.5) >= gate - 1e-9);
+        const rets = picks.map((r) => (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT);
+        const wins = picks.filter((r) => r.hit_dir === 1).length;
+        return {
+          gate, bets: picks.length,
+          hitRate: picks.length ? round((wins / picks.length) * 100, 1) : null,
+          netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
+          netSum: rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null,
+        };
+      });
+      return { model, cells };
+    }).filter((m) => m.cells.some((c) => c.bets > 0));
+    return { horizon, window, scope, gates, models };
+  }
+
   series(horizon = '1d', window = 30, model = 'ens', { scope = 'live', ver = 'all' } = {}) {
     const since = Date.now() - window * DAY;
     const want = ver === 'current' ? CODE_VER : ver;

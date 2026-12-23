@@ -675,6 +675,40 @@ function renderWalkforward(wf) {
     + `<br>重新生成：<code>node tools/walkforward.mjs ${d.horizon} ${d.steps}</code>（默认只回放统计模型，加 <code>--divine</code> 连术数一起）`;
 }
 
+// 阈值实验：同一批已结算预测，按"表态强度"分层，看少下注是否更好
+async function renderGate() {
+  const d = await api(`/api/fc/gate?horizon=${state.horizon}&window=${state.window}&scope=${state.scope}&ver=${state.ver}`);
+  const gates = d.gates || [];
+  $('gateNote').textContent = `${d.models.length} 条方法 · 门槛 0–${Math.round(gates.at(-1) * 100)} 个百分点`;
+  const cell = (c) => {
+    if (!c || !c.bets) return '<span class="mutedsm">—</span>';
+    const v = c.netSum;
+    const cls2 = v > 0 ? 'up' : 'down';
+    return `<span class="${cls2}">${v > 0 ? '+' : ''}${fmt(v, 1)}%</span> <span class="mutedsm">(${c.bets}笔)</span>`;
+  };
+  const rows = d.models.map((m) => {
+    const meta = M[m.model] || { name: m.model, color: '#888', cat: 'stat' };
+    return [
+      `<span style="color:${meta.color}">●</span> ${meta.name}`,
+      ...gates.map((g) => cell(m.cells.find((c) => Math.abs(c.gate - g) < 1e-9))),
+    ];
+  });
+  $('gateTable').innerHTML = d.models.length
+    ? table(rows, ['方法', ...gates.map((g) => (g === 0 ? '每期都押' : `门槛 ${Math.round(g * 100)}pt`))])
+    : '<div class="muted">该口径下没有已结算、且给出过方向的预测。</div>';
+
+  // 结论：只在"笔数 ≥ 30"的格子里挑每笔期望最高的；挑不到就明说样本不够
+  let best = null;
+  for (const m of d.models) for (const c of m.cells) {
+    if (!c.bets || c.bets < 30 || c.netPerBet === null) continue;
+    if (!best || c.netPerBet > best.netPerBet) best = { ...c, model: m.model };
+  }
+  $('gateFoot').textContent = best
+    ? `样本 ≥30 笔里每笔期望最高的：${(M[best.model] || {}).name || best.model} · 门槛 ${Math.round(best.gate * 100)}pt · ${best.bets} 笔 · 每笔 ${best.netPerBet > 0 ? '+' : ''}${fmt(best.netPerBet, 3)}% · 累计 ${best.netSum > 0 ? '+' : ''}${fmt(best.netSum, 1)}%。`
+      + (best.netPerBet > 0 ? '' : ' 仍是负的——提高门槛只是少亏，没有变成能赚钱。')
+    : '所有门槛下都没有 ≥30 笔的组合：样本还太小，现在抬高门槛只会把数据筛没，得不出结论。';
+}
+
 // 运行脉动：三场考试 + 任务日志
 async function renderPulse() {
   const [d, h] = await Promise.all([api(`/api/fc/pulse?horizon=${state.horizon}&limit=14`), api('/api/fc/health')]);
@@ -799,14 +833,14 @@ async function loadAll() {
   await loadSeries();
   renderCharts();
   renderToday(st);
-  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse()]);
+  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate()]);
 }
 
 // 只切换周期/窗口时重载图表和统计，不重建方法卡
 async function reloadPeriod() {
   await loadSeries();
   renderCharts();
-  await Promise.all([renderRank(), renderDetail(), renderPulse()]);
+  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate()]);
   const st = await api('/api/fc/status');
   renderToday(st);
 }

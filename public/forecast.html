@@ -236,6 +236,15 @@
     <p class="hint mutedsm" id="eqFoot" style="margin:8px 0 0"></p>
   </div>
 
+  <div class="card">
+    <h2>阈值实验：只在更有把握时才下注 <small id="gateNote"></small></h2>
+    <p class="hint">上面那条净值曲线是<b>每期都下注</b>的结果。这张表问另一个问题：<b>如果只在"把握更大"时才押，会不会更好？</b>
+      门槛 = 该方法给出的上涨概率偏离 50% 的幅度（0 = 每期都押，10 = 只押概率 ≥60% 或 ≤40% 的时段）。方向不改、成本不变、样本同一批，唯一变的是"押几次"。<br>
+      读法：每格是「<b>扣成本后累计收益</b>（下注笔数）」。<b>笔数掉到个位数就没有意义</b>——那不是变强了，是没样本了。真正有用的信号是：<b>笔数还够、而每笔期望由负转正</b>。</p>
+    <div id="gateTable" class="muted">加载中…</div>
+    <p class="hint mutedsm" id="gateFoot" style="margin:8px 0 0"></p>
+  </div>
+
   <!-- ============ ④ 预测 vs 实际 ============ -->
   <div class="sec" id="s4"><span class="n">4</span><h2>预测 vs 实际：原始对照</h2><small>每期一根柱子＋各方法的线</small></div>
 
