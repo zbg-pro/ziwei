@@ -180,11 +180,18 @@ export function shardStatus() {
   const out = {};
   if (!fs.existsSync(path.join(PRO, 'chunks'))) return out;
   for (const name of fs.readdirSync(dir)) {
+    // 只认目录：chunks 下混进 .DS_Store / .part 之类会让 readdir 直接抛 ENOTDIR，
+    // 整个服务进程被未捕获异常带走（2026-12-23 实际发生过 ⇒ 预测台每小时停摆）
+    if (name.startsWith('.') || !fs.statSync(path.join(dir, name)).isDirectory()) continue;
     const idx = path.join(PRO, 'index', `${name}.json`);
     const days = fs.existsSync(idx) ? JSON.parse(fs.readFileSync(idx, 'utf8')) : null;
-    const files = fs.readdirSync(path.join(dir, name));
+    const files = fs.readdirSync(path.join(dir, name)).filter((f) => !f.startsWith('.'));
     let bytes = 0;
-    for (const f of files) bytes += fs.statSync(path.join(dir, name, f)).size;
+    for (const f of files) {
+      const fp = path.join(dir, name, f);
+      const st = fs.statSync(fp);
+      if (st.isFile()) bytes += st.size;
+    }
     out[name] = { chunks: files.length, bytes, records: days?.records ?? null, builtAt: days?.builtAt ?? null };
   }
   return out;
