@@ -28,38 +28,76 @@ export class Engine {
     this.candles = { '1d': [], '1h': [] };
     this.lastFetch = 0;
     this.lastTick = null;
+    this.exDownUntil = {};   // 校验源熔断：被墙的域名不再每个 tick 去撞，省得连带拖死主源
   }
 
   // ---------- 数据 ----------
+  // 抓行情分两轮：先把两个周期的主源（binance）都抓到，再去碰校验源。
+  // 原因（2026-12-23 实测）：这台机器上 gate / bitfinex 稳定不可达，一旦某个请求撞过去超时，
+  // 同一进程里紧接着的 binance 请求也会全超时（1d 抓到、1h 三个域名全挂）。
+  // 所以顺序固定为「主源 × 全部周期」→「校验源 × 全部周期」，校验源失败后熔断 30 分钟。
   async refresh() {
+    const DBG = process.env.FC_DEBUG === '1';
+    const t0 = Date.now();
+    const dbg = (...a) => { if (DBG) console.log('[refresh]', ((Date.now() - t0) / 1000).toFixed(1) + 's', ...a); };
+    const note = (ex, interval, msg) => {
+      // 被墙的校验源每个 tick 都会失败，同 源+周期 30 分钟只记一次，别把任务表刷满
+      const key = `fetchFailLog:${ex}:${interval}`;
+      const last = q.getSetting(this.db, key, '');
+      if (!last || Date.now() - Date.parse(last) > 30 * 60e3) {
+        q.logJob(this.db, 'fetch', interval, false, `${ex}: ${msg}`);
+        q.setSetting(this.db, key, new Date().toISOString());
+      }
+    };
+
+    // 第一轮：主源
     for (const interval of ['1d', '1h']) {
       const limit = interval === '1d' ? 300 : 200;
-      // 三家并行抓：串行时只要有一家被墙，超时会一家叠一家（1d+1h 能拖到 2 分钟）。
-      // 主源 binance 拿到就能用，校验源 gate/bitfinex 挂了不影响预测。
-      await Promise.allSettled(Object.keys(SYMBOLS).map(async (ex) => {
+      let mainOk = false;
+      for (const attempt of [1, 2]) {
+        const at = Date.now();
         try {
-          // 校验源只取最近 30 根就够，主源取满
-          const rows = await fetchCandles(ex, interval, { limit: ex === 'binance' ? limit : 30 });
-          q.upsertCandles(this.db, ex, SYMBOLS[ex], interval, rows);
+          const rows = await fetchCandles('binance', interval, { limit });
+          q.upsertCandles(this.db, 'binance', SYMBOLS.binance, interval, rows);
+          mainOk = true;
+          dbg('main ok', interval, rows.length, Date.now() - at, 'ms');
+          break;
         } catch (e) {
-          // 被墙的校验源（gate/bitfinex）每个 tick 都会失败，别每 10 分钟刷一条日志污染任务表：
-          // 同一个 源+周期 30 分钟内只记一次
-          const key = `fetchFailLog:${ex}:${interval}`;
-          const last = q.getSetting(this.db, key, '');
-          if (!last || Date.now() - Date.parse(last) > 30 * 60e3) {
-            q.logJob(this.db, 'fetch', interval, false, `${ex}: ${e.message}`);
-            q.setSetting(this.db, key, new Date().toISOString());
-          }
+          dbg('main FAIL', interval, e.name, Date.now() - at, 'ms');
+          note('binance', interval, e.message);
+          if (attempt === 1) await new Promise((r) => setTimeout(r, 800));
         }
-      }));
-      // 主源这次没拉到也不能让内存空着：老数据至少还能预测，别把整点那一笔丢掉。
-      // 只要库里比内存新，就采用库里（可能是另一个进程补抓进来的），别让内存一直卡在旧 K 线。
+      }
+      if (!mainOk) q.logJob(this.db, 'fetch', interval, false, '主源两轮都失败，本次沿用库里的旧 K 线');
+      // 主源没拉到也不能让内存空着：老数据至少还能预测，别把整点那一笔丢掉。
+      // 只要库里比内存新就采用库里（可能是另一个进程补抓进来的）。
       const fresh = q.getCandles(this.db, 'binance', SYMBOLS.binance, interval, limit);
       const lastMem = this.candles[interval].at(-1)?.ts || 0;
       const lastDb = fresh.at(-1)?.ts || 0;
       if (fresh.length && lastDb > lastMem) this.candles[interval] = fresh;
       else if (!this.candles[interval].length) this.candles[interval] = fresh;
     }
+
+    // 第二轮：校验源（只取最近 30 根，用于"三家价差"旁证；挂了不影响预测）。
+    // 默认关闭：gate / bitfinex 在多数国内网络下不可达，而撞过去超时会把同进程的
+    // binance 连接一起毒掉（实测：主源刚抓成功，碰完校验源后接下来一小时全超时）。
+    // 想看三家价差时用 FC_VERIFY=1 启动。
+    const now = Date.now();
+    const alive = process.env.FC_VERIFY === '1'
+      ? ['gate', 'bitfinex'].filter((ex) => !(this.exDownUntil[ex] > now))
+      : [];
+    for (const interval of ['1d', '1h']) {
+      await Promise.allSettled(alive.map(async (ex) => {
+        try {
+          const rows = await fetchCandles(ex, interval, { limit: 30 });
+          q.upsertCandles(this.db, ex, SYMBOLS[ex], interval, rows);
+        } catch (e) {
+          this.exDownUntil[ex] = Date.now() + 30 * 60e3;   // 失败即熔断，30 分钟内不再碰
+          note(ex, interval, e.message);
+        }
+      }));
+    }
+    dbg('done');
     this.lastFetch = Date.now();
   }
 
