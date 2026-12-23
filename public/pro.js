@@ -75,6 +75,7 @@ async function submit(e) {
   lastData = r;
   yearPage = 0;
   render(r);
+  if (/[?&]print=1/.test(location.search)) doPrint(/[?&]preview=1/.test(location.search));
 }
 
 // 缺片：服务端已自动排进预取队列，这里边等边显示进度，装好自动出盘
@@ -253,5 +254,77 @@ $('proForm').onsubmit = submit;
   if (q.get('city')) $('pCity').value = q.get('city');
   if (q.get('lon')) $('pLon').value = q.get('lon');
   if (q.get('utc')) $('pUtc').value = q.get('utc');
+  if (q.get('full') === '0' && $('pFull')) $('pFull').checked = false;
   submit();
 })();
+/* ---------- 打印 / 存 PDF：把整份盘（13 维 + 大限 + 120 年 + 流月日时）排成一份长文再调起打印 ---------- */
+const NATAL_LIST = [
+  ['overview', '命格总览'], ['personality', '性格特质'], ['love', '感情婚姻'],
+  ['career', '事业职业'], ['wealth', '财富运势'], ['health', '健康状况'],
+  ['family', '兄弟合伙'], ['children', '子女缘分'], ['move', '迁移外出'],
+  ['friends', '人际贵人'], ['home', '田宅不动产'], ['spirit', '精神福德'], ['parents', '父母长辈'],
+];
+
+function buildPrintHtml(r, withYears) {
+  const { meta, record } = r;
+  const ts = meta.trueSolar;
+  const birth = lastQuery || {};
+  const head = `<h1>紫微斗数命盘 · 专业版</h1>
+    <div class="sub">${esc(meta.solarDate)} ${esc(birth.time || '')} · ${birth.gender === 'female' ? '女' : '男'} · ${esc(r.lon)}°E / 时区 ${esc(r.utc)} 分　|　真太阳时 ${esc(ts.text)}（${esc(ts.branchName)}时）</div>
+    <table class="plain"><tbody>
+      <tr><th style="width:88px">命宫 / 身宫</th><td>${esc(BRANCHES[Number(record.mingBranch)] || record.mingBranch)} / ${esc(BRANCHES[Number(record.shenBranch)] || record.shenBranch)}</td>
+          <th style="width:70px">五行局</th><td>${esc(record.wxj)}</td>
+          <th style="width:60px">命主</th><td>${esc(record.ms)}</td></tr>
+      <tr><th>生年干支</th><td>${esc(meta.jzName)}（第 ${meta.jz} 片）</td>
+          <th>均时差</th><td>${ts.eotMin} 分</td>
+          <th>经度修正</th><td>${ts.lonCorrMin} 分</td></tr>
+      <tr><th>换日</th><td>${ts.dayOffset === 0 ? '不换日' : ts.dayOffset > 0 ? '顺延次日' : '回退前日'}</td>
+          <th>盘键</th><td colspan="3"><code>${esc(meta.key)}</code></td></tr>
+    </tbody></table>`;
+
+  const natal = `<h2>一 · 本命 13 维</h2>` + NATAL_LIST.map(([k, label]) =>
+    record.natal?.[k] ? `<h3>${label}</h3><div class="md">${md(record.natal[k])}</div>` : '').join('');
+
+  const dxList = record.daxian || [];
+  const daxian = `<h2>二 · 大限 12 步</h2>
+    <table class="plain"><thead><tr><th>步</th><th>年龄段</th><th>宫位</th><th>地支</th></tr></thead><tbody>
+    ${dxList.map((d, i) => `<tr><td>第 ${i + 1} 步</td><td>${d.age?.[0]}–${d.age?.[1]} 岁</td><td>${esc(d.palace)}</td><td>${esc(BRANCHES[d.b] || '')}</td></tr>`).join('')}
+    </tbody></table>` + dxList.map((d, i) =>
+      d.c?.overview ? `<h3>第 ${i + 1} 步 · ${esc(d.palace)} · ${d.age?.[0]}–${d.age?.[1]} 岁</h3><div class="md">${md(d.c.overview)}</div>` : '').join('');
+
+  const lnList = record.liunian || [];
+  const liunian = `<h2>三 · 流年 1–120 岁</h2>
+    <table class="plain"><thead><tr><th>虚岁</th><th>流年宫</th><th>太岁</th><th>四化</th></tr></thead><tbody>
+    ${lnList.map((y) => `<tr><td>${y.age}</td><td>${esc(y.palace)}</td><td>${esc((y.taisuiStemName || '') + (y.taisuiBranchName || ''))}</td><td>${esc((y.taisuiSihua || []).join('、') || '—')}</td></tr>`).join('')}
+    </tbody></table>
+    ${withYears ? '<h2>四 · 流年逐年原文</h2>' + lnList.map((y) =>
+      y.c?.overview ? `<h3>虚岁 ${y.age} · ${esc(y.palace)}宫 · ${esc((y.taisuiStemName || '') + (y.taisuiBranchName || ''))}年</h3><div class="md">${md(y.c.overview)}</div>` : '').join('')
+      : '<p class="sub">（已选择精简版：仅列流年表格，逐年原文请勾选「含 120 年原文」后导出）</p>'}`;
+
+  const flow = `<h2>五 · 流月 / 流日 / 流时（十二宫引动表）</h2>
+    <table class="plain"><thead><tr><th>支</th><th>宫位</th><th>主星</th><th>吉星</th><th>煞星</th></tr></thead><tbody>
+    ${(record.flow12 || []).map((f) => `<tr><td>${esc(f.branch)}</td><td>${esc(f.palace)}</td><td>${esc((f.major || []).join(' ') || '—')}</td><td>${esc((f.lucky || []).join(' ') || '—')}</td><td>${esc((f.sha || []).join(' ') || '—')}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="md"><p>此表为固定四化、只移宫的应期参考；吉凶主轴仍以本命 + 大限 + 流年为准。</p></div>`;
+
+  const foot = `<div class="foot">数据来源：上游 final-edition 数据集（CC BY 4.0）本地索引 · 引擎 ${esc(record.engine || '')}<br>
+    生成时间 ${new Date().toLocaleString('zh-CN', { hour12: false })} · 本文件由 ziwei-local 专业版导出，仅供个人研习参考。</div>`;
+  return head + natal + daxian + liunian + flow + foot;
+}
+
+function doPrint(previewOnly) {
+  if (!lastData) { $('proResult').innerHTML = '<div class="card empty">先排一次盘，再导出 PDF。</div>'; return; }
+  let area = document.querySelector('.print-area');
+  if (!area) { area = document.createElement('div'); area.className = 'print-area'; document.body.appendChild(area); }
+  const withYears = $('pFull') ? $('pFull').checked : true;
+  area.innerHTML = buildPrintHtml(lastData, withYears);
+  document.body.classList.add('printing');
+  if (previewOnly) return;                     // 只渲染打印稿（?print=1&preview=1 用来预览/校对）
+  setTimeout(() => {
+    window.print();
+    setTimeout(() => document.body.classList.remove('printing'), 300);
+  }, 120);
+}
+
+$('pPrint').onclick = () => doPrint(false);
+window.addEventListener('afterprint', () => document.body.classList.remove('printing'));
