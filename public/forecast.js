@@ -728,7 +728,7 @@ async function renderPulse() {
     + `<br><b>掉线告警：</b>${
       (h.jobs24 || []).some((j) => j.name === 'alert')
         ? '最近 24 小时触发过（见下方日志）'
-        : '开启中（断线 ≥2 小时会在下次启动时发飞书，行情 4 小时不更新也会发）'}`;
+        : '开启中（断线或休眠 ≥2 小时即发飞书；行情 4 小时不更新也发）'}`;
   $('pulseNote').textContent = `当前代码版本 ${d.codeVer}`;
   const c = d.counts || {};
   const chip = (label, v, cls2) => `<div class="kpi-mini"><div class="v ${cls2 || ''}">${v.targets} 时段</div><div class="k">${label}<br><span class="mutedsm">${v.rows} 条记录</span></div></div>`;
