@@ -56,6 +56,7 @@ const state = {
   horizon: '1d',
   window: 90,
   scope: 'live',                             // live=只看赛前预测（默认）；rerun=含补算；all=含模拟
+  ver: 'all',                                // all=不分代码版本；other=只看某一版（防止拿旧口径给新代码记成绩）
   selected: ['ens', 'liuyao', 'bazi', 'ziwei', 'cezi'], // 主图/累计图默认对比这 5 条
   data: null,                                 // 当前周期的 series 缓存：{id -> [{ts,pred,actual,hit,cumHitRate}]}
   tz: (() => { try { return localStorage.getItem('fcTz') || 'local'; } catch { return 'local'; } })(), // 时间轴：local | utc
@@ -307,7 +308,7 @@ function attachHover(host, pts, selected, actual, series) {
 // ============================================================
 async function loadSeries() {
   // 一次拿所有方法在当前周期/窗口下的序列，前端复用
-  const reqs = ALL_IDS.map((id) => api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${id}&scope=${state.scope}`));
+  const reqs = ALL_IDS.map((id) => api(`/api/fc/series?horizon=${state.horizon}&window=${state.window}&model=${id}&scope=${state.scope}&ver=${state.ver}`));
   const lists = await Promise.all(reqs);
   const byModel = {}; const tsSet = new Set();
   ALL_IDS.forEach((id, k) => {
@@ -479,15 +480,32 @@ function renderMethodCards() {
 
 // 成绩排行
 async function renderRank() {
-  const st = await api(`/api/fc/stats?horizon=${state.horizon}&window=${state.window}&scope=${state.scope}`);
+  const st = await api(`/api/fc/stats?horizon=${state.horizon}&window=${state.window}&scope=${state.scope}&ver=${state.ver}`);
   const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟行';
   const list = st.models.filter((m) => m.dirN > 0).sort((a, b) => {
     const ra = a.hitRate === null ? -1 : a.hitRate;
     const rb = b.hitRate === null ? -1 : b.hitRate;
     return rb - ra;
   });
-  const note = `窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'} · ${scopeText} · 共 ${st.targets} 个时段`;
+  const verText = state.ver === 'all' ? '全部版本' : state.ver === 'current' ? `当前版本 ${st.codeVer}` : state.ver;
+  const note = `窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'} · ${scopeText} · ${verText} · 共 ${st.targets} 个时段`;
   $('rankNote').textContent = note;
+
+  // 版本下拉：每次改预测逻辑都会换版本号，混着算等于把不同尺子量的身高放一起
+  const vers = st.vers || [];
+  const sel = $('fcVer');
+  const opt = [['all', `版本：全部（${vers.reduce((a, v) => a + v.n, 0)} 条）`]]
+    .concat(vers.map((v) => [v.ver, `版本 ${v.ver === st.codeVer ? v.ver + '（当前）' : v.ver}（${v.n} 条 / ${v.targets} 时段）`]));
+  sel.innerHTML = opt.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  sel.value = state.ver;
+  const hasCurrent = vers.some((v) => v.ver === st.codeVer);
+  $('rankVerNote').textContent = !vers.length
+    ? `当前代码版本 ${st.codeVer}，这个窗口里还没有已结算数据。`
+    : vers.length > 1
+      ? `当前代码版本 ${st.codeVer}；这份成绩单混了 ${vers.length} 个版本（${vers.map((v) => `${v.ver} ${v.n} 条`).join('、')}）。门槛/口径不同，横向比之前先切到同一版本。`
+      : hasCurrent
+        ? `当前代码版本 ${st.codeVer}，这个窗口的数据都属于这一版，可以放心比。`
+        : `当前代码版本 ${st.codeVer}，但窗口里的 ${vers[0].n} 条都产生于加版本号之前（标为 legacy），口径可能不同；新版本的预测要等下一个整点结算后才出现。`;
   if (!list.length) { $('rankTable').innerHTML = '<div class="muted">该窗口/口径下没有已结算数据。切到「赛前＋事后补算」能看到更多历史。</div>'; return; }
   const flag = { '样本不足': '<span class="badge warn">样本不足</span>', '偏少': '<span class="badge">样本偏少</span>', '正常': '' };
   const rows = list.map((m, i) => {
@@ -617,6 +635,7 @@ function buildWindowOptions() {
 
 $('fcWindow').addEventListener('change', (e) => { state.window = Number(e.target.value); reloadPeriod(); });
 $('fcScope').addEventListener('change', (e) => { state.scope = e.target.value; loadAll(); });
+$('fcVer').addEventListener('change', (e) => { state.ver = e.target.value; loadAll(); });
 $('fcOnly').addEventListener('change', renderDetail);
 
 $('fcPredict').addEventListener('click', async () => {

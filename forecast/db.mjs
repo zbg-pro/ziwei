@@ -50,6 +50,14 @@ export function openDb(file) {
   db.exec(SCHEMA);
   // 老库补列（新建库已有，ALTER 会报错，忽略即可）
   try { db.exec('ALTER TABLE forecasts ADD COLUMN sim INTEGER DEFAULT 0'); } catch {}
+  // code_ver：这行预测是哪一版代码算的。补列时把已有行标成 legacy，
+  // 免得 C 档上线后拿旧口径的数据去给新代码记成绩。
+  const has = db.prepare('PRAGMA table_info(forecasts)').all().some((c) => c.name === 'code_ver');
+  if (!has) {
+    db.exec("ALTER TABLE forecasts ADD COLUMN code_ver TEXT DEFAULT 'legacy'");
+    db.exec("UPDATE forecasts SET code_ver='legacy' WHERE code_ver IS NULL");
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_fc_ver ON forecasts(horizon, code_ver)');
   return db;
 }
 
@@ -83,10 +91,11 @@ export function getClose(db, exchange, symbol, interval, ts) {
 export function saveForecast(db, f) {
   const hash = sha256([f.horizon, f.targetTs, f.model, f.pctPred, f.pUp, f.lo, f.hi].join('|'));
   const st = db.prepare(`INSERT OR IGNORE INTO forecasts
-    (made_at, horizon, target_ts, model, symbol, pct_pred, p_up, dir_pred, lo, hi, features, hash, rerun, sim)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    (made_at, horizon, target_ts, model, symbol, pct_pred, p_up, dir_pred, lo, hi, features, hash, rerun, sim, code_ver)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const r = st.run(new Date().toISOString(), f.horizon, f.targetTs, f.model, f.symbol,
-    f.pctPred, f.pUp, f.dirPred, f.lo, f.hi, JSON.stringify(f.features || {}), hash, f.rerun ? 1 : 0, f.sim ? 1 : 0);
+    f.pctPred, f.pUp, f.dirPred, f.lo, f.hi, JSON.stringify(f.features || {}), hash, f.rerun ? 1 : 0, f.sim ? 1 : 0,
+    f.codeVer || 'unknown');
   return r.changes > 0;
 }
 

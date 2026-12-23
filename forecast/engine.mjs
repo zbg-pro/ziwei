@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fetchCandles } from './sources.mjs';
 import { predictAll, MODELS } from './models.mjs';
+import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
 
 export const SYMBOLS = { binance: 'BTCUSDT', gate: 'BTC_USDT', bitfinex: 'BTCUSD' };
@@ -83,7 +84,7 @@ export class Engine {
     const made = preds.filter((p) => q.saveForecast(this.db, {
       horizon, targetTs, model: p.model, symbol: 'BTC',
       pctPred: p.pctPred, pUp: p.pUp, dirPred: p.dirPred,
-      lo: p.lo, hi: p.hi, features: p.features, rerun, sim,
+      lo: p.lo, hi: p.hi, features: p.features, rerun, sim, codeVer: CODE_VER,
     })).length;
     q.logJob(this.db, 'predict', horizon, true, `target=${iso(targetTs)} 新增 ${made}/${preds.length}`);
     return { ok: true, made, rows: rows.length };
@@ -307,10 +308,13 @@ export class Engine {
   //   live  = 只算赛前真实预测（rerun=0 且 sim=0）—— 唯一能当成绩单的口径
   //   rerun = 赛前 + 事后补算（不含模拟），能看清全部历史但含补考
   //   all   = 再加上 sim 模拟行（回测/补图用，绝不能当成绩）
-  stats(horizon = '1d', window = 30, { scope = 'live', excludeSuspicious = true } = {}) {
+  // ver：只算某一版代码算的预测（''/all = 不分版本；'current' = 当前进程版本）
+  stats(horizon = '1d', window = 30, { scope = 'live', excludeSuspicious = true, ver = 'all' } = {}) {
     const since = Date.now() - window * DAY;
-    const keep = (r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim));
-    const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim,
+    const want = ver === 'current' ? CODE_VER : ver;
+    const keep = (r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
+      && (want === 'all' || !want || r.code_ver === want);
+    const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim, f.code_ver,
       s.actual_pct, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
       WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
@@ -343,7 +347,7 @@ export class Engine {
 
     // 两条"零信息"基线：算出同一批时段里，永远押涨 / 永远押跌 各能中多少
     // 基线必须和上面同一口径（同一 scope），否则会出现"基线 163 个时段、模型只有 41 个"的错位
-    const base = this.db.prepare(`SELECT s.dir_actual, f.rerun, f.sim FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+    const base = this.db.prepare(`SELECT s.dir_actual, f.rerun, f.sim, f.code_ver FROM forecasts f JOIN scores s ON s.forecast_id = f.id
       WHERE f.horizon=? AND f.target_ts>=? AND f.model='coin' GROUP BY f.target_ts`).all(horizon, since)
       .filter((r) => keep(r) && r.dir_actual && r.dir_actual !== 'flat');
     const bn = base.length;
@@ -360,15 +364,23 @@ export class Engine {
         baseline: true,
       });
     }
-    return { horizon, window, scope, total: rows.length, simCount, all: rows.length, targets: bn, models: list };
+    // 版本分布：成绩好坏必须先分清"模型变强"还是"换了口径"，否则会把版本差异读成效果
+    const vers = this.db.prepare(`SELECT f.code_ver, COUNT(*) n, COUNT(DISTINCT f.target_ts) targets
+      FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon=? AND f.target_ts>=? GROUP BY f.code_ver ORDER BY n DESC`).all(horizon, since)
+      .map((v) => ({ ver: v.code_ver || 'legacy', n: v.n, targets: v.targets }));
+    return { horizon, window, scope, ver: want, codeVer: CODE_VER, vers,
+      total: rows.length, simCount, all: rows.length, targets: bn, models: list };
   }
 
-  series(horizon = '1d', window = 30, model = 'ens', { scope = 'live' } = {}) {
+  series(horizon = '1d', window = 30, model = 'ens', { scope = 'live', ver = 'all' } = {}) {
     const since = Date.now() - window * DAY;
-    const rows = this.db.prepare(`SELECT f.target_ts, f.pct_pred, f.lo, f.hi, f.dir_pred,
+    const want = ver === 'current' ? CODE_VER : ver;
+    const rows = this.db.prepare(`SELECT f.target_ts, f.pct_pred, f.lo, f.hi, f.dir_pred, f.code_ver,
       s.actual_pct, s.hit_dir, s.suspicious, f.sim, f.rerun FROM forecasts f JOIN scores s ON s.forecast_id=f.id
       WHERE f.horizon=? AND f.model=? AND f.target_ts>=? ORDER BY f.target_ts`).all(horizon, model, since);
-    const use = rows.filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim)));
+    const use = rows.filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
+      && (want === 'all' || !want || r.code_ver === want));
     let hit = 0; let dirN = 0;
     return use.map((r) => {
       if (r.hit_dir !== null) { dirN++; if (r.hit_dir) hit++; }

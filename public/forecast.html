@@ -180,6 +180,7 @@
         <option value="rerun">口径：赛前＋事后补算</option>
         <option value="all">口径：全部（含模拟）</option>
       </select>
+      <select id="fcVer" title="只算某一版代码算的预测；改逻辑前后不能直接比"></select>
       <span class="grow"></span>
       <button id="fcPredict" class="primary">立即预测</button>
       <button id="fcSettle">立即结算</button>
@@ -206,6 +207,7 @@
     <h2>方法成绩排行 <small id="rankNote"></small></h2>
     <p class="hint">按方向命中率排序，但请先看两列：<b>可判</b>＝它真正给出方向的次数（这才是分母），<b>弃权</b>＝没给方向的占比——弃权 90% 的方法，命中率只是"它愿意说话的那几次"。方括号里是 <b>95% 置信区间</b>：区间跨过 50% 就等于"还在瞎猜范围里"。<b>全押上涨 / 全押下跌</b>是零信息基线，任何方法赢不过它们就说明没有信息量。MAE＝幅度平均误差（越小越好）；Brier＝概率校准（0.25 ≈ 瞎猜）；区间覆盖＝实际落在 80% 区间里的比例（应接近 80%）。</p>
     <div id="rankTable" class="muted">加载中…</div>
+    <p class="hint mutedsm" id="rankVerNote" style="margin:6px 0 0"></p>
   </div>
 
   <!-- 飞书推送设置（常驻可见） -->

@@ -109,12 +109,13 @@ export function createRoutes(ctx) {
     if (p === '/api/fc/series') {
       const h = horizonOf(url.searchParams.get('horizon'));
       return json(res, e.series(h, windowOf(url.searchParams.get('window')), url.searchParams.get('model') || 'ens',
-        { scope: scopeOf(url.searchParams.get('scope')) }));
+        { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
     }
 
     if (p === '/api/fc/stats') {
       const h = horizonOf(url.searchParams.get('horizon'));
-      return json(res, e.stats(h, windowOf(url.searchParams.get('window')), { scope: scopeOf(url.searchParams.get('scope')) }));
+      return json(res, e.stats(h, windowOf(url.searchParams.get('window')),
+        { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
     }
 
     if (p === '/api/fc/detail') {

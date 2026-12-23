@@ -7,6 +7,7 @@
     "start": "node server.mjs",
     "test": "node forecast/test.mjs",
     "backtest": "node forecast/backtest.mjs 240",
+    "walkforward": "node tools/walkforward.mjs 1h 800",
     "smoke": "node tools/smoke.mjs"
   },
   "dependencies": {
