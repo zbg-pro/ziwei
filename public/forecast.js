@@ -5,51 +5,54 @@ const $ = (id) => document.getElementById(id);
 
 // ---------- 方法元数据（页面上"它在赌什么"的说明来源，与 models.mjs 对齐） ----------
 const METHODS = [
-  { id: 'naive0', name: '置零基线', cat: 'base', color: '#9c8f7c',
+  { id: 'naive0', name: '置零基线', cat: 'base', color: '#6b6b6b',
     how: '永远预测涨跌 0%，等于什么都不做。',
     read: '任何方法跑不赢它，就说明这套预测没有信息量。' },
-  { id: 'coin', name: '抛硬币基线', cat: 'base', color: '#b7a98f',
+  { id: 'coin', name: '抛硬币基线', cat: 'base', color: '#a3a3a3',
     how: '方向按时段哈希随机定，纯随机对照。',
     read: '赢它只是底线，不是本事。' },
-  { id: 'mom', name: '动量·追1日', cat: 'stat', color: '#c98a3a',
+  { id: 'mom', name: '动量·追1日', cat: 'stat', color: '#f97316',
     how: '赌今天延续昨天的方向，幅度取昨天的一半。',
     read: '检验"追涨杀跌"在 BTC 上灵不灵。' },
-  { id: 'mom5', name: '动量·5日均', cat: 'stat', color: '#d8a24a',
+  { id: 'mom5', name: '动量·5日均', cat: 'stat', color: '#b45309',
     how: '看最近 5 天平均涨跌，赌趋势继续。',
     read: '检验"趋势是否有惯性"。' },
-  { id: 'meanrev', name: '均值回归', cat: 'stat', color: '#6d8f3f',
+  { id: 'meanrev', name: '均值回归', cat: 'stat', color: '#16a34a',
     how: '价格离 20 日均线越远，越赌它往回拉。',
     read: '动量的天然对手，震荡市里可能更灵。' },
-  { id: 'logit', name: '逻辑回归', cat: 'stat', color: '#3b7bbf',
+  { id: 'logit', name: '逻辑回归', cat: 'stat', color: '#2563eb',
     how: '用动量、均线偏离、RSI、成交量等 10 个特征训练一个涨跌分类器，输出上涨概率。',
     read: '统计派主力，看它概率是否校准得比 0.5 强。' },
-  { id: 'ens', name: '统计组合', cat: 'stat', color: '#8b5e34',
+  { id: 'ens', name: '统计组合', cat: 'stat', color: '#475569',
     how: '把 逻辑回归 / 5日动量 / 均值回归 按"近期谁更准"加权合成。',
     read: '统计派的代表线。单模型不稳时的兜底。' },
-  { id: 'baseZhi', name: '时辰季节基线', cat: 'base', color: '#9a8fa8',
+  { id: 'baseZhi', name: '时辰季节基线', cat: 'base', color: '#94a3b8',
     how: '只统计"历史上同一个时辰（日线看同一个星期几）涨的比例"，不学任何别的东西；样本不足 12 个就弃权。',
     read: '零信息基线之二。任何模型赢不过它，就说明它学到的不如"这个钟点爱涨"这条常识。' },
-  { id: 'liuyao', name: '六爻·占财', cat: 'div', color: '#1f5f9e',
+  { id: 'liuyao', name: '六爻·占财', cat: 'div', color: '#0ea5e9',
     how: '以预测时刻起卦，用神取"妻财"（问价格），按旺衰空破给分。',
     read: '术数派。看它是否稳定地偏多或偏空。' },
-  { id: 'bazi', name: '八字·看财', cat: 'div', color: '#2f7d5a',
+  { id: 'bazi', name: '八字·看财', cat: 'div', color: '#db2777',
     how: '取目标时段四柱，判"财星能不能担"。',
     read: '术数派。四柱同党 vs 财星强弱定分。' },
-  { id: 'ziwei', name: '紫微·财帛宫', cat: 'div', color: '#8a4f9e',
+  { id: 'ziwei', name: '紫微·财帛宫', cat: 'div', color: '#7c3aed',
     how: '看该时段财帛宫的四化与庙陷。',
     read: '术数派。禄/权/科加分，忌/陷减分。' },
-  { id: 'cezi', name: '测字·天干', cat: 'div', color: '#0f7b8a',
+  { id: 'cezi', name: '测字·天干', cat: 'div', color: '#0d9488',
     how: '按日干取字、按宋系字形计笔画起卦。',
     read: '术数派。笔画起上下卦、和数定动爻。' },
 ];
 const BASELINES = [
-  { id: 'alwaysUp', name: '全押上涨', cat: 'base', color: '#8fa88a',
+  { id: 'alwaysUp', name: '全押上涨', cat: 'base', color: '#8f9e86',
     how: '每个时段都押涨，不做任何判断。', read: '零信息基线：赢不过它等于没本事。' },
-  { id: 'alwaysDown', name: '全押下跌', cat: 'base', color: '#b08a8a',
+  { id: 'alwaysDown', name: '全押下跌', cat: 'base', color: '#a98682',
     how: '每个时段都押跌，不做任何判断。', read: '零信息基线：赢不过它等于没本事。' },
 ];
 const M = Object.fromEntries([...METHODS, ...BASELINES].map((m) => [m.id, m]));
 const CAT_LABEL = { base: '基线', stat: '统计', div: '术数' };
+// 线型按类别固定：即使色弱/黑白打印，也能靠"虚线=基线、实线=统计、点线=术数"分辨
+const DASH = { base: '5 3', stat: '', div: '2 3' };
+const dashOf = (id) => DASH[(M[id] || {}).cat] || '';
 const ALL_IDS = METHODS.map((m) => m.id);
 
 const state = {
@@ -58,6 +61,7 @@ const state = {
   scope: 'live',                             // live=只看赛前预测（默认）；rerun=含补算；all=含模拟
   ver: 'all',                                // all=不分代码版本；other=只看某一版（防止拿旧口径给新代码记成绩）
   selected: ['ens', 'liuyao', 'bazi', 'ziwei', 'cezi'], // 主图/累计图默认对比这 5 条
+  rankTop: ['ens', 'logit', 'mom', 'meanrev', 'mom5'],  // 排行前 5（"只看前 5"按钮用）
   data: null,                                 // 当前周期的 series 缓存：{id -> [{ts,pred,actual,hit,cumHitRate}]}
   tz: (() => { try { return localStorage.getItem('fcTz') || 'local'; } catch { return 'local'; } })(), // 时间轴：local | utc
 };
@@ -99,6 +103,78 @@ function table(rows, head) {
     + '</tbody></table>';
 }
 
+
+// ---------- 口径提示（所有百分比都能悬停/点击看解释）----------
+const TIPS = {
+  dir: '方向＝它这一注押涨、押跌还是弃权。<b>弃权</b>表示这期它不表态（不进命中率分母）。',
+  predPct: '预测幅度＝它预计这根 K 线涨跌多少（%）。正负是方向，大小要和 ATR 一起看：太小就是“没什么可说”。',
+  pUp: '上涨概率＝模型给出的“这一期收涨”的概率。50% = 完全没观点；离 50% 越远＝它越有把握（但准不准要另说）。',
+  range80: '80% 区间＝它认为真实涨跌有八成概率落在这个范围内。真实值经常跑出去，就说明区间给窄了（看“区间覆盖%”）。',
+  dirN: '可判＝真正参与计分的次数，也就是命中率的分母。<b>n&lt;30 基本不用看</b>；要分辨 55% 与 50% 大约需要 380 个时段。',
+  abstain: '弃权率＝这期它没表态的比例。弃权越高，命中率只代表“它愿意说话的那几次”，和别人不可比。',
+  hitRate: '方向命中率＝给了方向的时段里猜对的比例，对÷（对＋错）。弃权和平盘不进分母。方括号是按样本量算的 95% 置信区间，<b>跨过 50% ＝ 还在瞎猜范围</b>。',
+  netPerBet: '扣成本/笔＝每笔下注扣掉 0.1% 往返手续费后的平均收益。<b>正数才赚钱</b>；命中率高但这里是负数很常见。',
+  netSum: '累计%＝这段时间按 1 单位本金一路累加的收益（% 本金）。0 以上才赚；样本少时曲线形状别当真。',
+  mae: 'MAE%＝预测幅度与真实涨跌的平均绝对误差（百分点），衡量“幅度猜得准不准”，与方向对错无关。',
+  brier: 'Brier＝概率预测的均方误差，越低越好。<b>0.25 相当于永远说 50%</b>，低于它才算概率有信息量。',
+  coverage: '区间覆盖%＝真实涨跌落进“80% 预测区间”的比例。理想约 80%；偏低＝区间太窄，偏高＝区间太宽没用。',
+  sampleTag: '样本＝可判次数所处的档位：偏少（&lt;30）时命中率会上下乱跳，别急着下结论。',
+  gate: '门槛＝|上涨概率−50%|，单位百分点。10pt＝只押概率≥60% 或≤40% 的时段。抬高门槛只是“少下注”，<b>不等于更准</b>。',
+  wfHit: '滚动回测命中率＝历史 K 线重放规则的命中率（步数＝重放出的下注次数）。它证明不了今天好用，且<b>不能和 live 成绩混看</b>。',
+  flat: '平盘＝|实际涨跌| 小于阈值，视为没有方向。判“平”不等于判对，只是不计分。',
+};
+
+// tp(key,label)：给表头/字段挂一个问号 + 提示
+function tp(key, label) {
+  const t = TIPS[key];
+  if (!t) return label;
+  return `<span data-tip="${esc(t)}">${label}<i class="qq">?</i></span>`;
+}
+
+// 全局只用一个浮层：悬停 150ms 出现，点击也能开（触屏），Esc 关闭
+(function tooltipEngine() {
+  const tip = document.createElement('div');
+  tip.className = 'tipg';
+  document.body.appendChild(tip);
+  let timer = null; let cur = null;
+  const place = (x, y) => {
+    const r = tip.getBoundingClientRect();
+    let left = x + 14; let top = y + 16;
+    if (left + r.width > innerWidth - 10) left = Math.max(10, x - r.width - 14);
+    if (top + r.height > innerHeight - 10) top = Math.max(10, y - r.height - 14);
+    tip.style.left = `${left}px`; tip.style.top = `${top}px`;
+  };
+  const show = (el, x, y) => {
+    tip.innerHTML = el.getAttribute('data-tip');
+    tip.style.display = 'block';
+    place(x, y);
+  };
+  const hide = () => { clearTimeout(timer); tip.style.display = 'none'; cur = null; };
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest && e.target.closest('[data-tip]');
+    if (!el || el === cur) return;
+    cur = el;
+    clearTimeout(timer);
+    timer = setTimeout(() => show(el, e.clientX, e.clientY), 150);
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!cur || tip.style.display !== 'block') return;
+    place(e.clientX, e.clientY);
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (e.target.closest && e.target.closest('[data-tip]')) hide();
+  });
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest && e.target.closest('[data-tip]');
+    if (!el) return;
+    if (cur === el && tip.style.display === 'block') { hide(); return; }
+    clearTimeout(timer); cur = el;
+    show(el, e.clientX || innerWidth / 2, e.clientY || 120);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+  window.addEventListener('scroll', hide, { passive: true });
+})();
+
 // ============================================================
 //  SVG 图表：全部手写，绝对像素坐标 = viewBox 坐标，方便悬停定位
 // ============================================================
@@ -125,12 +201,19 @@ function drawCombo(hostId, series, selected) {
   const y = (v) => padT + ((max - v) / range) * (H - padT - padB);
   const bw = Math.max(2, Math.min(16, (W - padL - padR) / n * 0.6));
 
-  // 网格 + y 轴
+  // 网格 + y 轴：刻度取 1/2/2.5/5×10^n 的整数步长，并强制把 0 标出来（盈亏分界，不能用 0.4% 这种刻度糊过去）
+  const rawStep = range / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 1e-6))));
+  const stepV = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= rawStep - 1e-9) || rawStep;
+  const marks = [];
+  for (let v = Math.ceil(min / stepV) * stepV; v <= max + 1e-9; v += stepV) marks.push(Math.round(v * 1000) / 1000);
+  if (!marks.includes(0)) marks.push(0);
+  marks.sort((a, b) => a - b);
   let grid = '';
-  for (let g = 0; g <= 4; g++) {
-    const v = max - (g / 4) * range;
-    grid += `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="#efe6d6" />`
-      + `<text x="${padL - 6}" y="${y(v) + 3}" font-size="10" fill="#9b9184" text-anchor="end">${v.toFixed(1)}%</text>`;
+  for (const v of marks) {
+    const zero = v === 0;
+    grid += `<line x1="${padL}" x2="${W - padR}" y1="${y(v)}" y2="${y(v)}" stroke="${zero ? '#8a7a5c' : '#efe6d6'}" ${zero ? 'stroke-width="1.2"' : ''} />`
+      + `<text x="${padL - 6}" y="${y(v) + 3}" font-size="10" fill="${zero ? '#6b5c47' : '#9b9184'}" text-anchor="end">${v > 0 ? '+' : ''}${fmt(v, stepV < 0.1 ? 2 : 1)}%</text>`;
   }
   // 实际柱
   let bars = '';
@@ -152,14 +235,14 @@ function drawCombo(hostId, series, selected) {
       else cur.push(`${x(i)},${y(p.pred)}`);
     });
     if (cur.length) segs.push(cur);
-    lines += segs.map((c) => `<polyline points="${c.join(' ')}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" />`).join('');
+    const da = dashOf(id) ? ` stroke-dasharray="${dashOf(id)}"` : '';
+    const sw = selected.length <= 3 ? 2.2 : 1.7;
+    lines += segs.map((c) => `<polyline points="${c.join(' ')}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linejoin="round"${da} />`).join('');
   }
   // x 轴标签
   const tickIdx = [0, Math.floor(n / 4), Math.floor(n / 2), Math.floor(3 * n / 4), n - 1].filter((v, i, a) => a.indexOf(v) === i);
   const xlab = tickIdx.map((i) => `<text x="${x(i)}" y="${H - 8}" font-size="10" fill="#9b9184" text-anchor="middle">${stampOf(pts[i])}</text>`).join('');
-  const zero = `<line x1="${padL}" x2="${W - padR}" y1="${y(0)}" y2="${y(0)}" stroke="#d9cfbe" />`;
-
-  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${grid}${zero}${bars}${lines}${xlab}</svg>`;
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${grid}${bars}${lines}${xlab}</svg>`;
   attachHover(host, pts, selected, series.actual, series);
 }
 
@@ -187,7 +270,9 @@ function drawCum(hostId, series, selected) {
       else cur.push(`${x(i)},${y(p.cumHitRate)}`);
     });
     if (cur.length) segs.push(cur);
-    lines += segs.map((c) => `<polyline points="${c.join(' ')}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" />`).join('');
+    const da2 = dashOf(id) ? ` stroke-dasharray="${dashOf(id)}"` : '';
+    const sw2 = selected.length <= 3 ? 2.4 : 1.7;
+    lines += segs.map((c) => `<polyline points="${c.join(' ')}" fill="none" stroke="${color}" stroke-width="${sw2}" stroke-linejoin="round"${da2} />`).join('');
   }
   const tickIdx = [0, Math.floor(n / 2), n - 1].filter((v, i, a) => a.indexOf(v) === i);
   const xlab = tickIdx.map((i) => `<text x="${x(i)}" y="${H - 8}" font-size="10" fill="#9b9184" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${stampOf(pts[i])}</text>`).join('');
@@ -253,13 +338,16 @@ function drawHeat(hostId, series, ids) {
       else if (p.hit === 0) color = '#c8463f';
       else if (p.actual !== null) color = '#cdbfa6'; // 平盘
       const cx = labelW + i * cellW;
-      svg += `<rect x="${cx + 0.5}" y="${cy + 3}" width="${Math.max(1, cellW - 1)}" height="${rowH - 6}" rx="1.5" fill="${color}"><title>${M[id].name} · ${stampOf(p.ts)} · ${p.hit === 1 ? '对' : p.hit === 0 ? '错' : '弃权/平盘/未结'}${p.pred !== null ? ` · 预测 ${signed(p.pred)}` : ''}${p.actual !== null ? ` · 实际 ${signed(p.actual)}` : ''}</title></rect>`;
+      const tipTxt = `${M[id].name} · ${stampOf(p.ts)}<br>方向：<b>${p.hit === 1 ? '猜对' : p.hit === 0 ? '猜错' : '弃权/平盘/未结'}</b>`
+        + (p.pred !== null ? `<br>预测 ${signed(p.pred)}` : '')
+        + (p.actual !== null ? `<br>实际 ${signed(p.actual)}` : '');
+      svg += `<rect x="${cx + 0.5}" y="${cy + 3}" width="${Math.max(1, cellW - 1)}" height="${rowH - 6}" rx="1.5" fill="${color}" data-tip="${esc(tipTxt)}"></rect>`;
     });
     // 右列命中率
     const dirN = arr.filter((p) => p && p.hit !== null).length;
     const hit = arr.filter((p) => p && p.hit === 1).length;
     const rate = dirN ? (hit / dirN * 100) : null;
-    svg += `<text x="${W - rightW + 10}" y="${cy + rowH / 2 + 4}" font-size="11" fill="${rate >= 50 ? '#2f7d32' : rate !== null ? '#a8201a' : '#9b9184'}" text-anchor="start">${rate === null ? '—' : rate.toFixed(0) + '%'}</text>`;
+    svg += `<text x="${W - rightW + 10}" y="${cy + rowH / 2 + 4}" font-size="11" fill="${rate >= 50 ? '#2f7d32' : rate !== null ? '#a8201a' : '#9b9184'}" text-anchor="start" data-tip="${esc(`${M[id].name}：这段区间方向命中率 ${rate === null ? '—' : rate.toFixed(1) + '%'}（分母＝给了方向的 ${dirN} 段，弃权/平盘不计）`)}">${rate === null ? '—' : rate.toFixed(0) + '%'}</text>`;
   });
   svg += `<text x="${labelW + plotW / 2}" y="${H - 6}" font-size="10" fill="#9b9184" text-anchor="middle">${stampOf(pts[0])} → ${stampOf(pts[pts.length - 1])}（共 ${pts.length} 段 · ${tzTag()}）</text>`;
   host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${svg}</svg>`;
@@ -350,13 +438,42 @@ function renderChips() {
   }));
 }
 
+
+// ---------- 图例：点一下隐藏/显示这条线（记到 localStorage） ----------
+function saveSel() { try { localStorage.setItem('fcSel', JSON.stringify(state.selected)); } catch {} }
+function legendMarkup(ids, extraHtml = '') {
+  return METHODS.map((m) => {
+    const on = ids.includes(m.id);
+    return `<span class="lg${on ? '' : ' off'}" data-id="${m.id}" data-tip="点击${on ? '隐藏' : '显示'}「${esc(m.name)}」这条线（只影响图表，不影响成绩单）">`
+      + `<i class="sw" style="background:${m.color};${dashOf(m.id) ? `background-image:repeating-linear-gradient(90deg,${m.color} 0 4px,transparent 4px 7px)` : ''}"></i>${m.name}</span>`;
+  }).join('') + extraHtml
+    + `<span class="lgops">`
+    + `<button data-op="all">全选</button><button data-op="none">全不选</button><button data-op="top5">只看前 5</button>`
+    + `</span>`;
+}
+function wireLegend(host) {
+  if (!host) return;
+  host.querySelectorAll('.lg[data-id]').forEach((el) => el.addEventListener('click', () => {
+    const id = el.dataset.id;
+    state.selected = state.selected.includes(id) ? state.selected.filter((x) => x !== id) : [...state.selected, id];
+    saveSel(); renderChips(); renderCharts();
+  }));
+  host.querySelectorAll('.lgops button').forEach((b) => b.addEventListener('click', () => {
+    const op = b.dataset.op;
+    if (op === 'all') state.selected = METHODS.map((m) => m.id);
+    else if (op === 'none') state.selected = [];
+    else state.selected = state.rankTop || state.selected;   // 前 5：用最近一次排行的前 5 名
+    saveSel(); renderChips(); renderCharts();
+  }));
+}
+
 function renderCharts() {
   if (!state.data) return;
   const s = state.data;
   // 芯片选择同时作用于三张图；没选时：主图/命中率只看组合，净值图默认摆出几条最常表态的对照
-  const sel = state.selected.length ? state.selected : ['ens'];
+  const sel = state.selected;
   const selCum = sel;
-  const selEq = state.selected.length ? state.selected : ['ens', 'logit', 'mom', 'meanrev', 'bazi'];
+  const selEq = sel;
   drawCombo('comboChart', s, sel);
   drawCum('cumChart', s, selCum);
   drawHeat('heatChart', s, ALL_IDS);
@@ -365,10 +482,17 @@ function renderCharts() {
   $('comboNote').textContent = `${s.timeline.length} 个时段 · ${scopeText}`;
   $('cumNote').textContent = `${selCum.length} 条方法 · ${scopeText} · 虚线为 50%`;
   const cl = $('cumLegend');
-  if (cl) cl.innerHTML = METHODS.filter((m) => selCum.includes(m.id)).map((m) => `<span><i style="background:${m.color}"></i>${m.name}</span>`).join('')
-    + `<span><i style="background:#c9b48d;height:0;border-top:2px dashed #c9b48d"></i>50% 抛硬币线</span>`;
-  $('comboLegend').innerHTML = `<span><i style="background:#2f7d32;height:9px;width:9px;border-radius:2px"></i>真实上涨（柱）</span><span><i style="background:#a8201a;height:9px;width:9px;border-radius:2px"></i>真实下跌（柱）</span>`
-    + METHODS.filter((m) => sel.includes(m.id)).map((m) => `<span><i style="background:${m.color}"></i>${m.name}（预测线）</span>`).join('');
+  if (cl) {
+    cl.innerHTML = legendMarkup(selCum, `<span class="lgstatic"><i class="sw" style="background:#c9b48d"></i>50% 抛硬币线</span>`);
+    wireLegend(cl);
+  }
+  const cml = $('comboLegend');
+  if (cml) {
+    cml.innerHTML = `<span class="lgstatic"><i class="sw" style="background:#2f7d32"></i>真实上涨（柱）</span>`
+      + `<span class="lgstatic"><i class="sw" style="background:#a8201a"></i>真实下跌（柱）</span>`
+      + legendMarkup(sel, `<span class="lgstatic" style="color:#9b9184">虚线=基线 · 实线=统计 · 点线=术数</span>`);
+    wireLegend(cml);
+  }
 }
 
 // 扣成本净值：每期押 1 单位本金，按该方法方向吃满涨跌，再扣往返成本
@@ -379,7 +503,7 @@ function drawEquity(hostId, series, selected) {
   const ids = selected.filter((id) => (series.byModel[id] || []).some((p) => p && p.bet !== null));
   if (!ids.length) {
     host.innerHTML = `<div class="muted">这段区间里没有"给出方向"的下注，净值画不出来（全都弃权了）。</div>`;
-    $('eqLegend').innerHTML = ''; $('eqFoot').textContent = '';
+    $('eqLegend').innerHTML = legendMarkup(state.selected); wireLegend($('eqLegend')); $('eqFoot').textContent = '';
     return;
   }
   let lo = 0; let hi = 0;
@@ -414,8 +538,9 @@ function drawEquity(hostId, series, selected) {
       else cur.push(`${x(i)},${y(p.equity)}`);
     });
     if (cur.length) segs.push(cur);
+    const da3 = dashOf(id) ? ` stroke-dasharray="${dashOf(id)}"` : '';
     lines += segs.map((c) => (c.length > 1
-      ? `<polyline points="${c.join(' ')}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" />`
+      ? `<polyline points="${c.join(' ')}" fill="none" stroke="${color}" stroke-width="${ids.length <= 3 ? 2.2 : 1.7}" stroke-linejoin="round"${da3} />`
       : `<circle cx="${c[0].split(',')[0]}" cy="${c[0].split(',')[1]}" r="1.2" fill="${color}" />`)).join('');
   }
   const tickIdx = [0, Math.floor(n / 2), n - 1].filter((v, i, a) => a.indexOf(v) === i);
@@ -424,8 +549,8 @@ function drawEquity(hostId, series, selected) {
   attachEquityHover(host, pts, ids, series, { padL, padR, W, H });
 
   // 图例 + 一句结论
-  $('eqLegend').innerHTML = ids.map((id) => `<span><i style="background:${(M[id] || {}).color || '#888'}"></i>${(M[id] || {}).name || id}</span>`).join('')
-    + `<span><i style="background:#8a7a5c;height:0;border-top:2px solid #8a7a5c"></i>0 线（不赚不亏）</span>`;
+  $('eqLegend').innerHTML = legendMarkup(ids, `<span class="lgstatic"><i class="sw" style="background:#8a7a5c"></i>0 线（不赚不亏）</span>`);
+  wireLegend($('eqLegend'));
   const last = (id) => {
     const arr = series.byModel[id] || [];
     for (let i = arr.length - 1; i >= 0; i--) if (arr[i] && arr[i].equity !== null && arr[i].equity !== undefined) return arr[i].equity;
@@ -548,7 +673,7 @@ function renderToday(st) {
         `<span class="note">${esc(m.how)}</span>`,
       ];
     });
-    $('todayTable').innerHTML = table(rowsHtml, ['方法', '类别', '方向', '预测幅度', '上涨概率', '80% 区间', '怎么赌']);
+    $('todayTable').innerHTML = table(rowsHtml, ['方法', '类别', tp('dir', '方向'), tp('predPct', '预测幅度'), tp('pUp', '上涨概率'), tp('range80', '80% 区间'), '怎么赌']);
   }
 
   // ---- 上期结算 ----
@@ -614,6 +739,7 @@ async function renderRank() {
         ? `当前代码版本 ${st.codeVer}，这个窗口的数据都属于这一版，可以放心比。`
         : `当前代码版本 ${st.codeVer}，但窗口里的 ${vers[0].n} 条都产生于加版本号之前（标为 legacy），口径可能不同；新版本的预测要等下一个整点结算后才出现。`;
   if (!list.length) { $('rankTable').innerHTML = '<div class="muted">该窗口/口径下没有已结算数据。切到「赛前＋事后补算」能看到更多历史。</div>'; return; }
+  state.rankTop = list.filter((m) => !m.baseline).slice(0, 5).map((m) => m.model);
   const flag = { '样本不足': '<span class="badge warn">样本不足</span>', '偏少': '<span class="badge">样本偏少</span>', '正常': '' };
   const rows = list.map((m, i) => {
     const meta = M[m.model] || { name: m.model, color: '#888', cat: 'stat' };
@@ -638,7 +764,7 @@ async function renderRank() {
       flag[m.sample] || '',
     ];
   });
-  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', '可判', '弃权', '方向命中 [95%CI]', '扣成本/笔', '累计%', 'MAE%', 'Brier', '区间覆盖', '样本']);
+  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('coverage', '区间覆盖'), tp('sampleTag', '样本')]);
 
   // 样本量提示：让"命中率 57% 但只测了 40 次"这件事在页面上自己说出来
   const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
@@ -670,7 +796,7 @@ function renderWalkforward(wf) {
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
     ];
   });
-  $('wfTable').innerHTML = table(rows, ['方法', '可判', '弃权', '命中%', 'MAE%', 'Brier', '覆盖%']);
+  $('wfTable').innerHTML = table(rows, ['方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('wfHit', '命中%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('coverage', '覆盖%')]);
   $('wfFoot').innerHTML = `区间 ${String(d.from).slice(0, 16).replace('T', ' ')} → ${String(d.to).slice(0, 16).replace('T', ' ')} · 代码版本 <b>${d.codeVer}</b> · 生成于 ${String(d.generatedAt).slice(0, 16).replace('T', ' ')}`
     + `<br>重新生成：<code>node tools/walkforward.mjs ${d.horizon} ${d.steps}</code>（默认只回放统计模型，加 <code>--divine</code> 连术数一起）`;
 }
@@ -694,7 +820,7 @@ async function renderGate() {
     ];
   });
   $('gateTable').innerHTML = d.models.length
-    ? table(rows, ['方法', ...gates.map((g) => (g === 0 ? '每期都押' : `门槛 ${Math.round(g * 100)}pt`))])
+    ? table(rows, ['方法', ...gates.map((g) => (g === 0 ? tp('gate', '每期都押') : tp('gate', `门槛 ${Math.round(g * 100)}pt`)))])
     : '<div class="muted">该口径下没有已结算、且给出过方向的预测。</div>';
 
   // 结论：只在"笔数 ≥ 30"的格子里挑每笔期望最高的；挑不到就明说样本不够
@@ -923,11 +1049,34 @@ if (/h=1h/.test(location.hash)) {
   [...document.querySelectorAll('.period-tabs [data-h]')].forEach((x) => x.classList.toggle('on', x.dataset.h === '1h'));
 }
 
+// 图例选择持久化：刷新/重开页面还是上次那几条线
+try {
+  const saved = JSON.parse(localStorage.getItem('fcSel') || 'null');
+  if (Array.isArray(saved) && saved.length && saved.every((id) => M[id])) state.selected = saved;
+} catch {}
+
 paintTzBtn();
 renderChips();
 renderMethodCards();
 buildWindowOptions();
 $('fcScope').value = state.scope;
+
+// 左侧菜单：滚动到哪个分区就高亮哪个
+(function sideSpy() {
+  const links = [...document.querySelectorAll('#sideNav a')];
+  if (!links.length) return;
+  const pairs = links.map((a) => [document.querySelector(a.getAttribute('href')), a]).filter(([el]) => el);
+  const io = new IntersectionObserver((entries) => {
+    entries.forEach((e) => {
+      if (!e.isIntersecting) return;
+      links.forEach((l) => l.classList.remove('on'));
+      const hit = pairs.find(([el]) => el === e.target);
+      if (hit) hit[1].classList.add('on');
+    });
+  }, { rootMargin: '-8% 0px -72% 0px', threshold: 0 });
+  pairs.forEach(([el]) => io.observe(el));
+  links[0].classList.add('on');
+})();
 
 loadAll().catch((e) => { $('leadLine').textContent = `加载失败：${e.message}`; });
 setInterval(() => { loadAll().catch(() => {}); }, 60e3);

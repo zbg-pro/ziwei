@@ -105,6 +105,20 @@
   .legend { font-size: 12px; color: var(--sub); margin-top: 6px; display: flex; flex-wrap: wrap; gap: 14px; }
   .legend span { display: inline-flex; align-items: center; gap: 5px; }
   .legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+
+  /* 图例：可点击开关 */
+  .legend { align-items: center; gap: 6px 10px; }
+  .legend .lg { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; padding: 2px 7px;
+    border-radius: 7px; border: 1px solid transparent; user-select: none; }
+  .legend .lg:hover { background: #f6f3ec; border-color: var(--line); }
+  .legend .lg.off { opacity: .42; }
+  .legend .lg.off i.sw { background: #cfc6b6 !important; background-image: none !important; }
+  .legend i.sw { width: 16px; height: 4px; border-radius: 2px; display: inline-block; }
+  .legend .lgstatic { display: inline-flex; align-items: center; gap: 5px; color: var(--sub); }
+  .legend .lgops { margin-left: auto; display: inline-flex; gap: 6px; }
+  .legend .lgops button { font-size: 11px; padding: 2px 9px; border: 1px solid var(--line); background: #fff;
+    border-radius: 6px; cursor: pointer; color: var(--sub); font-family: inherit; }
+  .legend .lgops button:hover { color: var(--accent); border-color: var(--accent); }
   .fc-tip { position: absolute; display: none; z-index: 5; pointer-events: none; background: #fffdf8; border: 1px solid #e6d8bd;
     border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.7; box-shadow: 0 2px 10px rgba(0,0,0,.08); white-space: nowrap; }
   .chart-host { position: relative; }
@@ -118,53 +132,109 @@
   .sec-nav a { font-size: 12px; color: var(--sub); text-decoration: none; border: 1px solid var(--line);
     background: #fff; border-radius: 999px; padding: 5px 12px; }
   .sec-nav a:hover { color: var(--accent); border-color: var(--accent); }
+
+  /* ===== 左侧菜单布局（2026-12-24）===== */
+  .wrap { max-width: 1420px; }
+  .shell { display: flex; gap: 22px; align-items: flex-start; }
+  .side { position: sticky; top: 14px; flex: 0 0 206px; background: var(--card); border: 1px solid var(--line);
+    border-radius: 14px; padding: 14px 12px; box-shadow: var(--shadow); max-height: calc(100vh - 28px); overflow: auto; }
+  .side .brand { font-size: 15px; font-weight: 700; letter-spacing: 1px; padding: 0 8px 10px; }
+  .side .brand small { display: block; font-weight: 400; font-size: 11px; color: var(--sub); letter-spacing: 0; margin-top: 4px; line-height: 1.5; }
+  .side .grp { font-size: 11px; color: #b3a89b; padding: 10px 8px 6px; letter-spacing: .5px; }
+  .side .period-tabs { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+  .side .period-tabs button { width: 100%; text-align: left; padding: 8px 10px; font-size: 13px; }
+  .side nav { display: flex; flex-direction: column; gap: 1px; }
+  .side nav a { display: flex; gap: 8px; align-items: center; padding: 7px 10px; border-radius: 8px;
+    text-decoration: none; color: var(--sub); font-size: 13px; }
+  .side nav a:hover { background: #f6f3ec; color: var(--ink); }
+  .side nav a.on { background: var(--accent); color: #fff; }
+  .side nav a .no { flex: 0 0 auto; width: 16px; text-align: center; opacity: .7; font-size: 12px; }
+  .side nav a.on .no { opacity: .9; }
+  .side .foot { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 7px; }
+  .side .foot a, .side .foot button { font-size: 12px; text-align: left; background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font-family: inherit; }
+  .main { flex: 1 1 auto; min-width: 0; }
+  .sec { scroll-margin-top: 14px; }
+  /* ===== 口径提示 & 词典 ===== */
+  [data-tip] { cursor: help; }
+  i.qq { font-style: normal; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 50%;
+    border: 1px solid #cfc2ab; color: #9b8f7e; font-size: 10px; margin-left: 4px; cursor: help; vertical-align: 1px; line-height: 1; }
+  i.qq:hover { border-color: var(--accent); color: var(--accent); }
+  th i.qq { vertical-align: 2px; }
+  .tipg { position: fixed; display: none; z-index: 999; max-width: 330px; background: #fffdf8; border: 1px solid #e6d8bd;
+    border-radius: 9px; padding: 9px 12px; font-size: 12px; line-height: 1.75; color: #3a332b; box-shadow: 0 6px 22px rgba(0,0,0,.12); }
+  .tipg b { color: var(--accent); }
+  table.gloss { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.gloss th, table.gloss td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  table.gloss th { color: var(--sub); font-weight: 500; font-size: 12px; background: #faf7f1; }
+  table.gloss td.k { font-weight: 600; width: 150px; white-space: nowrap; }
+  table.gloss td.w { color: var(--sub); }
+
+  @media (max-width: 980px) {
+    .shell { flex-direction: column; gap: 10px; }
+    .side { position: static; flex: none; width: 100%; max-height: none; }
+    .side .period-tabs { flex-direction: row; }
+    .side nav { flex-direction: row; flex-wrap: wrap; }
+    .side nav a { white-space: nowrap; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
+<div class="shell">
+  <aside class="side">
+    <div class="brand">BTC 预测台<small>12 种方法 · 定时预测 · 收线结算</small></div>
+    <div class="grp">周期</div>
+    <div class="period-tabs">
+      <button data-h="1d" class="on">日线 · 看每天</button>
+      <button data-h="1h">小时线 · 看每小时</button>
+    </div>
+    <div class="grp">看板</div>
+    <nav id="sideNav">
+      <a href="#s1"><span class="no">1</span>今天</a>
+      <a href="#s2"><span class="no">2</span>谁更靠谱</a>
+      <a href="#s3"><span class="no">3</span>能不能赚钱</a>
+      <a href="#s4"><span class="no">4</span>预测 vs 实际</a>
+      <a href="#s5"><span class="no">5</span>滚动回测</a>
+      <a href="#s6"><span class="no">6</span>系统在跑吗</a>
+      <a href="#s7"><span class="no">7</span>附录</a>
+      <a href="#gloss"><span class="no">?</span>口径词典</a>
+    </nav>
+    <div class="foot">
+      <button id="tzBtn" type="button" title="K 线按 UTC 切；这里只切换‘显示的钟点’用哪个时区">时间轴：本地</button>
+      <a href="/pro">专业版（大限·流年）</a>
+      <a href="/">← 回紫微台</a>
+    </div>
+  </aside>
+  <main class="main">
   <div class="dash-head">
     <h1>BTC 预测看板</h1>
     <span class="tag">多种方法 · 定时预测 · 收线结算 · 预测 vs 实际</span>
-    <span style="margin-left:auto;display:flex;gap:14px">
-      <a href="/pro" style="font-size:13px;color:var(--accent)">专业版（大限·流年）</a>
-      <a href="/" style="font-size:13px;color:var(--accent)">← 回紫微台</a>
-    </span>
   </div>
   <p class="lead" id="leadLine">每天 / 每小时，用 <b>12 种方法</b>（统计模型 + 术数）预测 BTC 下一根 K 线的涨跌；收线后用真实涨跌结算，日积月累回答一个问题：<b>哪套方法真的比瞎猜强</b>。</p>
 
-  <div class="period-tabs">
-    <button data-h="1d" class="on">日线 · 看每天</button>
-    <button data-h="1h">小时线 · 看每小时</button>
-    <button id="tzBtn" type="button" style="margin-left:auto" title="K 线按 UTC 切；这里只切换‘显示的钟点’用哪个时区">时间轴：本地</button>
-  </div>
-
-  <div class="sec-nav">
-    <a href="#s1">① 今天</a><a href="#s2">② 谁更靠谱</a><a href="#s3">③ 能不能赚钱</a>
-    <a href="#s4">④ 预测 vs 实际</a><a href="#s5">⑤ 滚动回测</a><a href="#s6">⑥ 系统在跑吗</a><a href="#s7">⑦ 附录</a>
-  </div>
 
   <!-- ============ ① 今天 ============ -->
   <div class="sec" id="s1"><span class="n">1</span><h2>今天：现在是什么判断，上一期错在哪</h2><small>先看结论，再看证据</small></div>
 
   <div class="kpis">
     <div class="kpi">
-      <div class="k">今日多空共识</div>
+      <div class="k">今日多空共识<i class="qq" data-tip="12 种方法里看涨/看跌各多少条，按方法条数算比例。<b>它不是加权概率</b>，只是“多少人举手”；基线方法（置零/全押）也算在分母里，所以更该看下面各方法自己的成绩。">?</i></div>
       <div class="v" id="kConsensus">—</div>
       <div class="s" id="kConsensusSub">等预测生成</div>
       <div class="consensus-bar" id="kConsBar"></div>
     </div>
     <div class="kpi">
-      <div class="k">当前 BTC 价格</div>
+      <div class="k">当前 BTC 价格<i class="qq" data-tip="取主源 binance 最新成交价；下面的涨跌是相对上一根已收线 K 线计算的（小时线看 1 小时，日线看 1 天）。">?</i></div>
       <div class="v sm" id="kPrice">—</div>
       <div class="s" id="kPriceSub">—</div>
     </div>
     <div class="kpi">
-      <div class="k">本期实际涨跌</div>
+      <div class="k">本期实际涨跌<i class="qq" data-tip="这段窗口（1h 或 1d）的 <b>收盘对收盘</b>涨跌幅，是唯一代表“真实答案”的数字。收线前显示“待结算”。">?</i></div>
       <div class="v" id="kActual">—</div>
       <div class="s" id="kActualSub">收线后结算</div>
     </div>
     <div class="kpi">
-      <div class="k">统计组合 · 累计命中</div>
+      <div class="k">统计组合 · 累计命中<i class="qq" data-tip="“统计组合”（ens）这条方法自己的<b>方向命中率</b>：它给过方向的时段里猜对的比例。低于 50% 就是不如抛硬币；样本 <30 时上下跳很正常。">?</i></div>
       <div class="v" id="kHit">—</div>
       <div class="s" id="kHitSub">方向命中率（>50% 才算有本事）</div>
     </div>
@@ -331,10 +401,41 @@
     </div>
   </div>
 
+  <!-- ============ 口径词典 ============ -->
+  <div class="sec" id="gloss"><span class="n">?</span><h2>口径词典：页面上每个百分比是什么意思</h2><small>想不起某个数字时来这查</small></div>
+
+  <div class="card">
+    <h2>全部百分比口径 <small>按页面出现顺序</small></h2>
+    <p class="hint">这张表是页面上所有百分比的<b>唯一定义来源</b>；正文里的问号提示和这里说的是同一套话。表格里的数字本身也都能点（触屏）或悬停看提示。</p>
+    <table class="gloss">
+      <thead><tr><th>名称</th><th>口径（怎么算的）</th><th>怎么看 / 坑在哪</th></tr></thead>
+      <tbody>
+        <tr><td class="k">方向命中率</td><td>给了方向的时段里，方向猜对的比例 = 对 ÷（对＋错）</td><td class="w">弃权、平盘<b>不进分母</b>；所以弃权高的方法，命中率只代表“它愿意说话的那几次”。低于 50% = 不如抛硬币。</td></tr>
+        <tr><td class="k">可判（n）</td><td>真正参与计分的次数</td><td class="w">这就是命中率的分母。n &lt; 30 基本不用看；要在 95% 置信下分辨 55% 与 50%，大约需要 <b>380</b> 个时段。</td></tr>
+        <tr><td class="k">弃权率</td><td>一次都没表态的时段 ÷ 全部时段</td><td class="w">弃权越多，越可能只是“挑容易的题答”。它和命中率必须一起看，否则分母不可比。</td></tr>
+        <tr><td class="k">95% 置信区间 [a, b]</td><td>按当前样本量，真实命中率可能落在的区间</td><td class="w">区间<b>跨过 50%</b> 就等于“还在瞎猜范围内”。样本越少区间越宽，这是数学现实，不是数据出错。</td></tr>
+        <tr><td class="k">扣成本/笔</td><td>每笔下注扣掉 0.1% 往返手续费后的平均收益</td><td class="w"><b>正数</b>才叫赚钱。命中率 60% 但每笔是负的很常见——赢时赚得少、输时亏得多。</td></tr>
+        <tr><td class="k">累计%</td><td>该方法从窗口起点的累计收益（% 本金）</td><td class="w">0 以上才赚。样本少时曲线形状别当真，它只说明这段时间的账。</td></tr>
+        <tr><td class="k">MAE%</td><td>预测幅度与真实涨跌的平均绝对误差（百分点）</td><td class="w">衡量“涨跌幅度猜得准不准”，与方向对不对无关。越小越好；和 ATR 比才有意义。</td></tr>
+        <tr><td class="k">Brier</td><td>概率预测的均方误差，(p − 实际)² 的平均</td><td class="w">越低越好，<b>0.25 = 永远说 50%</b>。只有明显低于 0.25 才说明概率有信息量。</td></tr>
+        <tr><td class="k">区间覆盖%</td><td>真实涨跌落在“80% 预测区间”内的比例</td><td class="w">理想约 80%。明显偏低＝区间太窄（过度自信），明显偏高＝区间太宽（没信息）。</td></tr>
+        <tr><td class="k">门槛（pt）</td><td>|上涨概率 − 50%|，单位是百分点。10pt = 只押概率 ≥60% 或 ≤40% 的时段</td><td class="w">抬高门槛只是“少下注”，<b>不等于更准</b>。要看的信号是“笔数还够、每笔期望由负转正”。</td></tr>
+        <tr><td class="k">实际涨跌 vs 预测幅度</td><td>该窗口收盘对收盘的涨跌（%） vs 方法预测的涨跌（%）</td><td class="w">柱子＝实际，细线＝预测。正负是方向，绝对差是误差；置零基线恒为 0%，它不是实际。</td></tr>
+        <tr><td class="k">ATR%</td><td>过去若干根 K 线的平均真实波幅</td><td class="w">它是“尺子”：0.5% 的预测相对 1.7% 的 ATR 属于小注；判断预测大小要先看它。</td></tr>
+        <tr><td class="k">平盘</td><td>|实际涨跌| 小于阈值，视为没有方向</td><td class="w">判“平”不等于判对，只是不进分母。整列灰白的热力图列 = 该时段没有预测（多为停机）。</td></tr>
+        <tr><td class="k">覆盖% / 逐时段覆盖条</td><td>近 24 小时（或 14 天）里，准时赛前预测的时段占比</td><td class="w">绿色＝赛前就落库、黄色＝收盘后补算、红色＝无记录。这是<b>健康度</b>，不是成绩；连续红格＝服务停过。</td></tr>
+        <tr><td class="k">赛前 / 补算 / 模拟</td><td>按“落库时刻”判定：窗口开始前落库＝赛前；窗口收盘后＝补算；回填/回测＝模拟</td><td class="w">只有<b>赛前</b>能当成绩。补算用来补图、模拟用来试规则，混在一起比就是作弊。</td></tr>
+        <tr><td class="k">滚动回测命中率（步数）</td><td>拿历史 K 线把规则重放一遍，每步只用当时能看到的数据；步数＝重放出的下注次数</td><td class="w">它证明不了今天好用，只能提前看“规则有没有信号”。和 live 成绩<b>不能混看</b>。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
   <div class="note" style="margin-top:6px;line-height:1.9">
     口径：UTC 日线 / 小时线，close-to-close。日线每日 UTC 01:00 预测当天、00:10 结算前一天；小时线每小时 :05 预测下一整点、:05 结算上一小时。
     预测生成即冻结（带哈希）。本页是统计实验，<b>不构成任何投资建议</b>。
   </div>
+  </main>
+</div>
 </div>
 <script src="/forecast.js"></script>
 </body>
