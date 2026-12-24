@@ -49,6 +49,7 @@ export class Engine {
     // 市场快照抓取函数做成可替换的：单测里塞一个假快照，绝不联网。
     this.marketFetch = fetchMarketSnap;
     this.mktCache = null;
+    this.mktSeriesCache = null;   // 市场结构历史（给逻辑回归当特征用），10 分钟刷新一次
   }
 
   // ---------- 数据 ----------
@@ -151,7 +152,17 @@ export class Engine {
     const residQ = this.residQuantiles(horizon, targetTs);
     // 市场线（B1）：拿不到就返回 null，predictAll 里就不出这一条，不插废票
     const market = await this.marketContext(horizon, targetTs);
-    const preds = predictAll(rows, { interval: horizon, weights, targetTs, residQ, market });
+    // 市场结构历史（B2）：默认【不开】。
+    // 理由：2026-12-24 用 330 个历史时段做 A/B（tools/market-features.mjs），
+    // 命中率只差 +0.4pt、Brier 一模一样（0.2592），330 个时段里只有 18 个方向不同——
+    // 这点差异全在噪声里，不能据此说"加了三个市场特征更准"。
+    // 代码留着、工具留着，等样本攒够（或换更好的特征形式）再开，用 setting 一键切换：
+    //   curl -X POST /api/fc/settings -d '{"key":"mktFeatures","value":"1"}'
+    const useMktFeat = (q.getSetting(this.db, 'mktFeatures', '0') === '1') || process.env.FC_MKT_FEATURES === '1';
+    const preds = predictAll(rows, {
+      interval: horizon, weights, targetTs, residQ, market,
+      mktSeries: useMktFeat ? this.marketSeries() : null,
+    });
     const made = preds.filter((p) => q.saveForecast(this.db, {
       horizon, targetTs, model: p.model, symbol: 'BTC',
       pctPred: p.pctPred, pUp: p.pUp, dirPred: p.dirPred,
@@ -187,6 +198,16 @@ export class Engine {
     }
     if (!snap.ok) return null;
     return { snap, hist: q.recentMarketSnaps(this.db, targetTs, 48) };
+  }
+
+  // 市场结构历史（按 ts 升序）。逻辑回归要用它算"资金费率/多空比在最近 48 小时里偏不偏高"。
+  // 一次查 600 条（约 25 天），缓存 10 分钟——每小时的预测没必要重新扫库。
+  marketSeries() {
+    const now = Date.now();
+    if (this.mktSeriesCache && now - this.mktSeriesCache.at < 10 * 60e3) return this.mktSeriesCache.rows;
+    const rows = this.db.prepare(`SELECT ts, funding, lsr, oi FROM market_snap ORDER BY ts DESC LIMIT 600`).all().reverse();
+    this.mktSeriesCache = { at: now, rows };
+    return rows;
   }
 
   // 各模型历史 |预测−实际| 的 80 分位，作为 80% 区间的半宽。

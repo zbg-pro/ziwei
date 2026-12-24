@@ -83,8 +83,50 @@ function rsi(rows, n = 14) {
 
 const ret = (rows, i, k) => (i - k < 0 ? 0 : (rows[i].close / rows[i - k].close - 1) * 100);
 
+// 市场结构特征（B2）：资金费率 z、多空比 z、持仓量 6h 变化。
+// 为什么用 z 而不是原值：资金费率常年贴着 0.01%，原值的绝对大小没有可比性；
+// 而"相对最近 48 小时是偏多还是偏空"才是可解释的信号。
+// series 是按 ts 升序的 [{ts, funding, lsr, oi}]（来自 market_snap）。
+const MKT_WIN = 48;
+const MKT_MIN = 12;   // 至少要 12 个点才谈得上"相对高低"
+
+function idxLe(series, ts) {
+  let lo = 0; let hi = series.length - 1; let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (series[mid].ts <= ts) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans;
+}
+
+function zAt(series, idx, key) {
+  const lo = Math.max(0, idx - MKT_WIN + 1);
+  const arr = [];
+  for (let k = lo; k <= idx; k++) if (Number.isFinite(series[k][key])) arr.push(series[k][key]);
+  if (arr.length < MKT_MIN) return null;
+  const m = mean(arr);
+  const sdv = sd(arr) || 1e-9;
+  return (series[idx][key] - m) / sdv;
+}
+
+// 没有市场历史时一律给 0（= 该特征的均值），这样"带市场特征"和"不带"用的是同一个特征表，
+// 只是那三列恒为 0，逻辑回归学不到东西——所以覆盖率不够时上层会直接不启用，而不是给 0 硬凑。
+export function marketFeaturesAt(series, ts) {
+  const out = { fundZ: 0, lsrZ: 0, oiChg: 0, has: false };
+  if (!series || !series.length) return out;
+  const idx = idxLe(series, ts);
+  if (idx < 0) return out;
+  const fz = zAt(series, idx, 'funding');
+  const lz = zAt(series, idx, 'lsr');
+  const cur = series[idx].oi;
+  const back = idx - 6 >= 0 ? series[idx - 6].oi : null;
+  const chg = Number.isFinite(cur) && Number.isFinite(back) && back > 0 ? ((cur / back) - 1) * 100 : null;
+  if (fz === null || lz === null || chg === null) return out;
+  return { fundZ: clamp(fz, -3, 3), lsrZ: clamp(lz, -3, 3), oiChg: clamp(chg, -10, 10), has: true };
+}
+
 // 特征只用到第 i 根（含）及之前的数据，绝不看后面
-export function featuresAt(rows, i, interval) {
+export function featuresAt(rows, i, interval, mkt = null) {
   const atr = atrPct(rows.slice(0, i + 1)) || 0.1;
   const t = rows[i];
   const vols = rows.slice(Math.max(0, i - 19), i + 1).map((r) => r.volume);
@@ -103,26 +145,30 @@ export function featuresAt(rows, i, interval) {
     volz: (t.volume - vmean) / vsd,
     cyc_sin: Math.sin(2 * Math.PI * phase),
     cyc_cos: Math.cos(2 * Math.PI * phase),
+    ...(mkt ? (() => { const mf = marketFeaturesAt(mkt, t.ts); delete mf.has; return mf; })() : {}),
   };
 }
 
 export const FEATURES = ['r1', 'r3', 'r7', 'r14', 'ma20dev', 'rsi14', 'range_atr', 'volz', 'cyc_sin', 'cyc_cos'];
+export const MARKET_FEATURES = ['fundZ', 'lsrZ', 'oiChg'];
 // 人话名：消融表和页面上直接用，免得对着一堆英文缩写猜
 export const FEATURE_LABELS = {
   r1: '1根涨跌', r3: '3根涨跌', r7: '7根涨跌', r14: '14根涨跌', ma20dev: '20均线偏离',
   rsi14: 'RSI14', range_atr: '当根振幅', volz: '成交量 Z 值', cyc_sin: '时辰 sin', cyc_cos: '时辰 cos',
+  fundZ: '资金费率 Z（多头拥挤度）', lsrZ: '散户多空比 Z', oiChg: '持仓量 6h 变化%',
 };
 const FEATURE_KEYS = FEATURES;
 const sigmoid = (z) => 1 / (1 + Math.exp(-z));
 
 // 逻辑回归：纯 JS SGD，L2 正则。样本不足 60 条时返回 null（上层会输出 p=0.5）
 // drop：消融实验用——去掉若干特征重训，其余流程完全不变
-export function trainLogit(rows, interval, { drop = [] } = {}) {
-  const keys = FEATURE_KEYS.filter((k) => !drop.includes(k));
+export function trainLogit(rows, interval, { drop = [], mkt = null } = {}) {
+  const base = mkt ? [...FEATURE_KEYS, ...MARKET_FEATURES] : FEATURE_KEYS;
+  const keys = base.filter((k) => !drop.includes(k));
   const samples = [];
   const start = 21;
   for (let i = start; i < rows.length - 1; i++) {
-    const x = featuresAt(rows, i, interval);
+    const x = featuresAt(rows, i, interval, mkt);
     const y = rows[i + 1].close > rows[i].close ? 1 : 0;
     samples.push({ x, y });
   }
@@ -143,7 +189,7 @@ export function trainLogit(rows, interval, { drop = [] } = {}) {
   const lr = 0.05;
   const l2 = 0.01;
   for (let ep = 0; ep < 200; ep++) {
-    const gw = FEATURE_KEYS.map(() => 0);
+    const gw = keys.map(() => 0);
     let gb = 0;
     for (let j = 0; j < xs.length; j++) {
       const p = sigmoid(xs[j].reduce((acc, v, k) => acc + v * w[k], b));
@@ -157,10 +203,10 @@ export function trainLogit(rows, interval, { drop = [] } = {}) {
   return { w, b, mu, s, keys };
 }
 
-function logitPredict(model, rows, interval) {
+function logitPredict(model, rows, interval, mkt = null) {
   if (!model) return 0.5;
   const i = rows.length - 1;
-  const f = featuresAt(rows, i, interval);
+  const f = featuresAt(rows, i, interval, mkt);
   const keys = model.keys || FEATURE_KEYS;
   const x = keys.map((k) => (f[k] - model.mu[k]) / model.s[k]);
   return sigmoid(x.reduce((acc, v, k) => acc + v * model.w[k], model.b));
@@ -197,14 +243,24 @@ function seasonalBase(rows, i, interval) {
 // residQ：各模型历史残差（|预测−实际|）的 80 分位，单位 %，由调用方按"只看本期之前"算好传进来。
 // 为什么不在模型里算：模型是纯函数，不该碰库；而区间宽度必须用"这个模型自己过去的偏差"，
 // 否则 ATR 一放大区间就虚宽，ATR 一缩小覆盖率就掉——之前固定的 0.75×ATR 实测覆盖只有 62~83%。
-export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null, logitDrop = [], residQ = null, market = null } = {}) {
+// mktSeries：按 ts 升序的市场结构历史（market_snap）。给了才给逻辑回归加三列市场特征，
+// 且覆盖不足时（最近 180 个训练样本里 <60% 有市场数据）自动退回十条纯 K 线特征——
+// 硬给 0 会把"没有数据"伪装成"特征等于均值"，学出来的是噪声。
+export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null, logitDrop = [], residQ = null, market = null, mktSeries = null } = {}) {
   const atr = atrPct(rows) || 0.1;
   const i = rows.length - 1;
   const r1 = ret(rows, i, 1);
   const r5 = mean([1, 2, 3, 4, 5].map((k) => ret(rows, i, k)));
   const z = clamp(((rows[i].close / ma(rows, 20) - 1) * 100) / atr, -3, 3);
-  const logitModel = trainLogit(rows, interval, { drop: logitDrop });
-  const logitP = logitPredict(logitModel, rows, interval);
+  // 覆盖率检查：训练窗口内有多少根 K 线真有市场数据
+  let mktUse = null;
+  if (mktSeries && mktSeries.length) {
+    const win = rows.slice(-180);
+    const cov = win.filter((r) => marketFeaturesAt(mktSeries, r.ts).has).length / Math.max(1, win.length);
+    if (cov >= 0.6) mktUse = mktSeries;
+  }
+  const logitModel = trainLogit(rows, interval, { drop: logitDrop, mkt: mktUse });
+  const logitP = logitPredict(logitModel, rows, interval, mktUse);
 
   const pMom = clamp(0.5 + r1 / (4 * atr), 0.35, 0.65);
   const pMom5 = clamp(0.5 + r5 / (4 * atr), 0.35, 0.65);
@@ -220,7 +276,7 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
     mom5: { pct: clamp(0.3 * r5, -8, 8), p: pMom5, dir: dirOf(clamp(0.3 * r5, -8, 8)) },
     meanrev: { pct: clamp(-0.5 * z * atr, -8, 8), p: pRev, dir: dirOf(clamp(-0.5 * z * atr, -8, 8)) },
     // 概率统一夹在 [0.35,0.65]：七条线同一把尺子，否则 logit 偶尔喊到 0.85 会把 ens 带跑
-    logit: { p: clamp(logitP, 0.35, 0.65), pct: clamp((clamp(logitP, 0.35, 0.65) - 0.5) * 2 * atr, -8, 8), cold: logitP === 0.5 },
+    logit: { p: clamp(logitP, 0.35, 0.65), pct: clamp((clamp(logitP, 0.35, 0.65) - 0.5) * 2 * atr, -8, 8), cold: logitP === 0.5, mktFeat: !!mktUse },
   };
   raw.logit.dir = dirOf(raw.logit.pct);
 
@@ -299,7 +355,7 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
             ? { atr: round(atr), ...v.marketDetail }
           : v.seasonal
             ? { atr: round(atr), ...v.seasonal, cold: v.cold || false }
-            : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false }),
+            : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false, ...(v.mktFeat ? { mktFeat: true } : {}) }),
         ...(hasPct ? { half: round(half), halfFrom: q === null ? 'atr' : 'resid' } : {}),
       },
     };

@@ -77,10 +77,16 @@ const add = (name, status, evidence, where, how) => rows.push({ name, status, ev
 {
   const st = await get('/api/fc/stats?horizon=1h&window=90');
   const withNet = (st?.models || []).filter((m) => Number.isFinite(m.netPerBet));
+  // B3 之后不只看"每笔期望"，还要有：三档成本、回撤、连亏、盈亏比 —— 否则"能赚钱"这句话站不住
+  const withSweep = (st?.models || []).filter((m) => Array.isArray(m.costSweep) && Number.isFinite(m.netSum02));
+  const realPos = (st?.models || []).filter((m) => m.tier !== 'baseline' && Number.isFinite(m.netSum02) && m.netSum02 > 0 && (m.bets || 0) >= 30);
   add('扣成本净值',
-    withNet.length ? '✅' : '❌',
-    withNet.length ? `${withNet.length} 条有每笔净值 · 最好 ${[...withNet].sort((a, b) => b.netPerBet - a.netPerBet)[0].netPerBet}%/笔` : '没有可下注样本（或都是平盘）',
-    '② 排行表「扣成本/笔」「累计%」+ ③ 净值曲线',
+    withNet.length ? (withSweep.length ? '✅' : '🟡') : '❌',
+    withNet.length
+      ? `${withNet.length} 条有每笔净值 · 最好 ${[...withNet].sort((a, b) => b.netPerBet - a.netPerBet)[0].netPerBet}%/笔`
+        + ` · 三档成本敏感性 ${withSweep.length} 条有 · 真实 0.2% 下"正经方法且≥30 笔"为正的 ${realPos.length} 条`
+      : '没有可下注样本（或都是平盘）',
+    '② 排行表「扣成本/笔」「累计%」+ ③ 净值曲线 + 纸面账本（回撤/连亏/盈亏比/三档成本）',
     'curl "$FC_BASE/api/fc/stats?horizon=1h&window=90"');
 }
 
@@ -106,6 +112,22 @@ const add = (name, status, evidence, where, how) => rows.push({ name, status, ev
     ab ? `${rowsN} 个特征逐个试过 · 基准命中 ${ab.baseline?.hitRate}% · 有贡献 ${useful.length ? useful.join('、') : '无'} · 帮倒忙 ${worst.length ? worst.join('、') : '无'}${ab.codeVer && ab.codeVer.includes('dirty') ? '（旧版本产物，建议重跑）' : ''}` : '没有 data/ablation.json',
     '⑤ 特征消融',
     'node tools/feature-ablation.mjs 1h 400');
+}
+
+// 9) 市场特征（B2）：资金费率 Z / 多空比 Z / 持仓量 6h 有没有提升逻辑回归
+//    结论必须靠"样本外滚动重放 A/B"，不能靠"我觉得这三个量有道理"。
+{
+  const st = await get('/api/fc/health');
+  const mk = st?.market || {};
+  const ageH = mk.ageMin === null || mk.ageMin === undefined ? null : Math.round(mk.ageMin / 6) / 10;
+  add('市场特征 A/B（B2）',
+    mk.present ? '🟡' : '❌',
+    mk.present
+      ? `最新快照 ${ageH === null ? '—' : ageH + ' 小时前'} · 代码已实现但【默认关闭】（fc 设置项 mktFeatures=1 可开）· `
+        + `A/B 实测（330 时段）：命中率 +0.4pt、Brier 0.2592→0.2592、仅 18/330 方向不同 → 判定无增益，等样本更长再开`
+      : '还没有市场快照，先 node tools/backfill-market.mjs 500',
+    '（无前端入口，属后台特征）',
+    'node tools/market-features.mjs 500');
 }
 
 // 8) 配对检验（加分项，不在主流 7 要素里，但比各算各的 CI 灵敏）

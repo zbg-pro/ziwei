@@ -563,7 +563,51 @@ function renderLedger() {
   host.innerHTML = table(rows, ['方法', '下注笔数', '累计@0.1%', '累计@0.2%', '累计@0.3%', '最大回撤', '最长连亏', '盈亏比', '扣费后胜率']);
   const pos = list.filter((m) => m.netSum !== null && m.netSum > 0).length;
   const posReal = list.filter((m) => m.netSum02 !== null && m.netSum02 !== undefined && m.netSum02 > 0).length;
-  $('ldgNote').textContent = `${list.length} 条方法有下注 · 扣 0.1% 后 ${pos} 条为正，扣真实 0.2% 后 ${posReal} 条为正`;
+  $('ldgNote').textContent = `${list.length} 条有下注（含抛硬币等对照） · 扣 0.1% 后 ${pos} 条为正，扣真实 0.2% 后 ${posReal} 条为正`;
+
+  // 一句话结论：全部由当前数据算出来；数据不够就直说不够，不硬编一句好听的话。
+  // "正经方法"＝baseline 之外（抛硬币/全押涨跌/naive 这些不含信息量，不能算本事）。
+  const nm = (m) => (M[m] || {}).name || m;
+  const real = list.filter((m) => m.tier !== 'baseline' && m.netSum02 !== null && m.netSum02 !== undefined);
+  const up = real.filter((m) => m.netSum02 > 0).sort((a, b) => b.netSum02 - a.netSum02);
+  const big = up.filter((m) => (m.bets || 0) >= 30);      // 30 笔以下的正收益基本是噪声
+  const byNet = [...real].sort((a, b) => b.netSum02 - a.netSum02);
+  const best = byNet[0];
+  const worst = byNet[byNet.length - 1];
+  const coin = list.find((m) => m.model === 'coin');
+  const up0 = list.find((m) => m.model === 'alwaysUp');
+  const nMax = real.reduce((a, m) => Math.max(a, m.bets || 0), 0);
+  const parts = [];
+  if (!real.length || nMax === 0) {
+    parts.push('这个窗口里正经方法一笔都没下注，账本暂时算不出结论。');
+  } else if (big.length) {
+    parts.push(`真实成本 0.2% 下，<b>${big.length} 条</b>方法扣费后仍为正：${big.slice(0, 3).map((m) => `${nm(m.model)} ${m.netSum02 > 0 ? '+' : ''}${fmt(m.netSum02, 1)}%（${m.bets} 笔）`).join('、')}。`);
+  } else if (up.length) {
+    // 有正的，但每一条都笔数太少 → 只能说"看着像赚，其实是运气"
+    parts.push(`真实成本 0.2% 下，${real.length} 条正经方法里只有 ${up.length} 条勉强为正：`
+      + `${up.slice(0, 2).map((m) => `${nm(m.model)} +${fmt(m.netSum02, 2)}%（${m.bets} 笔）`).join('、')}，`
+      + (real.length > up.length
+        ? `笔数这么少属于运气；其余 <b>${real.length - up.length} 条</b>扣费后都是亏的（最差 ${nm(worst.model)} ${fmt(worst.netSum02, 1)}%）。`
+        : '笔数这么少属于运气。'));
+  } else {
+    parts.push(`真实成本 0.2% 下，<b>${real.length} 条正经方法全部为负</b>（最好的 ${nm(best.model)} 也亏 ${fmt(best.netSum02, 1)}%，${best.bets} 笔）。`);
+  }
+  if (up.length && !big.length) {
+    parts.push('也就是说：<b>目前没有任何一条方法证明自己能在真实手续费后赚钱</b>。');
+  }
+  if (best && best.maxDD !== null && best.maxDD !== undefined && (best.bets || 0) >= 30) {
+    parts.push(`成绩最好的 ${nm(best.model)} 中途最大回撤 <b>−${fmt(best.maxDD, 1)}%</b>、最长连亏 <b>${best.streakLoss ?? '—'} 笔</b>——这个波动不是普通人扛得住的。`);
+  }
+  if (coin && coin.netSum02 !== null && coin.netSum02 !== undefined) {
+    parts.push(`对照：什么都不懂的"抛硬币"${coin.netSum02 > 0 ? '+' : ''}${fmt(coin.netSum02, 1)}%（${coin.bets} 笔），${coin.netSum02 > 0 ? '说明这段时间的行情本身就容易蒙对，任何方法都没跑赢它就不算有本事' : '它也没赚到钱，说明这段时间不好做'}。`);
+  }
+  if (up0 && up0.netSum02 !== null && up0.netSum02 !== undefined && up0.netSum02 > 0) {
+    parts.push(`"全押上涨"${up0.netSum02 > 0 ? '+' : ''}${fmt(up0.netSum02, 1)}%：这段时间行情趋势向上，但它是零信息策略，不能当能力。`);
+  }
+  parts.push(nMax < 380
+    ? `样本最多只有 ${nMax} 笔下注（分辨 55% vs 50% 约需 380 个时段），所以上面这些数字<b>只能当"现在长什么样"，不能当"将来会怎样"</b>。`
+    : `样本已达 ${nMax} 笔，可以开始当真的量级。`);
+  $('ldgHeadline').innerHTML = parts.join(' ');
 }
 
 // 扣成本净值：每期押 1 单位本金，按该方法方向吃满涨跌，再扣往返成本
