@@ -73,6 +73,7 @@ const state = {
   tz: (() => { try { return localStorage.getItem('fcTz') || 'local'; } catch { return 'local'; } })(), // 时间轴：local | utc
   cost: 0.1,                                  // 往返成本口径（%）：0.1 乐观 / 0.2 真实 taker / 0.3 含滑点
   stats: null,                                // 最近一次排行接口的原始返回（纸面账本要用里面的回撤/连亏）
+  verdict: null,                              // 当前展示的结论（复制/导出 PNG 用）
 };
 
 // ---------- 小工具 ----------
@@ -1495,14 +1496,135 @@ function vdEvidenceHtml(v) {
   return rows.join('');
 }
 
+// C3：结论卡一键复制（纯文本）与导出本期 PNG（canvas 离屏绘制，不依赖外部库）
+function verdictPlainText(v) {
+  if (!v) return '';
+  const badge = VD_LABEL[v.state] || v.state;
+  const horizonLabel = state.horizon === '1h' ? '小时线' : '日线';
+  const when = v.targetTs ? `${horizonLabel} ${stampFull(v.targetTs)} UTC` : '';
+  const out = [`BTC 预测台 · 本期结论（${badge}）`, v.title || '', when, ''];
+  for (const l of v.lines || []) out.push(String(l).replace(/\*\*/g, ''));
+  out.push('');
+  out.push(`详情：${location.origin}/forecast`);
+  out.push(`本地统计实验，不构成投资建议 · ${v.generatedAt ? `${stampFull(v.generatedAt)} UTC` : ''}`);
+  return out.join('\n');
+}
+
+async function copyVerdict() {
+  const box = $('vdActionMsg');
+  const v = state.verdict;
+  if (!v) { if (box) box.textContent = '还没有结论可复制'; return; }
+  const text = verdictPlainText(v);
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    if (box) box.textContent = '已复制到剪贴板';
+    setTimeout(() => { if (box && box.textContent === '已复制到剪贴板') box.textContent = ''; }, 2500);
+  } catch (e) {
+    if (box) box.textContent = `复制失败：${e.message}`;
+  }
+}
+
+function exportVerdictPng() {
+  const box = $('vdActionMsg');
+  const v = state.verdict;
+  if (!v) { if (box) box.textContent = '还没有结论可导出'; return; }
+  const W = 1080, pad = 56, maxW = W - pad * 2;
+  const font = (size, weight = '400') => `${weight} ${size}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+  const smallFont = font(20), badgeFont = font(22, '600'), titleFont = font(38, '700'), lineFont = font(26);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const wrap = (text, f, width) => {
+    ctx.font = f;
+    const out = []; let cur = '';
+    for (const ch of String(text || '')) {
+      if (cur && ctx.measureText(cur + ch).width > width) { out.push(cur); cur = ch; } else cur += ch;
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [''];
+  };
+  const titleLines = wrap(v.title || VD_LABEL[v.state] || '', titleFont, maxW);
+  const bodyLines = (v.lines || []).flatMap((l) => wrap(String(l).replace(/\*\*/g, ''), lineFont, maxW));
+  const badgeY = pad + 52;
+  const titleStart = badgeY + 64;
+  const titleBottom = titleStart + titleLines.length * 50;
+  const bodyStart = titleBottom + 30;
+  const lineH = 44;
+  const footTop = bodyStart + bodyLines.length * lineH + 20;
+  const H = footTop + 130;
+  canvas.width = W; canvas.height = H;
+  ctx.fillStyle = '#faf7f0'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#9a3412'; ctx.fillRect(pad, pad, 84, 8);
+  ctx.font = smallFont; ctx.fillStyle = '#6b6258';
+  ctx.fillText('BTC 预测台 · 本期结论', pad, pad + 36);
+  const badge = VD_LABEL[v.state] || v.state;
+  ctx.font = badgeFont;
+  const bw = Math.ceil(ctx.measureText(badge).width) + 30;
+  const batchColor = v.state === 'ok' ? ['#eef6ee', '#1f5c23', '#b9d7ba']
+    : v.state === 'unreliable' || v.state === 'missing' ? ['#fbefee', '#8e2420', '#e3bcb9']
+      : ['#fdf6e9', '#8a5a12', '#e6cfa6'];
+  ctx.fillStyle = batchColor[0];
+  ctx.beginPath();
+  const r = 12, x = pad, y = badgeY, w = bw, h = 40;
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = batchColor[2]; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = batchColor[1]; ctx.fillText(badge, x + 15, y + 28);
+  const horizonLabel = state.horizon === '1h' ? '小时线' : '日线';
+  const when = v.targetTs ? `${horizonLabel} · ${stampFull(v.targetTs)} UTC` : '';
+  if (when) {
+    ctx.font = smallFont; ctx.fillStyle = '#6b6258';
+    const tw = ctx.measureText(when).width;
+    ctx.fillText(when, W - pad - tw, y + 27);
+  }
+  ctx.font = titleFont; ctx.fillStyle = '#1f1b16';
+  titleLines.forEach((t, i) => ctx.fillText(t, pad, titleStart + i * 50));
+  ctx.strokeStyle = '#e2d8c6'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(pad, bodyStart - 16); ctx.lineTo(W - pad, bodyStart - 16); ctx.stroke();
+  ctx.font = lineFont; ctx.fillStyle = '#2f2a24';
+  bodyLines.forEach((t, i) => ctx.fillText(t, pad, bodyStart + i * lineH + 30));
+  ctx.font = smallFont; ctx.fillStyle = '#8a8072';
+  ctx.fillText(`生成于 ${v.generatedAt ? `${stampFull(v.generatedAt)} UTC` : '—'} · 本地统计实验，不构成投资建议`, pad, footTop + 34);
+  ctx.fillStyle = '#9a3412';
+  ctx.fillText(`http://localhost:${location.port || '80'}/forecast`, pad, footTop + 68);
+  canvas.toBlob((blob) => {
+    if (!blob) { if (box) box.textContent = '导出失败：浏览器不支持 canvas 导出'; return; }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `btc-verdict-${state.horizon}-${v.targetTs ? dayOf(v.targetTs) : 'latest'}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    if (box) {
+      box.textContent = 'PNG 已导出';
+      setTimeout(() => { if (box.textContent === 'PNG 已导出') box.textContent = ''; }, 2500);
+    }
+  }, 'image/png');
+}
+
 function renderVerdict(v, hint) {
   const badge = $('vdState');
   if (!v) {
+    state.verdict = null;
     $('vdTitle').textContent = '取不到结论';
     $('vdLines').innerHTML = '<li class="muted">接口没有返回内容，稍后再试。</li>';
     badge.textContent = '—'; badge.className = 'vd-badge';
     return;
   }
+  state.verdict = v;
   vdSlot = v.targetTs || null;
   badge.textContent = VD_LABEL[v.state] || v.state;
   badge.className = `vd-badge ${VD_CLASS[v.state] || ''}`;
@@ -1611,6 +1733,11 @@ function buildWindowOptions() {
     : [[30, '最近 30 天'], [90, '最近 90 天'], [365, '最近一年'], [100000, '全部']];
   sel.innerHTML = opts.map(([v, t]) => `<option value="${v}"${v === state.window ? ' selected' : ''}>${t}</option>`).join('');
 }
+
+const vdCopyBtn = $('vdCopy');
+if (vdCopyBtn) vdCopyBtn.addEventListener('click', copyVerdict);
+const vdPngBtn = $('vdExportPng');
+if (vdPngBtn) vdPngBtn.addEventListener('click', exportVerdictPng);
 
 $('fcWindow').addEventListener('change', (e) => { state.window = Number(e.target.value); reloadPeriod(); });
 $('fcScope').addEventListener('change', (e) => { state.scope = e.target.value; loadAll(); });

@@ -197,6 +197,9 @@
   .vd-time { margin-left: auto; font-size: 12px; color: var(--sub); }
   .vd-lines { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.85; }
   .vd-lines li { margin: 2px 0; }
+  .vd-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .vd-actions button { font: inherit; font-size: 13px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+  .vd-actions button:hover { color: var(--accent); border-color: var(--accent); }
   .vd-lines li.lead { font-weight: 600; }
   .vd-ops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; }
   .vd-ops input, .vd-ops select, .vd-ops button { font: inherit; font-size: 13px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
@@ -284,6 +287,11 @@
       <span class="vd-time" id="vdTime"></span>
     </div>
     <ul class="vd-lines" id="vdLines"></ul>
+    <div class="vd-actions">
+      <button id="vdCopy" type="button">复制本期结论</button>
+      <button id="vdExportPng" type="button">导出本期 PNG</button>
+      <span class="muted" id="vdActionMsg" style="font-size:12px"></span>
+    </div>
     <div class="vd-ops">
       <label for="vdDate">看历史：</label>
       <input type="date" id="vdDate">

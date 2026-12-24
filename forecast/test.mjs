@@ -604,8 +604,12 @@ if (fs.existsSync(hoFile)) {
   const opsSeg = html.slice(html.indexOf('id="opsFold"'), html.indexOf('id="gloss"'));
   ok(/fcPredict/.test(opsSeg) && /fcSettle/.test(opsSeg) && /fcFetch/.test(opsSeg), '预测/结算/抓行情按钮收进运维区');
   ok(/fcHook/.test(opsSeg) && /fcSaveHook/.test(opsSeg) && /fcPush/.test(opsSeg) && /fcBackup/.test(opsSeg), '飞书推送与备份也收进运维区');
+  // C3：结论卡一键复制 + 导出本期 PNG
+  ok(/id="vdCopy"/.test(html) && /id="vdExportPng"/.test(html), '结论卡有复制与导出 PNG 按钮');
+  ok(/function verdictPlainText/.test(js) && /navigator\.clipboard/.test(js), '复制结论走纯文本拼装 + 剪贴板（带降级）');
+  ok(/function exportVerdictPng/.test(js) && /canvas\.toBlob/.test(js) && /download/.test(js), '导出 PNG 用 canvas 离屏绘制并触发下载');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组断言）');
 process.exit(bad ? 1 : 0);
