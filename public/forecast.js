@@ -71,6 +71,8 @@ const state = {
   rankTop: ['ens', 'logit', 'mom', 'meanrev', 'mom5'],  // 排行前 5（"只看前 5"按钮用）
   data: null,                                 // 当前周期的 series 缓存：{id -> [{ts,pred,actual,hit,cumHitRate}]}
   tz: (() => { try { return localStorage.getItem('fcTz') || 'local'; } catch { return 'local'; } })(), // 时间轴：local | utc
+  cost: 0.1,                                  // 往返成本口径（%）：0.1 乐观 / 0.2 真实 taker / 0.3 含滑点
+  stats: null,                                // 最近一次排行接口的原始返回（纸面账本要用里面的回撤/连亏）
 };
 
 // ---------- 小工具 ----------
@@ -509,10 +511,85 @@ function renderCharts() {
   }
 }
 
+// 成本口径切换：0.1 乐观 / 0.2 真实 taker / 0.3 含滑点。改一下三张图和账本一起重算
+function renderCostChips() {
+  const host = $('eqCostChips');
+  if (!host) return;
+  const opts = [
+    [0.1, '0.1% 乐观', '只算手续费，假设零滑点，是最宽松的一档'],
+    [0.2, '0.2% 真实 taker', '现货吃单双边的手续费量级，判断"能不能真做"主要看这一档'],
+    [0.3, '0.3% 含滑点', '再加点差与滑点，最保守的一档'],
+  ];
+  host.innerHTML = opts.map(([v, t, tip]) => `<button class="chip${Math.abs(state.cost - v) < 1e-9 ? ' on' : ''}" data-cost="${v}" title="${tip}">${t}</button>`).join('');
+  host.querySelectorAll('button[data-cost]').forEach((b) => b.addEventListener('click', () => {
+    state.cost = Number(b.dataset.cost);
+    renderCostChips();
+    renderCharts();
+    renderLedger();
+  }));
+}
+
+// 纸面账本：回撤 / 连亏 / 盈亏比 / 三档成本
+function renderLedger() {
+  const host = $('ldgTable');
+  if (!host) return;
+  const st = state.stats;
+  if (!st || !st.models) { host.innerHTML = '<div class="muted">还没有成绩单。</div>'; return; }
+  const list = st.models.filter((m) => m.bets > 0).sort((a, b) => (b.netSum ?? -1e9) - (a.netSum ?? -1e9));
+  if (!list.length) {
+    host.innerHTML = '<div class="muted">这个窗口里没有"给出方向并已结算"的下注，账本画不出来（全都弃权了）。</div>';
+    $('ldgNote').textContent = '';
+    return;
+  }
+  const rows = list.map((m) => {
+    const meta = M[m.model] || { name: m.model, color: '#888' };
+    const sw = (c) => (m.costSweep || []).find((x) => Math.abs(x.cost - c) < 1e-9);
+    const cell = (c) => {
+      const x = sw(c);
+      if (!x || x.sum === null || x.sum === undefined) return '<span class="mutedsm">—</span>';
+      const on = Math.abs(c - state.cost) < 1e-9;
+      return `<span class="${x.sum > 0 ? 'up' : 'down'}"${on ? ' style="font-weight:700"' : ''}>${x.sum > 0 ? '+' : ''}${fmt(x.sum, 1)}%</span>`;
+    };
+    return [
+      `<span style="color:${meta.color}">●</span> ${meta.name}`,
+      String(m.bets),
+      cell(0.1), cell(0.2), cell(0.3),
+      m.maxDD === null || m.maxDD === undefined ? '—' : `<span class="down">−${fmt(m.maxDD, 1)}%</span>`,
+      m.streakLoss === null || m.streakLoss === undefined ? '—' : `${m.streakLoss} 笔`,
+      m.pf === null || m.pf === undefined ? '<span class="mutedsm">—</span>' : `<span class="${m.pf > 1 ? 'up' : 'down'}">${fmt(m.pf, 2)}</span>`,
+      m.netWinRate === null ? '—' : `${fmt(m.netWinRate, 0)}%`,
+    ];
+  });
+  host.innerHTML = table(rows, ['方法', '下注笔数', '累计@0.1%', '累计@0.2%', '累计@0.3%', '最大回撤', '最长连亏', '盈亏比', '扣费后胜率']);
+  const pos = list.filter((m) => m.netSum !== null && m.netSum > 0).length;
+  const posReal = list.filter((m) => m.netSum02 !== null && m.netSum02 !== undefined && m.netSum02 > 0).length;
+  $('ldgNote').textContent = `${list.length} 条方法有下注 · 扣 0.1% 后 ${pos} 条为正，扣真实 0.2% 后 ${posReal} 条为正`;
+}
+
 // 扣成本净值：每期押 1 单位本金，按该方法方向吃满涨跌，再扣往返成本
+// 按当前成本口径重算净值：服务端把"未扣成本的毛收益"（rawBet）一起发下来，
+// 这样同一批下注可以在 0.1/0.2/0.3% 三档之间即时切换，不用再请求一次。
+function equityOf(series, id, cost) {
+  const arr = series.byModel[id] || [];
+  let eq = 0;
+  return arr.map((p) => {
+    if (!p) return p;
+    const hasRaw = p.rawBet !== undefined && p.rawBet !== null;
+    const net = hasRaw ? p.rawBet - cost : p.bet;
+    if (net === null || net === undefined) return { ...p, equity: eq };
+    eq = Math.round((eq + net) * 1e4) / 1e4;
+    return { ...p, equity: eq };
+  });
+}
+
 function drawEquity(hostId, series, selected) {
   const host = $(hostId);
   const pts = series.timeline;
+  if (series.byModel) {
+    const byModel = { ...series.byModel };
+    for (const id of Object.keys(byModel)) byModel[id] = equityOf(series, id, state.cost);
+    series = { ...series, byModel };
+  }
   if (!pts || pts.length < 2) { host.innerHTML = `<div class="muted">数据不足，暂时画不出。</div>`; return; }
   const ids = selected.filter((id) => (series.byModel[id] || []).some((p) => p && p.bet !== null));
   if (!ids.length) {
@@ -572,7 +649,7 @@ function drawEquity(hostId, series, selected) {
   };
   const ranked = ids.map((id) => ({ id, v: last(id) })).filter((r) => r.v !== null).sort((a, b) => b.v - a.v);
   const best = ranked[0]; const worst = ranked[ranked.length - 1];
-  $('eqNote').textContent = `扣 0.1% 往返成本 · ${ids.length} 条方法`;
+  $('eqNote').textContent = `扣 ${state.cost}% 往返成本 · ${ids.length} 条方法`;
   $('eqFoot').textContent = ranked.length
     ? `这段区间扣成本后：最好 ${(M[best.id] || {}).name || best.id} ${best.v > 0 ? '+' : ''}${fmt(best.v, 2)}%，最差 ${(M[worst.id] || {}).name || worst.id} ${worst.v > 0 ? '+' : ''}${fmt(worst.v, 2)}%；`
       + `${ranked.filter((r) => r.v > 0).length} / ${ranked.length} 条在 0 线以上。`
@@ -733,6 +810,7 @@ function renderMethodCards() {
 // 成绩排行
 async function renderRank() {
   const st = await api(`/api/fc/stats?horizon=${state.horizon}&window=${state.window}&scope=${state.scope}&ver=${state.ver}`);
+  state.stats = st;
   const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟行';
   const list = st.models.filter((m) => m.dirN > 0).sort((a, b) => {
     const ra = a.hitRate === null ? -1 : a.hitRate;
@@ -1365,7 +1443,10 @@ async function loadAll() {
   await loadSeries();
   renderCharts();
   renderToday(st);
-  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout(), renderPairwise()]);
+  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout(), renderPairwise(),
+    // 账本要读排行接口的结果，所以放在同一批之后：renderRank 会先把 state.stats 填好
+    renderCostChips()]);
+  renderLedger();
 }
 
 // 只切换周期/窗口时重载图表和统计，不重建方法卡
@@ -1373,6 +1454,7 @@ async function reloadPeriod() {
   await loadSeries();
   renderCharts();
   await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout(), renderPairwise()]);
+  renderLedger();
   const st = await api('/api/fc/status');
   renderToday(st);
 }

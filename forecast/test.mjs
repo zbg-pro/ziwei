@@ -7,6 +7,7 @@ import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS, market
 import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
 import { Engine, pAboveHalf, bhQ, mcnemar } from './engine.mjs';
 import { tierOf, CORE } from './verdict.mjs';
+import { ledgerOf, costSweep } from './ledger.mjs';
 
 // 单测一律不联网：市场快照走不通时引擎会自己去抓，这里先关掉，
 // 需要测市场线时在那一块临时打开、并换成假抓取函数。
@@ -186,6 +187,23 @@ ok(mine.every((f) => f.hash && f.hash.length === 16), '每条都有冻结哈希'
   ok(!predictAll(rows, { interval: '1h' }).some((p) => p.model === 'mkt'), '没有快照就不出场（不插废票）');
 }
 
+// ---------- 纸面账本（B3）：回撤/连亏/盈亏比/成本敏感性 ----------
+{
+  const l1 = ledgerOf([{ ts: 1, net: -1 }, { ts: 2, net: -2 }, { ts: 3, net: 0.5 }, { ts: 4, net: 3 }, { ts: 5, net: -1.5 }]);
+  ok(Math.abs(l1.sum + 1) < 1e-9, '累计收益＝逐笔相加', String(l1.sum));
+  ok(l1.maxDD === 3 && l1.maxDDAt === 2, '最大回撤＝从历史最高点的最深跌幅（−1−2 后到 −3）', JSON.stringify([l1.maxDD, l1.maxDDAt]));
+  ok(l1.streakLoss === 2 && l1.streakWin === 2, '连亏/连盈计数（不能重复累加）', JSON.stringify([l1.streakLoss, l1.streakWin]));
+  ok(l1.pf !== null && l1.pf < 1, '盈亏比＝总赚÷总亏，亏损更大时 <1', String(l1.pf));
+  const empty = ledgerOf([]);
+  ok(empty.bets === 0 && empty.maxDD === null && empty.sum === null, '没有下注 → 一律 null，不编 0');
+  const l2 = ledgerOf([{ ts: 3, net: 0.5 }, { ts: 1, net: -1 }, { ts: 2, net: -2 }]);
+  ok(l2.maxDD === l1.maxDD, '传入乱序也按时间重排再算（回撤必须按时间）');
+  // 同三笔下注，成本越高累计越低；0.1 为正、0.3 为负是常见情形
+  const sw = costSweep([{ ts: 1, raw: 0.15 }, { ts: 2, raw: -0.1 }, { ts: 3, raw: 0.12 }]);
+  ok(sw[0].sum > sw[1].sum && sw[1].sum > sw[2].sum, '成本 0.1 > 0.2 > 0.3（越高越差）', JSON.stringify(sw.map((x) => x.sum)));
+  ok(Math.abs(sw[0].sum - (0.15 + -0.1 + 0.12 - 0.3)) < 1e-9, '三笔各扣一次成本，不是只扣一次');
+}
+
 // ---------- 市场线（B1）：引擎侧抓取/落库/入表 ----------
 {
   const mEng = new Engine(db, dbFile, bkDir);
@@ -296,6 +314,11 @@ ok(withP.every((m) => m.logLoss > 0 && m.logLoss < 5), 'logLoss 落在合理区�
 // 永远说 50% 的方法，它的 logLoss 应该正好是 ln2（因为平盘按 y=0.5 记）
 const nv = st1.models.find((m) => m.model === 'naive0');
 ok(nv && Math.abs(nv.logLoss - Math.log(2)) < 1e-3, '置零基线 logLoss ≈ ln2', String(nv && nv.logLoss));
+// 纸面账本字段必须随成绩单一起出去（页面③要用）
+const momSt = st1.models.find((m) => m.model === 'mom');
+ok(momSt && momSt.maxDD !== undefined && momSt.streakLoss !== undefined && momSt.pf !== undefined, '成绩单带最大回撤/连亏/盈亏比', JSON.stringify(momSt && { dd: momSt.maxDD, sl: momSt.streakLoss, pf: momSt.pf }));
+ok(st1.models.every((m) => Array.isArray(m.costSweep) && m.costSweep.length === 3), '每条方法都有三档成本敏感性');
+ok(st1.models.every((m) => m.costSweep.every((c, i, a) => i === 0 || (c.sum ?? 0) <= (a[i - 1].sum ?? 0) + 1e-9)), '成本越高累计收益越低（单调）');
 
 const cal = eng.calibration('1h', 90, { scope: 'live' });
 ok(cal.edges.length === 7 && cal.models.every((m) => m.bins.length === 6), '校准分 6 箱');
@@ -501,5 +524,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组断言）');
 process.exit(bad ? 1 : 0);

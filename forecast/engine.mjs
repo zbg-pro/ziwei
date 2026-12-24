@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fetchCandles } from './sources.mjs';
 import { predictAll, MODELS, BENCH_MODELS } from './models.mjs';
 import { fetchMarketSnap } from './market.mjs';
+import { ledgerOf, costSweep, COST_OPT_PCT, COST_EXEC_PCT } from './ledger.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
 import * as vd from './verdict.mjs';
@@ -800,9 +801,14 @@ export class Engine {
           return -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
         });
       const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct) && (r.dir_pred === 'up' || r.dir_pred === 'down'));
-      const rets = bets.map((r) => (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT);
+      // 逐笔"毛收益"（未扣成本）：同一批下注要按多个成本各算一遍，所以先留原始值
+      const rawBets = bets.map((r) => ({ ts: r.target_ts, raw: (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct }));
+      const rets = rawBets.map((b) => b.raw - COST_PCT);
       const netSum = rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null;
       const netWin = rets.filter((v) => v > 0).length;
+      // 纸面账本（B3）：最大回撤 / 连亏 / 盈亏比 + 成本敏感性（0.1% 乐观、0.2% 真实 taker、0.3% 保守）
+      const ledger = ledgerOf(rawBets.map((b) => ({ ts: b.ts, net: b.raw - COST_OPT_PCT })));
+      const sweep = costSweep(rawBets);
       return {
         model, n, dirN, hit,
         abstain: n - dirN,                                        // 弃权（含平盘）
@@ -834,6 +840,16 @@ export class Engine {
         netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
         netSum,
         netWinRate: rets.length ? round((netWin / rets.length) * 100, 1) : null,
+        // 净值曲线的"疼法"：赚得再多，中途回撤 15% 就不是普通人扛得住的
+        maxDD: ledger.maxDD,
+        maxDDAt: ledger.maxDDAt,
+        streakLoss: ledger.streakLoss,
+        avgWin: ledger.avgWin,
+        avgLoss: ledger.avgLoss,
+        pf: ledger.pf,
+        // 成本敏感性：0.2% 是现货 taker 的真实量级，0.3% 留给滑点
+        costSweep: sweep.map((c) => ({ cost: c.cost, sum: c.sum, maxDD: c.maxDD, perBet: c.bets ? round(c.sum / c.bets, 3) : null })),
+        netSum02: (sweep.find((c) => c.cost === COST_EXEC_PCT) || {}).sum ?? null,
         baseline: false,
         tier: vd.tierOf(model),
         // 同批基线：在这条方法自己表过态的时段里，"永远押涨/押跌"能中多少。
@@ -868,7 +884,7 @@ export class Engine {
 
     // 两条"零信息"基线：算出同一批时段里，永远押涨 / 永远押跌 各能中多少
     // 基线必须和上面同一口径（同一 scope），否则会出现"基线 163 个时段、模型只有 41 个"的错位
-    const base = this.db.prepare(`SELECT s.dir_actual, f.rerun, f.sim, f.code_ver FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+    const base = this.db.prepare(`SELECT s.dir_actual, s.actual_pct, f.rerun, f.sim, f.code_ver FROM forecasts f JOIN scores s ON s.forecast_id = f.id
       WHERE f.horizon=? AND f.target_ts>=? AND f.model='coin' GROUP BY f.target_ts`).all(horizon, since)
       .filter((r) => keep(r) && r.dir_actual && r.dir_actual !== 'flat');
     const bn = base.length;
@@ -883,17 +899,43 @@ export class Engine {
         ciLowBoot: null, ciHighBoot: null,
         mae: null, brier: null, logLoss: null, coverage: null, hitRateStrict: bn ? round((hit / bn) * 100, 1) : null,
         sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
-        bets: bn, netPerBet: null, netSum: null, netWinRate: null,
+        bets: bn,
+        // 基线也是"每期都押一边"的真下注，账本照样算——它是对照尺，但也该知道扛不扛得住
+        ...(() => {
+          const rb = base.filter((r) => Number.isFinite(r.actual_pct))
+            .map((r) => ({ ts: r.ts, raw: (pick === 'up' ? 1 : -1) * r.actual_pct }));
+          const led = ledgerOf(rb.map((b) => ({ ts: b.ts, net: b.raw - COST_OPT_PCT })));
+          const swp = costSweep(rb);
+          return {
+            maxDD: led.maxDD, maxDDAt: led.maxDDAt, streakLoss: led.streakLoss,
+            avgWin: led.avgWin, avgLoss: led.avgLoss, pf: led.pf,
+            netWinRate: rb.length ? round((rb.filter((b) => b.raw - COST_OPT_PCT > 0).length / rb.length) * 100, 1) : null,
+            netPerBet: rb.length ? round(rb.reduce((a, b) => a + b.raw - COST_OPT_PCT, 0) / rb.length, 3) : null,
+            netSum: rb.length ? round(rb.reduce((a, b) => a + b.raw - COST_OPT_PCT, 0), 2) : null,
+            costSweep: swp.map((c) => ({ cost: c.cost, sum: c.sum, maxDD: c.maxDD, perBet: c.bets ? round(c.sum / c.bets, 3) : null })),
+            netSum02: (swp.find((c) => c.cost === COST_EXEC_PCT) || {}).sum ?? null,
+          };
+        })(),
         baseline: true, tier: 'baseline',
         // 基线行本身没有"同批基线"的概念（它就是基线），字段留 null 保持形状一致
         baseUp: null, baseDown: null, edge: null, bias: null, probN: null,
       });
     }
     // 版本分布：成绩好坏必须先分清"模型变强"还是"换了口径"，否则会把版本差异读成效果
-    const vers = this.db.prepare(`SELECT f.code_ver, COUNT(*) n, COUNT(DISTINCT f.target_ts) targets
+    // 版本分布必须和历史成绩单同一口径：原来这里不带 scope 过滤，
+    // 于是"只看赛前"的成绩单里会冒出几千条回填行的版本，读者会误以为口径混了 9 版。
+    const vrows = this.db.prepare(`SELECT f.code_ver, f.rerun, f.sim, f.target_ts, s.suspicious
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
-      WHERE f.horizon=? AND f.target_ts>=? GROUP BY f.code_ver ORDER BY n DESC`).all(horizon, since)
-      .map((v) => ({ ver: v.code_ver || 'legacy', n: v.n, targets: v.targets }));
+      WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
+      .filter((r) => keep(r) && (!excludeSuspicious || !r.suspicious));
+    const vmap = new Map();
+    for (const r of vrows) {
+      const k = r.code_ver || 'legacy';
+      const cur = vmap.get(k) || { ver: k, n: 0, ts: new Set() };
+      cur.n++; cur.ts.add(r.target_ts); vmap.set(k, cur);
+    }
+    const vers = [...vmap.values()].map((v) => ({ ver: v.ver, n: v.n, targets: v.ts.size }))
+      .sort((a, b) => b.n - a.n);
     // 真实数据跨度：窗口写 90 天，但库里可能只有 20 天行情——不说明就会把"样本少"看成"样本够"
     const cc = this.db.prepare(`SELECT MIN(ts) a, MAX(ts) b FROM candles WHERE exchange='binance' AND interval=? AND ts>=?`).get(horizon, since);
     const dataSpanDays = cc && cc.a ? round((cc.b - cc.a) / DAY, 1) : 0;
@@ -991,7 +1033,9 @@ export class Engine {
       if (r.hit_dir !== null) { dirN++; if (r.hit_dir) hit++; }
       // 有方向才下注；弃权/平盘不动仓，净值横着走
       let bet = null;
+      let rawBet = null;
       if ((r.dir_pred === 'up' || r.dir_pred === 'down') && Number.isFinite(r.actual_pct)) {
+        rawBet = round((r.dir_pred === 'up' ? 1 : -1) * r.actual_pct, 4);
         bet = round((r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT, 4);
         equity = round(equity + bet, 4);
       }
@@ -999,7 +1043,7 @@ export class Engine {
         ts: r.target_ts, pred: r.pct_pred, lo: r.lo, hi: r.hi,
         actual: r.actual_pct, hit: r.hit_dir, suspicious: !!r.suspicious, sim: !!r.sim, rerun: !!r.rerun,
         cumHitRate: dirN ? round((hit / dirN) * 100, 1) : null,
-        bet, equity,
+        bet, rawBet, equity,
       };
     });
   }
