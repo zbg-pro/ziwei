@@ -339,7 +339,7 @@ export class Engine {
     }
 
     const pushed = q.getSetting(this.db, 'lastPush', '');
-    if (now >= day + HOUR + 5 * 60e3 && pushed !== today) {
+    if (now >= day + 20 * 60e3 && pushed !== today) {
       await this.pushDaily().catch((e) => q.logJob(this.db, 'push', '', false, e.message));
     }
   }
@@ -432,24 +432,100 @@ export class Engine {
     return { ok: res.ok, status: res.status };
   }
 
+  // 每日推送：写给"懒得看页面的人"看，一屏内讲完三件事——
+  //   昨天考得怎么样、今天大家怎么押、现在能不能当真。
+  // 原则：不出现模型英文名、不出现 p=0.63 这种术语；每个数字都能在页面上找到出处。
   digestText() {
     const now = Date.now();
-    const day = dayStart(now) - DAY;
-    const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred,
-      s.actual_pct, s.hit_dir, s.suspicious FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
-      WHERE f.horizon='1d' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(day);
-    const actual = rows.find((r) => Number.isFinite(r.actual_pct))?.actual_pct;
-    const marks = rows.map((r) => `${r.model} ${r.hit_dir === null ? '·' : r.hit_dir ? '✓' : '✗'}`).join(' ');
-    const today = this.db.prepare(`SELECT model, pct_pred, p_up FROM forecasts WHERE horizon='1d' AND target_ts=? AND sim=0 ORDER BY id`)
-      .all(day + DAY);
-    const t = today.map((r) => `${r.model} ${r.pct_pred > 0 ? '+' : ''}${r.pct_pred}% p=${r.p_up}`).join('\n');
-    return [
-      `【BTC 预测 · ${iso(day).slice(0, 10)}】`,
-      `实际：${Number.isFinite(actual) ? `${actual > 0 ? '+' : ''}${actual}%` : '未结算'}`,
-      `命中：${marks}`,
-      today.length ? `今日预测：\n${t}` : '今日预测未生成',
+    const yTs = dayStart(now) - DAY;
+    const tTs = dayStart(now);
+    const load = (ts) => this.db.prepare(`SELECT f.model, f.pct_pred, f.dir_pred,
+        s.actual_pct, s.actual_close, s.hit_dir, s.suspicious
+      FROM forecasts f LEFT JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon='1d' AND f.target_ts=? AND f.sim=0 AND f.rerun=0 ORDER BY f.id`).all(ts);
+
+    const name = (m) => (vd.NAMES[m] || m);
+    const pc = (v, d = 2) => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${Math.round(v * 10 ** d) / 10 ** d}%` : '—');
+    const usd = (v) => (Number.isFinite(v) ? v.toLocaleString('en-US', { maximumFractionDigits: 0 }) : '—');
+    const dLabel = (ts) => iso(ts).slice(5, 10);                       // 12-23
+
+    const y = load(yTs).filter((r) => !r.suspicious);
+    const scored = y.filter((r) => Number.isFinite(r.actual_pct));
+    const said = scored.filter((r) => r.hit_dir !== null);
+    const right = said.filter((r) => r.hit_dir === 1);
+    const actual = scored[0]?.actual_pct;
+    const close = scored[0]?.actual_close;
+
+    const tod = load(tTs);
+    const dirs = tod.map((r) => r.dir_pred);
+    const nUp = dirs.filter((d) => d === 'up').length;
+    const nDown = dirs.filter((d) => d === 'down').length;
+    const nFlat = dirs.filter((d) => d === 'flat' || d === 'abstain' || !d).length;
+    const pcts = tod.map((r) => r.pct_pred).filter((v) => Number.isFinite(v));
+    const avg = pcts.length ? pcts.reduce((a, b) => a + b, 0) / pcts.length : null;
+    const bold = tod.filter((r) => Number.isFinite(r.pct_pred)).sort((a, b) => Math.abs(b.pct_pred) - Math.abs(a.pct_pred))[0];
+
+    const L = [];
+    L.push(`【BTC 日线 · ${dLabel(yTs)} 结账】`);
+    if (Number.isFinite(actual)) {
+      L.push(`昨天 BTC ${actual >= 0 ? '涨' : '跌'} ${Math.abs(actual).toFixed(2)}%，收 ${usd(close)} 美元`);
+      L.push(said.length
+        ? `今天出场的 ${scored.length} 位里，${said.length} 位给了方向、${right.length} 位说对（${Math.round((right.length / said.length) * 100)}%）`
+        : `今天出场的 ${scored.length} 位全都没给方向（判平/弃权），这期没有对错`);
+      if (scored.length) {
+        const byErr = [...scored].filter((r) => Number.isFinite(r.pct_pred))
+          .sort((a, b) => Math.abs(a.pct_pred - actual) - Math.abs(b.pct_pred - actual));
+        if (byErr.length) {
+          L.push(`· 最准 ${name(byErr[0].model)}：说 ${pc(byErr[0].pct_pred)}，实际 ${pc(actual)}`);
+          const w = byErr.at(-1);
+          if (w && w.model !== byErr[0].model) L.push(`· 最偏 ${name(w.model)}：说 ${pc(w.pct_pred)}`);
+        }
+      }
+    } else {
+      L.push(`昨天（${dLabel(yTs)}）还没结算出来，等行情补回后会自动算`);
+    }
+
+    if (tod.length) {
+      L.push('');
+      L.push(`今天 ${dLabel(tTs)} 开考：看涨 ${nUp} / 看跌 ${nDown} / 不下注 ${nFlat}`);
+      if (avg !== null) L.push(`· 平均预期 ${pc(avg, 1)}${bold ? `；最敢下注 ${name(bold.model)} ${pc(bold.pct_pred, 1)}` : ''}`);
+    }
+
+    // 结论：能下就下，不能下就直说差多少，别用"暂无结论"糊过去
+    const v = vd.getVerdict(this.db, '1d', yTs);
+    L.push('');
+    if (v && v.state === 'ok') {
+      const best = v.evidence?.window?.models?.[0];
+      L.push(best
+        ? `结论：样本够了——最强 ${best.name}，命中 ${best.hitRate}%（${best.dirN} 条），扣成本 ${pc(best.netPerBet, 2)}/笔`
+        : `结论：${v.title}`);
+    } else {
+      // 注意数"时段"（一天算一次），不是数 12 条预测
+      const slots = this.db.prepare(`SELECT COUNT(DISTINCT f.target_ts) n FROM forecasts f
+        JOIN scores s ON s.forecast_id = f.id
+        WHERE f.horizon='1d' AND f.sim=0 AND f.rerun=0 AND s.hit_dir IS NOT NULL`).get().n;
+      L.push(`结论：日线才攒到 ${slots} 个已结算的"天"，要攒到 ${vd.N_ENOUGH} 个（一天算一个，得一年多）才敢下判断，现在只能算练手`);
+    }
+    L.push(`详情：http://localhost:${process.env.PORT || 8787}/forecast`);
+    return L.join('\n');
+  }
+
+  // 结论达标才推：一年也未必触发几次，触发时值得单独说一声
+  async pushVerdictOnce(v) {
+    const key = `vpush:${v.horizon}:${iso(v.targetTs).slice(0, 10)}`;
+    if (q.getSetting(this.db, key, '')) return { ok: false, reason: '今天已经推过' };
+    const w = v.evidence?.window;
+    const best = w?.models?.[0];
+    const unit = v.horizon === '1h' ? '小时' : '日';
+    const text = [
+      `🎯 BTC ${unit}线考试：样本够了，可以下结论了`,
+      best ? `最强：${best.name}　命中 ${best.hitRate}%（${best.dirN} 条，95%CI 下界 ${best.ciLow}%）` : v.title,
+      best && Number.isFinite(best.netPerBet) ? `扣 0.1% 成本后：每笔 ${best.netPerBet}%${best.netPerBet > 0 ? '（赚）' : '（仍亏，别当策略）'}` : '',
       `详情：http://localhost:${process.env.PORT || 8787}/forecast`,
-    ].join('\n');
+    ].filter(Boolean).join('\n');
+    const r = await this.sendFeishu(text, 'verdict');
+    if (r.ok) q.setSetting(this.db, key, new Date().toISOString());
+    return r;
   }
 
   // ---------- 运行脉动 ----------

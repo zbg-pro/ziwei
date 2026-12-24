@@ -270,7 +270,15 @@ const back = vd.getVerdict(db, '1h', vOk.targetTs);
 ok(back && back.title === vOk.title && back.lines.length === vOk.lines.length, '结论可存取');
 ok(vd.listVerdicts(db, '1h', { limit: 10 }).length >= 1, '历史可列');
 
-// ⑨ 显著性：p 值方向对、BH 校正只会让门槛更严
+// ⑨ 每日推送正文：人话、无英文模型名、结论不糊
+const dig = eng.digestText();
+ok(dig.startsWith('【BTC 日线'), '推送标题写清周期与日期', dig.split('\n')[0]);
+ok(/结论：/.test(dig) && /380/.test(dig), '样本不够时必须说差多少，不能只写"暂无结论"');
+ok(/详情：http:\/\//.test(dig), '推送带详情链接');
+ok(!/logit|ens\b|mom5|meanrev|baseZhi/.test(dig), '推送里不出现模型英文名');
+ok(dig.split('\n').length <= 12, '一屏能读完（≤12 行）', String(dig.split('\n').length));
+
+// ⑩ 显著性：p 值方向对、BH 校正只会让门槛更严
 ok(Math.abs(pAboveHalf(50, 100) - 0.5) < 1e-9, '50/100 命中 → p=0.5');
 ok(pAboveHalf(60, 100) < 0.03 && pAboveHalf(60, 100) > 0.01, '60/100 命中 → p≈0.023', String(pAboveHalf(60, 100)));
 ok(pAboveHalf(75, 100) < pAboveHalf(60, 100), '命中率越高 p 越小');
@@ -278,7 +286,7 @@ const qs = bhQ([{ model: 'a', p: 0.001 }, { model: 'b', p: 0.02 }, { model: 'c',
 ok(qs.get('a') >= 0.001 && qs.get('c') >= 0.6, 'BH：最小 p 被放大 m/1 倍，最大 p 基本不动', JSON.stringify([...qs]));
 ok(qs.get('a') <= qs.get('b') && qs.get('b') <= qs.get('c'), 'BH 的 q 值随 p 单调');
 
-// ⑩ 封存检验产物自洽（存在才验，没跑过不算失败）
+// ⑪ 封存检验产物自洽（存在才验，没跑过不算失败）
 const hoFile = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'holdout-1h.json');
 if (fs.existsSync(hoFile)) {
   const ho = JSON.parse(fs.readFileSync(hoFile, 'utf8'));
@@ -292,5 +300,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);
