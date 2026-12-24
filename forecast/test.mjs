@@ -73,6 +73,17 @@ ok(
 );
 ok(trainLogit(rows.slice(-30), '1h') === null, '短样本不训练');
 ok(trainLogit(rows, '1h') !== null, '长样本能训练');
+// 特征消融：去掉一个特征后，模型自己要知道"现在只有 9 个键"，不能还按 10 个算
+const full = trainLogit(rows, '1h');
+const dropOne = trainLogit(rows, '1h', { drop: ['r14'] });
+ok(full.keys.length === 10, '默认用满 10 个特征', String(full.keys.length));
+ok(dropOne.keys.length === 9 && !dropOne.keys.includes('r14'), 'drop 后特征数减一且不含被删的');
+// 去掉一个特征后，其余权重也会变（真的重训了，不是只在预测时屏蔽）
+const shared = dropOne.keys.filter((k) => full.keys.includes(k));
+const sameW = shared.every((k) => full.w[full.keys.indexOf(k)] === dropOne.w[dropOne.keys.indexOf(k)]);
+ok(!sameW, '消融是真的重训（其余权重也被拉动）');
+const pDrop = predictAll(rows, { interval: '1h', logitDrop: ['r14'] }).find((x) => x.model === 'logit');
+ok(pDrop && pDrop.pUp >= 0.35 && pDrop.pUp <= 0.65, '带 drop 的预测仍然合法');
 ok(atrPct(rows) > 0 && atrPct([]) === 0.1, 'ATR 兜底');
 for (const p of out) {
   if (p.pUp > 0.55 && p.dirPred === 'down') ok(false, `${p.model} 概率与方向打架`);

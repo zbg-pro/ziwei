@@ -67,11 +67,19 @@ export function featuresAt(rows, i, interval) {
   };
 }
 
-const FEATURE_KEYS = ['r1', 'r3', 'r7', 'r14', 'ma20dev', 'rsi14', 'range_atr', 'volz', 'cyc_sin', 'cyc_cos'];
+export const FEATURES = ['r1', 'r3', 'r7', 'r14', 'ma20dev', 'rsi14', 'range_atr', 'volz', 'cyc_sin', 'cyc_cos'];
+// 人话名：消融表和页面上直接用，免得对着一堆英文缩写猜
+export const FEATURE_LABELS = {
+  r1: '1根涨跌', r3: '3根涨跌', r7: '7根涨跌', r14: '14根涨跌', ma20dev: '20均线偏离',
+  rsi14: 'RSI14', range_atr: '当根振幅', volz: '成交量 Z 值', cyc_sin: '时辰 sin', cyc_cos: '时辰 cos',
+};
+const FEATURE_KEYS = FEATURES;
 const sigmoid = (z) => 1 / (1 + Math.exp(-z));
 
 // 逻辑回归：纯 JS SGD，L2 正则。样本不足 60 条时返回 null（上层会输出 p=0.5）
-export function trainLogit(rows, interval) {
+// drop：消融实验用——去掉若干特征重训，其余流程完全不变
+export function trainLogit(rows, interval, { drop = [] } = {}) {
+  const keys = FEATURE_KEYS.filter((k) => !drop.includes(k));
   const samples = [];
   const start = 21;
   for (let i = start; i < rows.length - 1; i++) {
@@ -83,15 +91,15 @@ export function trainLogit(rows, interval) {
   if (use.length < 60) return null;
 
   const mu = {}; const s = {};
-  for (const k of FEATURE_KEYS) {
+  for (const k of keys) {
     const vals = use.map((d) => d.x[k]);
     mu[k] = mean(vals);
     s[k] = sd(vals) || 1;
   }
-  const xs = use.map((d) => FEATURE_KEYS.map((k) => (d.x[k] - mu[k]) / s[k]));
+  const xs = use.map((d) => keys.map((k) => (d.x[k] - mu[k]) / s[k]));
   const ys = use.map((d) => d.y);
 
-  let w = FEATURE_KEYS.map(() => 0);
+  let w = keys.map(() => 0);
   let b = 0;
   const lr = 0.05;
   const l2 = 0.01;
@@ -107,14 +115,15 @@ export function trainLogit(rows, interval) {
     for (let k = 0; k < w.length; k++) w[k] -= lr * (gw[k] / xs.length + l2 * w[k]);
     b -= lr * (gb / xs.length);
   }
-  return { w, b, mu, s };
+  return { w, b, mu, s, keys };
 }
 
 function logitPredict(model, rows, interval) {
   if (!model) return 0.5;
   const i = rows.length - 1;
   const f = featuresAt(rows, i, interval);
-  const x = FEATURE_KEYS.map((k) => (f[k] - model.mu[k]) / model.s[k]);
+  const keys = model.keys || FEATURE_KEYS;
+  const x = keys.map((k) => (f[k] - model.mu[k]) / model.s[k]);
   return sigmoid(x.reduce((acc, v, k) => acc + v * model.w[k], model.b));
 }
 
@@ -146,13 +155,14 @@ function seasonalBase(rows, i, interval) {
 
 // 主入口：rows 是已收线的 K 线（升序，末尾是最近一根），weights 为 ens 的三方权重
 // targetTs 给了才出术数组：起卦必须有目标时刻；回测/单测不传就只算统计组
-export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null } = {}) {
+export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null, logitDrop = [] } = {}) {
   const atr = atrPct(rows) || 0.1;
   const i = rows.length - 1;
   const r1 = ret(rows, i, 1);
   const r5 = mean([1, 2, 3, 4, 5].map((k) => ret(rows, i, k)));
   const z = clamp(((rows[i].close / ma(rows, 20) - 1) * 100) / atr, -3, 3);
-  const logitP = logitPredict(trainLogit(rows, interval), rows, interval);
+  const logitModel = trainLogit(rows, interval, { drop: logitDrop });
+  const logitP = logitPredict(logitModel, rows, interval);
 
   const pMom = clamp(0.5 + r1 / (4 * atr), 0.35, 0.65);
   const pMom5 = clamp(0.5 + r5 / (4 * atr), 0.35, 0.65);

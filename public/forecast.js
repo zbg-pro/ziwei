@@ -776,6 +776,42 @@ async function renderRank() {
     : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`;
 }
 
+// ---------- 特征消融（读离线工具写的 ablation.json） ----------
+async function renderAblation() {
+  const host = $('ablTable');
+  if (!host) return;
+  let d;
+  try { d = await api('/api/fc/ablation'); } catch (e) { host.innerHTML = `<div class="muted">读不到消融结果：${esc(e.message)}</div>`; return; }
+  if (!d.ready) {
+    host.innerHTML = `<div class="muted">还没跑过消融。命令行执行一次就有：<br><code>node tools/feature-ablation.mjs ${state.horizon} ${state.horizon === '1h' ? 400 : 240}</code></div>`;
+    $('ablNote').textContent = '';
+    $('ablFoot').textContent = '';
+    return;
+  }
+  $('ablNote').textContent = `${d.horizon} · 回放 ${d.steps} 步 · 代码 ${d.codeVer}`;
+  const base = d.baseline || {};
+  const rows = (d.rows || []).map((r) => [
+    `<b>${esc(r.label)}</b>`,
+    r.hitRate === null ? '—' : `${fmt(r.hitRate, 1)}%`,
+    r.deltaHit === null ? '—' : `<span class="${r.deltaHit > 0 ? 'down' : r.deltaHit < 0 ? 'up' : ''}">${r.deltaHit > 0 ? '−' : r.deltaHit < 0 ? '+' : ''}${fmt(Math.abs(r.deltaHit), 1)} pt</span>`,
+    fmt(r.brier, 4),
+    r.deltaBrier === null ? '—' : `<span class="${r.deltaBrier > 0 ? 'down' : r.deltaBrier < 0 ? 'up' : ''}">${r.deltaBrier > 0 ? '+' : ''}${fmt(r.deltaBrier, 4)}</span>`,
+    r.deltaBrier === null ? '' : r.deltaBrier > 0.0005 ? '<span class="badge">有贡献</span>' : r.deltaBrier < -0.0005 ? '<span class="badge warn">帮倒忙</span>' : '<span class="badge">可删</span>',
+  ]);
+  host.innerHTML = table(rows, ['特征', '去掉后命中', '命中变化', 'Brier', 'Brier 变化', '判读'])
+    + `<p class="hint mutedsm" style="margin:8px 0 0">基准（10 个特征全用）：可判 ${base.dirN ?? '—'} · 命中 ${base.hitRate ?? '—'}% · Brier ${base.brier ?? '—'} · LogLoss ${base.logLoss ?? '—'}</p>`;
+  const coef = d.coef || [];
+  if (coef.length) {
+    host.innerHTML += '<p class="hint" style="margin:12px 0 4px"><b>标准化系数</b>（正＝该特征越大越看涨，绝对值＝影响强度）</p>'
+      + table(coef.map((c) => [esc(c.label), `<span class="${c.weight > 0 ? 'up' : 'down'}">${c.weight > 0 ? '+' : ''}${c.weight}</span>`]), ['特征', '权重']);
+  }
+  const worst = [...(d.rows || [])].sort((a, b) => (a.deltaBrier ?? 0) - (b.deltaBrier ?? 0))[0];
+  const best = [...(d.rows || [])].sort((a, b) => (b.deltaBrier ?? 0) - (a.deltaBrier ?? 0))[0];
+  $('ablFoot').textContent = worst && worst.deltaBrier < 0
+    ? `结论：${worst.label} 去掉后 Brier 反而好 ${Math.abs(worst.deltaBrier)}，说明它在帮倒忙；最有信息量的是 ${best.label}（去掉后 Brier 差 ${best.deltaBrier}）。所有变化都在 0.00x 量级，说明这套特征整体还是很弱——别期待删一个就变强。`
+    : `结论：最有信息量的是 ${best ? best.label : '—'}（去掉后 Brier 差 ${best ? best.deltaBrier : '—'}）；没有明显帮倒忙的特征。`;
+}
+
 // ---------- 概率校准 ----------
 async function renderCalib() {
   const host = $('calChart');
@@ -1130,14 +1166,14 @@ async function loadAll() {
   await loadSeries();
   renderCharts();
   renderToday(st);
-  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib()]);
+  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation()]);
 }
 
 // 只切换周期/窗口时重载图表和统计，不重建方法卡
 async function reloadPeriod() {
   await loadSeries();
   renderCharts();
-  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict(), renderCalib()]);
+  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation()]);
   const st = await api('/api/fc/status');
   renderToday(st);
 }
