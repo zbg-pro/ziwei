@@ -264,6 +264,8 @@ const vOk = vd.buildVerdict(db, '1h', seedTarget + 399 * 2 * 3600e3);
 ok(vOk.state === 'ok', 'n≥380 且跨≥30 天 且 CI>50% → ok', vOk.state);
 ok(/均值回归/.test(vOk.title), '结论点出最强的方法', vOk.title);
 ok(vOk.evidence.window.spanDays >= 30, '跨天数进证据', String(vOk.evidence.window.spanDays));
+ok(vd.thresholdsFor('1d').n === 120 && vd.thresholdsFor('1d').spanDays === 90 && vd.thresholdsFor('1h').n === 380,
+  '门槛按周期分开：日线 120 天/90 天跨，小时线 380 个时段/30 天跨');
 
 // ⑧ 存表读表：历史结论不因重算而变
 vd.saveVerdict(db, vOk);
@@ -274,7 +276,7 @@ ok(vd.listVerdicts(db, '1h', { limit: 10 }).length >= 1, '历史可列');
 // ⑨ 每日推送正文：人话、无英文模型名、结论不糊
 const dig = eng.digestText();
 ok(dig.startsWith('【BTC 日线'), '推送标题写清周期与日期', dig.split('\n')[0]);
-ok(/结论：/.test(dig) && /380/.test(dig), '样本不够时必须说差多少，不能只写"暂无结论"');
+ok(/结论：/.test(dig) && /120/.test(dig), '样本不够时必须说差多少（日线门槛 120 天），不能只写"暂无结论"');
 ok(/详情：http:\/\//.test(dig), '推送带详情链接');
 ok(!/logit|ens\b|mom5|meanrev|baseZhi/.test(dig), '推送里不出现模型英文名');
 ok(dig.split('\n').length <= 12, '一屏能读完（≤12 行）', String(dig.split('\n').length));

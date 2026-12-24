@@ -540,7 +540,7 @@ export class Engine {
       const slots = this.db.prepare(`SELECT COUNT(DISTINCT f.target_ts) n FROM forecasts f
         JOIN scores s ON s.forecast_id = f.id
         WHERE f.horizon='1d' AND f.sim=0 AND f.rerun=0 AND s.hit_dir IS NOT NULL`).get().n;
-      L.push(`结论：日线才攒到 ${slots} 个已结算的"天"，要攒到 ${vd.N_ENOUGH} 个（一天算一个，得一年多）才敢下判断，现在只能算练手`);
+      L.push(`结论：日线才攒到 ${slots} 个已结算的"天"，门槛是 ${vd.thresholdsFor('1d').n} 个（一天算一个）且跨 ${vd.thresholdsFor('1d').spanDays} 天以上才下判断，现在只能算练手`);
     }
     // 数据完整度：一句话回答"昨晚到底有没有在跑"，不用去翻页面
     // 只数"已经收线"的小时：当前这一小时还没走完，缺它不算缺口

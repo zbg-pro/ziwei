@@ -14,8 +14,18 @@ import { pAboveHalf, bhQ, wilson } from './statmath.mjs';
 const HOUR = 3600e3;
 const DAY = 86400e3;
 export const COST_PCT = 0.1;      // 与 engine 同一口径：一次往返成本（%）
-export const N_ENOUGH = 380;      // 判 55% vs 50%（95% 置信）所需可判样本
+export const N_ENOUGH = 380;      // 小时线：判 55% vs 50%（95% 置信）所需可判样本
 export const SPAN_ENOUGH_DAYS = 30; // 双条件之二：结论必须跨过至少 30 天，防"17 天里 380 次"的自相关假象
+// 日线一天只出一个样本，380 天要一年多，等于永远不出结论。所以日线单独一套门槛：
+//   120 天 ≈ 4 个月，是"值不值得看"的门槛，不是"算不算显著"的门槛——显著性仍由 CI 下界 > 50 + q<0.05 把关，
+//   所以门槛调低不会把噪声说成本事，只是别让日线永远停在"样本不足"。
+export const N_ENOUGH_1D = 120;
+export const SPAN_ENOUGH_DAYS_1D = 90;
+export function thresholdsFor(horizon) {
+  return horizon === '1d'
+    ? { n: N_ENOUGH_1D, spanDays: SPAN_ENOUGH_DAYS_1D }
+    : { n: N_ENOUGH, spanDays: SPAN_ENOUGH_DAYS };
+}
 export const MIN_DIR_N = 30;             // 连"偏少"的门槛都没过，连描述都不值得写强弱
 
 export const NAMES = {
@@ -136,8 +146,9 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
 // state: ok=有结论 / insufficient=样本不足不下结论 / pending=未收盘 / missing=数据缺失 / unreliable=数据可疑
 export function buildVerdict(db, horizon, targetTs, opts = {}) {
   const now = opts.now || Date.now();
-  const spanNeed = opts.spanDays ?? SPAN_ENOUGH_DAYS;
-  const nNeed = opts.nEnough ?? N_ENOUGH;
+  const th = thresholdsFor(horizon);
+  const spanNeed = opts.spanDays ?? th.spanDays;
+  const nNeed = opts.nEnough ?? th.n;
   const f = slotFacts(db, horizon, targetTs, now);
   const unit = horizon === '1h' ? '小时' : '日';
   const lines = [];
