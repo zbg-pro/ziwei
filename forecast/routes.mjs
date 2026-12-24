@@ -128,6 +128,17 @@ export function createRoutes(ctx) {
         { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
     }
 
+    // 封存检验：同为离线工具产物
+    if (p === '/api/fc/holdout') {
+      const file = path.join(path.dirname(ctx.dbFile), 'holdout.json');
+      if (!fs.existsSync(file)) return json(res, { ready: false, hint: '还没跑过封存检验：node tools/holdout-check.mjs 1h 600' });
+      try {
+        return json(res, { ready: true, ...JSON.parse(fs.readFileSync(file, 'utf8')) });
+      } catch (err) {
+        return json(res, { ready: false, hint: `holdout.json 读不了：${err.message}` });
+      }
+    }
+
     // 特征消融：读离线工具跑出来的结果（不在这里现算，避免拖慢页面）
     if (p === '/api/fc/ablation') {
       const file = path.join(path.dirname(ctx.dbFile), 'ablation.json');

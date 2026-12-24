@@ -64,6 +64,9 @@
 
   /* 表格 */
   table.fc { width: 100%; border-collapse: collapse; font-size: 13px; }
+  /* 列多的表在窄屏可以横向滚，别硬挤成一团 */
+  table.fc { display: block; overflow-x: auto; }
+  table.fc thead, table.fc tbody { display: table; width: 100%; border-collapse: collapse; }
   table.fc th, table.fc td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
   table.fc th:first-child, table.fc td:first-child { text-align: left; }
   table.fc th:nth-child(2), table.fc td:nth-child(2) { text-align: left; }
@@ -399,6 +402,16 @@
     <p class="hint mutedsm" id="wfFoot" style="margin:6px 0 0"></p>
   </div>
 
+  <!-- 封存检验 -->
+  <div class="card">
+    <h2>封存检验：调出来的参数，是本事还是过拟合 <small id="hoNote"></small></h2>
+    <p class="hint">前面几节都在同一段历史上看效果，容易"看过答案再改答案"。这里把历史按时间切成两段：<b>前 70% 训练段</b>（随便挑参数）、<b>后 30% 封存段</b>（一次都不许回看调参）。<br>
+      两张表回答两件事：① <b>选人靠不靠谱</b>——训练段最深得人心的方法，到封存段还是不是最强？掉到第几名？② <b>门槛灵不灵</b>——训练段挑出来的下注门槛，到封存段还赚不赚钱？和"不设门槛"比有没有改善。<br>
+      <b>怎么读</b>：封存段不是更好看就算赢，而是要和训练段<b>方向一致</b>；如果训练段赚、封存段亏，说明那套参数是在拟合噪声，不能拿去用。封存段一次只切一个时间点，样本也不长，别把一次结果当定论。</p>
+    <div id="hoTable" class="muted">加载中…</div>
+    <p class="hint mutedsm" id="hoFoot" style="margin:6px 0 0"></p>
+  </div>
+
   <!-- 特征消融 -->
   <div class="card">
     <h2>特征消融：10 个特征哪个在干活 <small id="ablNote"></small></h2>
@@ -494,6 +507,7 @@
         <tr><td class="k">LogLoss</td><td>对数损失：−[y·ln p + (1−y)·ln(1−p)] 的平均</td><td class="w">越低越好，<b>0.693 = 永远说 50%</b>。比 Brier 更狠：<b>嘴硬又错</b>罚得特别重（说 65% 结果跌）。</td></tr>
         <tr><td class="k">校准 / ECE</td><td>把上涨概率分箱，比较“预测均值”与“实际上涨频率”；ECE＝各箱加权偏离之和</td><td class="w">看第 ② 节校准图：点贴 45° 线＝概率可信。ECE 0 最好，<b>5% 以内能用</b>；十几以上就是“概率不能当概率用”。</td></tr>
         <tr><td class="k">区间覆盖%</td><td>真实涨跌落在“80% 预测区间”内的比例</td><td class="w">理想约 80%。明显偏低＝区间太窄（过度自信），明显偏高＝区间太宽（没信息）。</td></tr>
+        <tr><td class="k">q 值（多重比较）</td><td>把 12 条方法的 p 值放在一起做 BH-FDR 校正：q = p × 条数 ÷ 名次，再从大到小取累计最小</td><td class="w">q &lt; 0.05 才算"过了 12 条一起考"这条线，否则那个 55% 大概率是运气。样本不足 30 条不参与校正。</td></tr>
         <tr><td class="k">特征消融 / 系数</td><td>每次只拿掉一个特征重训，看同一段历史的命中率与 Brier 变化；系数是标准化后的权重</td><td class="w">去掉后<b>变差</b>＝这个特征有用；几乎不变＝可删；<b>反而变好</b>＝帮倒忙。这是单特征消融，测不出特征之间的组合效应。</td></tr>
         <tr><td class="k">门槛（pt）</td><td>|上涨概率 − 50%|，单位是百分点。10pt = 只押概率 ≥60% 或 ≤40% 的时段</td><td class="w">抬高门槛只是“少下注”，<b>不等于更准</b>。要看的信号是“笔数还够、每笔期望由负转正”。</td></tr>
         <tr><td class="k">实际涨跌 vs 预测幅度</td><td>该窗口收盘对收盘的涨跌（%） vs 方法预测的涨跌（%）</td><td class="w">柱子＝实际，细线＝预测。正负是方向，绝对差是误差；置零基线恒为 0%，它不是实际。</td></tr>

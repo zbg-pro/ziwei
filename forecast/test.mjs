@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS } from './models.mjs';
 import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
-import { Engine } from './engine.mjs';
+import { Engine, pAboveHalf, bhQ } from './engine.mjs';
 
 let bad = 0;
 const ok = (cond, name, extra = '') => {
@@ -270,6 +270,27 @@ const back = vd.getVerdict(db, '1h', vOk.targetTs);
 ok(back && back.title === vOk.title && back.lines.length === vOk.lines.length, '结论可存取');
 ok(vd.listVerdicts(db, '1h', { limit: 10 }).length >= 1, '历史可列');
 
+// ⑨ 显著性：p 值方向对、BH 校正只会让门槛更严
+ok(Math.abs(pAboveHalf(50, 100) - 0.5) < 1e-9, '50/100 命中 → p=0.5');
+ok(pAboveHalf(60, 100) < 0.03 && pAboveHalf(60, 100) > 0.01, '60/100 命中 → p≈0.023', String(pAboveHalf(60, 100)));
+ok(pAboveHalf(75, 100) < pAboveHalf(60, 100), '命中率越高 p 越小');
+const qs = bhQ([{ model: 'a', p: 0.001 }, { model: 'b', p: 0.02 }, { model: 'c', p: 0.6 }]);
+ok(qs.get('a') >= 0.001 && qs.get('c') >= 0.6, 'BH：最小 p 被放大 m/1 倍，最大 p 基本不动', JSON.stringify([...qs]));
+ok(qs.get('a') <= qs.get('b') && qs.get('b') <= qs.get('c'), 'BH 的 q 值随 p 单调');
+
+// ⑩ 封存检验产物自洽（存在才验，没跑过不算失败）
+const hoFile = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'holdout.json');
+if (fs.existsSync(hoFile)) {
+  const ho = JSON.parse(fs.readFileSync(hoFile, 'utf8'));
+  ok(ho.ready === true && ho.splitTs > 0, '封存检验有分界点');
+  ok(ho.models.every((m) => m.train && m.holdout), '每条方法都有训练段与封存段');
+  const trN = ho.models.reduce((a, m) => a + m.train.dirN, 0);
+  const hoN = ho.models.reduce((a, m) => a + m.holdout.dirN, 0);
+  ok(hoN > 0 && trN > hoN, '训练段样本应明显多于封存段（约 7:3）', `${trN}/${hoN}`);
+  ok(!ho.best || ho.best.holdoutRank >= 1, '训练段最强者在封存段有名次');
+  ok(ho.gate.every((g) => g.chosen >= 0 && Number.isFinite(g.holdoutNet)), '门槛检验数值齐全');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);

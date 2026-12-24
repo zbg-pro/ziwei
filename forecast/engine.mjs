@@ -575,6 +575,18 @@ export class Engine {
       };
     });
 
+    // 显著性 + 多重比较校正：先算每条方法的 p 值；再在所有"样本够用"的方法里做 BH 校正得 q 值。
+    // 只看 p 容易被"12 条里总有一条过线"骗到，q 值才是"经过这么多条一起考之后，还站得住"的那条线。
+    const tested = list.filter((m) => m.dirN >= 30 && m.hitRate !== null);
+    const pmap = new Map(tested.map((m) => [m.model, pAboveHalf(m.hit, m.dirN)]));
+    const qmap = bhQ([...pmap].map(([model, p]) => ({ model, p })));
+    for (const m of list) {
+      m.pValue = pmap.has(m.model) ? round(pmap.get(m.model), 4) : null;
+      m.qValue = qmap.has(m.model) ? round(qmap.get(m.model), 4) : null;
+      m.significant = m.qValue !== null && m.qValue < 0.05;
+      m.testedCount = tested.length;
+    }
+
     // 两条"零信息"基线：算出同一批时段里，永远押涨 / 永远押跌 各能中多少
     // 基线必须和上面同一口径（同一 scope），否则会出现"基线 163 个时段、模型只有 41 个"的错位
     const base = this.db.prepare(`SELECT s.dir_actual, f.rerun, f.sim, f.code_ver FROM forecasts f JOIN scores s ON s.forecast_id = f.id
@@ -721,6 +733,38 @@ function pctOf(rows, key) {
 }
 
 // Wilson 95% 置信区间（小样本也不失真）
+// 正态尾部概率的近似（Abramowitz-Stegun 7.1.26，误差 <1.5e-7），够用来算显著性
+function erfc(x) {
+  const z = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * z);
+  const y = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  const v = y * Math.exp(-z * z);
+  return x >= 0 ? v : 2 - v;
+}
+
+// 单侧二项检验：零假设"命中率 = 50%（纯瞎猜）"。p 越小，越不像运气。
+// 用正态近似（n≥30 足够准），不用精确二项分布，是为了不让页面为此多算几万次组合数。
+export function pAboveHalf(hit, n) {
+  if (!n || n < 1) return null;
+  const z = ((hit / n) - 0.5) / Math.sqrt(0.25 / n);
+  return Math.min(1, Math.max(0, 0.5 * erfc(z / Math.SQRT2)));
+}
+
+// Benjamini–Hochberg：同时考 12 条方法，总有一条"碰巧"过 5% 线。
+// 把 m 个 p 值从小到大排，第 k 个的 q = p_k × m / k，再从大到小取累计最小（保证单调）。
+export function bhQ(pairs) {
+  const m = pairs.length;
+  if (!m) return new Map();
+  const sorted = [...pairs].sort((a, b) => a.p - b.p);
+  let prev = 1;
+  for (let k = m - 1; k >= 0; k--) {
+    const q = Math.min(prev, (sorted[k].p * m) / (k + 1));
+    sorted[k].q = Math.min(1, q);
+    prev = sorted[k].q;
+  }
+  return new Map(sorted.map((x) => [x.model, x.q]));
+}
+
 function wilson(k, n) {
   if (!n) return [0, 0];
   const z = 1.96;

@@ -117,6 +117,7 @@ const TIPS = {
   netSum: '累计%＝这段时间按 1 单位本金一路累加的收益（% 本金）。0 以上才赚；样本少时曲线形状别当真。',
   mae: 'MAE%＝预测幅度与真实涨跌的平均绝对误差（百分点），衡量“幅度猜得准不准”，与方向对错无关。',
   brier: 'Brier＝概率预测的均方误差，越低越好。<b>0.25 相当于永远说 50%</b>，低于它才算概率有信息量。',
+  qValue: 'q 值＝多重比较校正后的显著性（BH-FDR）。同时考 12 条方法，哪怕全是瞎猜，也总有一条"碰巧"过 5% 线；q 值就是把这个运气扣掉。<b>q &lt; 0.05 才算真的站得住</b>；q 越大越像运气。样本不足 30 条的方法不算，显示「—」。',
   logLoss: 'LogLoss（对数损失）＝比 Brier 更狠的概率评分，<b>0.693 相当于永远说 50%</b>，越低越好。它对“嘴硬又错”罚得特别重：说 65% 结果跌，罚得比说 52% 重得多。',
   coverage: '区间覆盖%＝真实涨跌落进“80% 预测区间”的比例。理想约 80%；偏低＝区间太窄，偏高＝区间太宽没用。',
   sampleTag: '样本＝可判次数所处的档位：偏少（&lt;30）时命中率会上下乱跳，别急着下结论。',
@@ -763,10 +764,14 @@ async function renderRank() {
       fmt(m.brier, 4),
       m.logLoss === null || m.logLoss === undefined ? '—' : fmt(m.logLoss, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
+      // 多重比较校正后的显著性：q<0.05 才算"过了 12 条一起考"这条线
+      m.qValue === null || m.qValue === undefined ? '<span class="mutedsm">—</span>'
+        : m.significant ? `<b class="up">${fmt(m.qValue, 3)}</b> <span class="badge">显著</span>`
+          : `<span class="muted">${fmt(m.qValue, 3)}</span>`,
       flag[m.sample] || '',
     ];
   });
-  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('sampleTag', '样本')]);
+  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q 值'), tp('sampleTag', '样本')]);
 
   // 样本量提示：让"命中率 57% 但只测了 40 次"这件事在页面上自己说出来
   const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
@@ -774,6 +779,62 @@ async function renderRank() {
   $('rankSample').textContent = maxN >= need
     ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
     : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`;
+}
+
+// ---------- 封存检验（读离线工具写的 holdout.json） ----------
+async function renderHoldout() {
+  const host = $('hoTable');
+  if (!host) return;
+  let d;
+  try { d = await api('/api/fc/holdout'); } catch (e) { host.innerHTML = `<div class="muted">读不到封存检验：${esc(e.message)}</div>`; return; }
+  if (!d.ready) {
+    host.innerHTML = `<div class="muted">还没跑过封存检验。命令行执行一次就有：<br><code>node tools/holdout-check.mjs ${state.horizon} ${state.horizon === '1h' ? 600 : 300}</code></div>`;
+    $('hoNote').textContent = ''; $('hoFoot').textContent = '';
+    return;
+  }
+  $('hoNote').textContent = `${d.horizon} · 回放 ${d.steps} 步 · 分界 ${d.splitLabel} UTC`;
+  const best = d.best;
+  const models = [...(d.models || [])].sort((a, b) => (b.train.hitRate ?? -1) - (a.train.hitRate ?? -1));
+  const rows1 = models.map((m) => {
+    const meta = M[m.model] || { name: m.model, color: '#888' };
+    const isBest = best && best.model === m.model;
+    const drop = m.train.hitRate !== null && m.holdout.hitRate !== null ? m.holdout.hitRate - m.train.hitRate : null;
+    return [
+      `<span style="color:${meta.color}">●</span> ${meta.name} ${isBest ? '<span class="badge">训练段最强</span>' : ''}`,
+      m.train.hitRate === null ? '—' : `${fmt(m.train.hitRate, 1)}% <span class="mutedsm">n=${m.train.dirN}</span>`,
+      m.holdout.hitRate === null ? '—' : `${fmt(m.holdout.hitRate, 1)}% <span class="mutedsm">n=${m.holdout.dirN}</span>`,
+      drop === null ? '—' : `<span class="${drop >= 0 ? 'up' : 'down'}">${drop > 0 ? '+' : ''}${fmt(drop, 1)} pt</span>`,
+      m.holdout.netPerBet === null ? '—' : `<span class="${m.holdout.netPerBet > 0 ? 'up' : 'down'}">${m.holdout.netPerBet > 0 ? '+' : ''}${fmt(m.holdout.netPerBet, 3)}%</span>`,
+    ];
+  });
+  let html = table(rows1, ['方法', '训练段命中', '封存段命中', '变化', '封存段每笔']);
+
+  const gates = d.gate || [];
+  if (gates.length) {
+    html += '<p class="hint" style="margin:14px 0 4px"><b>门槛检验</b>：训练段挑门槛，封存段验效果（每笔＝扣 0.1% 成本后单笔收益）</p>';
+    html += table(gates.map((g) => {
+      const better = g.holdoutNet > g.holdoutNetGate0;
+      return [
+        (M[g.model] || {}).name || g.model,
+        `${Math.round(g.chosen * 100)} pt`,
+        `<span class="${g.trainNet > 0 ? 'up' : 'down'}">${g.trainNet > 0 ? '+' : ''}${fmt(g.trainNet, 2)}%</span> <span class="mutedsm">(${g.trainBets} 笔)</span>`,
+        `<span class="${g.holdoutNet > 0 ? 'up' : 'down'}">${g.holdoutNet > 0 ? '+' : ''}${fmt(g.holdoutNet, 2)}%</span> <span class="mutedsm">(${g.holdoutBets} 笔)</span>`,
+        `<span class="${g.holdoutNetGate0 > 0 ? 'up' : 'down'}">${g.holdoutNetGate0 > 0 ? '+' : ''}${fmt(g.holdoutNetGate0, 2)}%</span>`,
+        better ? '<span class="badge">门槛有帮助</span>' : '<span class="badge warn">门槛没帮上</span>',
+      ];
+    }), ['方法', '训练段选的', '训练段净收益', '封存段净收益', '封存段不设门槛', '判读']);
+  }
+  host.innerHTML = html;
+
+  const parts = [];
+  if (best) {
+    parts.push(`训练段最强是 ${(M[best.model] || {}).name || best.model}（${best.trainHit}%，从 ${best.pool} 条里选），封存段 ${best.holdoutHit}%、排第 ${best.holdoutRank}——${best.holdoutRank <= 2 ? '名次基本守住了，选人没有明显过拟合' : '名次掉得厉害，说明“训练段最强”多半是运气'}`);
+  }
+  const gateWins = gates.filter((g) => g.holdoutNet > g.holdoutNetGate0).length;
+  if (gates.length) parts.push(`门槛在封存段${gateWins ? `有 ${gateWins}/${gates.length} 条比不设门槛更好` : '一条都没能比不设门槛更好'}，${gateWins === gates.length ? '可以继续用' : '先别据此加仓'}`);
+  const anyPositive = models.some((m) => (m.holdout.netPerBet ?? -1) > 0);
+  parts.push(anyPositive ? '封存段里有方法扣成本后仍为正' : '封存段里没有一条方法扣成本后为正——现状是"都在亏手续费"，还谈不上策略');
+  $('hoFoot').textContent = `结论：${parts.join('；')}。`;
 }
 
 // ---------- 特征消融（读离线工具写的 ablation.json） ----------
@@ -1166,14 +1227,14 @@ async function loadAll() {
   await loadSeries();
   renderCharts();
   renderToday(st);
-  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation()]);
+  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout()]);
 }
 
 // 只切换周期/窗口时重载图表和统计，不重建方法卡
 async function reloadPeriod() {
   await loadSeries();
   renderCharts();
-  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation()]);
+  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout()]);
   const st = await api('/api/fc/status');
   renderToday(st);
 }
