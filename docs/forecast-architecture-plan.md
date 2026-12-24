@@ -187,7 +187,8 @@ public/forecast/
 | 2026-12-24 | C3 | `43c8698` / tag `fc-c3-export` | 结论卡新增「复制本期结论」（纯文本拼装 + 剪贴板，带降级）与「导出本期 PNG」（canvas 离屏绘制，不引外部库），附操作结果提示 |
 | 2026-12-24 | C4 | `8c33871` / tag `fc-c4-status` | 页面顶部新增本期状态条：调度心跳（正常/略慢/可能停了）、数据完整性（到期未结/单源运行/多源校验）、结论状态（复用 VD_LABEL），与结论卡联动刷新 |
 | 2026-12-24 | C5 | `73fff52` / tag `fc-c5-modules` | 前端拆模块第一步：抽出 `public/forecast/core.js`（元数据/状态/格式化/接口/表格/提示）与 `public/forecast/views/rank.js`（成绩排行视图），入口改为 ES module；`server.mjs` 静态路由支持 `/forecast/**/*.js`；其余视图留待后续继续拆 |
-| 下一步 | 架构四层拆分 | — | 按计划把后端收敛为 `forecast/app.mjs` 装配 + `routes.mjs` + `service/*` + `domain/*` + `infra/*`，`server.mjs` 只留少量装配调用；前端其余视图继续拆到 `public/forecast/views/*` |
+| 2026-12-24 | D1 | `e08a10a` / tag `fc-d1-sancai` | 三才术数 v2：新增 `forecast/sancai.mjs`（天时=原六爻/八字/紫微/测字时间盘；地利=MA20 位置+5 根动量，ATR 归一；人和=期现溢价/多空比/资金费率 z 值，只用 `ts<targetTs` 快照）；三才权重 0.5/0.25/0.25，人和缺失时 0.6/0.4；`features.divine.sancai` 落三段明细与原始分量；新增单测 8 组；真实库 1h/1d 抽检明细正常，历史行未改写 |
+| 下一步 | D2 / D3 | — | 按第 10 节：D2 数据与评估补齐（1h 回填、多源校验、强基线、真实成本口径）；D3 剥洋葱新页 `/forecast/lite`（旧页不动）；再 D4 术数预注册与对照、D5 架构四层拆分 |
 
 ### B2 的 A/B 结论（为什么默认关闭）
 
@@ -203,3 +204,40 @@ public/forecast/
 因此：代码与工具留下，**默认关闭**（`settings.mktFeatures='1'` 或 `FC_MKT_FEATURES=1` 才启用），
 等市场快照攒到 3 个月以上（或换特征形式：如 funding 的绝对水平、多空比变化率而非 Z 值）再重跑这张表决定。
 `npm run audit` 里第 9 项会持续显示这件事的状态。
+
+---
+
+## 10. D 档开发计划：三才术数 + 剥洋葱新页 + 数据/评估升级
+
+> 目标：在不破坏旧 `/forecast` 看板与历史成绩的前提下，把「术数 = 天时 + 地利 + 人和」做实，
+> 再补数据与评估短板，最后提供一套从一句话结论逐层深入的新交互。
+
+| 步骤 | 交付 | 验收标准 |
+|---|---|---|
+| **D1 三才术数 v2** | 新增 `forecast/sancai.mjs`：天时（divine 原盘/卦）+ 地利（MA20 位置 + 5 根动量）+ 人和（期现溢价/多空比/资金费率 z 值）；四条术数统一走三才合参并落 `features.divine.sancai` | 单测 8 组；全量回归通过；真实库一条预测可看到三段明细；旧 `forecasts/scores` 原样保留 |
+| **D2 数据与评估** | 回填 1h 历史（目标 1 年）、增加可用第二现货源、保留更久 1h K 线；强基线（alwaysUp/Down、持续性、EWMA 波动率）；账本改下一根开盘成交 + 滑点；Brier 分解/校准曲线 | 回填脚本幂等；页面/接口无未来数据；新增单测；live/rerun/sim 严格分离 |
+| **D3 剥洋葱新页** | 新增 `/forecast/lite`（旧 `/forecast` 不动），复用现有 API：L0 一句话结论 → L1 三条依据 → L2 核心组对照（术数收实验折叠）→ L3 推演过程 + 旧版入口 | 所有数字带人话解释与分子/分母；手机优先；静态断言 + smoke + 截图核对 |
+| **D4 术数预注册与对照** | 三才权重与规则冻结；页面显示天时/地利/人和明细；对照基线/时辰季节/随机 placebo；样本不足不结论 | 固定协议写入文档；达到 live 门槛前只展示实验记录；不事后调参 |
+| **D5 架构四层拆分** | `forecast/app.mjs` 装配 + `routes.mjs` + `service/*` + `domain/*` + `infra/*`，`server.mjs` 只留少量调用；前端其余视图继续拆 | `arch.test.mjs` + 全量回归 + smoke + `./start.sh` 启动验证 |
+| **D6 复盘** | 等 live 样本达到门槛后评估三才术数各法，再决定保留/归档；整理产品定位 | 结论只依据 live 数据；附证据与置信区间 |
+
+### D1 任务分解（先执行）
+
+**Files**
+- Create: `forecast/sancai.mjs`（纯函数：`diScore` / `renScore` / `sancaiScore`）
+- Modify: `forecast/models.mjs`（术数循环改调 `sancaiScore`，把 `sancai` 明细写入 features）
+- Test: `forecast/test.mjs`（新增「⑱ D1 三才术数」单测块）
+
+**口径（预注册）**
+- 地利：`0.6 × clamp(dev/ATR/2) + 0.4 × clamp(mom5/ATR/2)`；dev = 收盘相对 MA20 偏离%，mom5 = 最近 1~5 根均收益%；范围 [-1,1]。
+- 人和：快照只用 `ts < targetTs`；至少 13 条（12 条参考 + 最新）才计算；`0.40×z(期现溢价) − 0.40×z(多空比) − 0.20×z(资金费率)`，z 夹 [-3,3]；不足则 `available=false`、score=0。
+- 合参：人和可用时 `0.50×天时 + 0.25×地利 + 0.25×人和`；缺失时 `0.60×天时 + 0.40×地利`。
+- 不承诺幅度：术数仍 `pct=null`；方向仍 `|score|≥0.35` 才表态，`p=clamp(0.5+0.15×score,0.35,0.65)`。
+- 说明：本次是正式冻结前优化；**不改写历史 `forecasts/scores`**，每行带 `code_ver` 可区分版本；冻结后若再改规则按 PRD 换模型名。
+
+**测试（TDD）**
+1. 上涨/下跌 K 线序列 → 地利方向符号正确，明细含均线与动量说明。
+2. 人和：拥挤快照（溢价高 + 多空比高 + 资金费率高）→ 反向偏空；未来快照不影响结果；不足按中性并明示。
+3. 三才合参：明细含天时/地利/人和；权重和为 1；人和缺失权重降为 0.6/0.4；同输入同输出。
+4. 接入 predictAll：features 带 sancai 明细；仍守概率夹紧、不给幅度。
+5. 跑 `node forecast/arch.test.mjs && node forecast/test.mjs`，全绿；真实库抽一条预测核对；提交并打 tag `fc-d1-sancai`。
