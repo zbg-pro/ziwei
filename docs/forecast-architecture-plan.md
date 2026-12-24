@@ -182,7 +182,12 @@ public/forecast/
 | 2026-12-24 | B2 | 见 tag `fc-b2-mktfeat` | 市场特征进逻辑回归：`fundZ`（资金费率 48h Z）、`lsrZ`（多空比 48h Z）、`oiChg`（持仓量 6h 变化%）。`tools/backfill-market.mjs` 回填 498 条小时快照（20.8 天）；覆盖率 <60% 自动退回纯 K 线特征。**A/B 结论：无增益 → 默认关闭**（见下） |
 | 2026-12-24 | B3 补 | 同上 | ③ 纸面账本顶部加"一句话结论"条：真实成本 0.2% 下几条为正、最好/最差、与抛硬币对照、样本够不够，全部由数据算，缺数据就说缺 |
 | 2026-12-24 | B4 | `538d6ef` / tag `fc-b4-source` | 结算来源声明：新增 `settlement.mjs`（纯函数），`scores` 增 `source_exchange/source_close_ts/source_meta`（幂等 `ALTER TABLE`，旧行保持 NULL，读取时按 `legacy` 声明还原，不改写历史）；主源 binance 收盘价 + 目标收线/写入时点；有第二源时最大价差 > 0.5% 标数据可疑、不计成绩；不足两源明示单源运行、不做分歧判定。结论正文/证据、每日飞书推送、`/api/fc/status`（`yesterdaySettlement`/`hourLastSettlement`）、`/api/fc/health`（`settlement`）、页面「上期结算」与「运行脉动」均写明；独立单测 9 组断言，实测真实库迁移后接口返回完整声明 |
-| 下一步 | C 档 | — | C1 手机适配（菜单折叠、表格默认 6 列 + 展开全部）；随后 C2 运维收纳 / C3 结论复制导出 / C4 状态条 / C5 前端拆模块，再做架构四层拆分 |
+| 2026-12-24 | C1 | `e4a8b71` / tag `fc-c1-mobile` | 手机适配：窄屏（≤980px）侧栏折叠为「☰ 菜单」按钮，点导航项自动收起；宽表（>6 列）窄屏默认只显示前 6 列，带「展开全部 N 列 / 收起」切换，桌面端不受影响 |
+| 2026-12-24 | C2 | `31d46c1` / tag `fc-c2-ops` | 运维收纳：立即预测/立即结算/抓一次行情、飞书推送、备份与恢复统一收进「运维」折叠区，阅读主流程只保留周期/口径筛选与证据 |
+| 2026-12-24 | C3 | `43c8698` / tag `fc-c3-export` | 结论卡新增「复制本期结论」（纯文本拼装 + 剪贴板，带降级）与「导出本期 PNG」（canvas 离屏绘制，不引外部库），附操作结果提示 |
+| 2026-12-24 | C4 | `8c33871` / tag `fc-c4-status` | 页面顶部新增本期状态条：调度心跳（正常/略慢/可能停了）、数据完整性（到期未结/单源运行/多源校验）、结论状态（复用 VD_LABEL），与结论卡联动刷新 |
+| 2026-12-24 | C5 | `73fff52` / tag `fc-c5-modules` | 前端拆模块第一步：抽出 `public/forecast/core.js`（元数据/状态/格式化/接口/表格/提示）与 `public/forecast/views/rank.js`（成绩排行视图），入口改为 ES module；`server.mjs` 静态路由支持 `/forecast/**/*.js`；其余视图留待后续继续拆 |
+| 下一步 | 架构四层拆分 | — | 按计划把后端收敛为 `forecast/app.mjs` 装配 + `routes.mjs` + `service/*` + `domain/*` + `infra/*`，`server.mjs` 只留少量装配调用；前端其余视图继续拆到 `public/forecast/views/*` |
 
 ### B2 的 A/B 结论（为什么默认关闭）
 
