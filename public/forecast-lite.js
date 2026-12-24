@@ -112,7 +112,55 @@ function renderL2(stats) {
   }
 }
 
-function renderL3(verdict, stats, status) {
+function renderDivine(d) {
+  const host = $('l3divine');
+  if (!host) return;
+  if (!d) { host.innerHTML = '<p class="hint">三才明细接口暂时读不到。</p>'; return; }
+  const tgt = d.targetTs ? stamp(d.targetTs, state.horizon) : '—';
+  let html = `<p class="hint">协议版本 <b>${esc(d.version || '—')}</b> · 最新一期 ${esc(tgt)} · ${esc(d.note || '')}</p>`;
+  const items = d.items || [];
+  const withSc = items.filter((x) => x.hasSancai && x.sancai);
+  const dirTxt = { up: '看涨', down: '看跌', flat: '看平', abstain: '弃权' };
+  if (!items.length) {
+    html += '<p class="hint">暂无术数预测记录。</p>';
+  } else if (!withSc.length) {
+    html += '<p class="hint">最新一期由旧版口径生成，尚无天时/地利/人和明细；下一期预测起按 sancai-v1 落库展示。</p>';
+  } else {
+    html += items.map((x) => {
+      const sc = x.sancai;
+      const ren = sc ? (sc.renAvailable ? signed(sc.ren, 2) : '中性（数据不足）') : '—';
+      return `<div class="card" style="margin-top:8px">
+        <h3>${esc(x.name)} · ${esc(dirTxt[x.dirPred] || x.dirPred || '—')} · 合分 ${x.score === null ? '—' : signed(x.score, 2)}</h3>
+        <p><b>天时</b> ${sc ? signed(sc.tian, 2) : '—'} · <b>地利</b> ${sc ? signed(sc.di, 2) : '—'} · <b>人和</b> ${sc ? ren : '—'}
+          ${x.pUp !== null && x.pUp !== undefined ? ` · 上涨概率 ${fmt(Number(x.pUp) * 100, 1)}%` : ''}</p>
+        <p>${esc(x.detail || '')}</p>
+        <p class="hint" style="margin:4px 0 0">${x.rerun ? '补算' : '赛前'} · ${esc(x.codeVer || '')}</p>
+      </div>`;
+    }).join('');
+  }
+  const rows = (d.audit || []).filter((a) => a.dirN > 0);
+  if (rows.length) {
+    const body = rows.map((a) => {
+      const cmp = (b) => (b && b.n ? `${fmt(b.hitRate, 1)}%（n=${b.n}）` : '—');
+      return `<tr>
+        <td>${esc(a.name || nameOf(a.model))}</td>
+        <td>${a.dirN}</td>
+        <td>${fmt(a.hitRate, 1)}%${a.ciLow !== null && a.ciHigh !== null ? ` <span class="muted">[${fmt(a.ciLow, 1)}–${fmt(a.ciHigh, 1)}]</span>` : ''}</td>
+        <td>${cmp(a.baseZhi)}</td>
+        <td>${cmp(a.coin)}</td>
+        <td>${a.placebo ? fmt(a.placebo.pValue, 3) : '—'}</td>
+        <td class="muted">${esc(a.sample || '')}${a.ready ? '' : ' · 不下结论'}</td>
+      </tr>`;
+    }).join('');
+    html += '<h3 class="sub">预注册对照（live · 仅 sancai-v1 赛前行）</h3>'
+      + `<div class="tbl"><table><thead><tr><th>方法</th><th>可判</th><th>命中 [95%CI]</th><th>时辰季节</th><th>抛硬币</th><th>placebo p</th><th>样本</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  } else {
+    html += '<p class="hint">尚无 sancai-v1 赛前已结算样本，对照表暂空——不拿模拟/补算行充数。</p>';
+  }
+  host.innerHTML = html;
+}
+
+function renderL3(verdict, stats, status, divine) {
   const blocks = [];
   for (const [tag, v] of [['本期', verdict.cur], ['上一期', verdict.last]]) {
     if (!v) continue;
@@ -142,6 +190,7 @@ function renderL3(verdict, stats, status) {
     : '<p class="hint">本期还没有逐条预测记录。</p>';
 
   $('l3foot').textContent = `周期 ${state.horizon} · 窗口 ${stats.window} 天 · 口径 live（只算赛前真实预测）· 代码版本 ${verdict.codeVer || '—'}`;
+  renderDivine(divine);
 }
 
 async function load(horizon) {
@@ -149,15 +198,16 @@ async function load(horizon) {
   document.querySelectorAll('#hzSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.h === horizon)));
   const windowDays = horizon === '1d' ? 365 : 90;
   try {
-    const [verdict, stats, status] = await Promise.all([
+    const [verdict, stats, status, divine] = await Promise.all([
       api(`/api/fc/verdict?horizon=${horizon}`),
       api(`/api/fc/stats?horizon=${horizon}&window=${windowDays}&scope=live`),
       api('/api/fc/status'),
+      api(`/api/fc/divine?horizon=${horizon}&window=${windowDays}`),
     ]);
     renderL0(verdict.cur, verdict.last);
     renderL1(verdict, stats, status);
     renderL2(stats);
-    renderL3(verdict, stats, status);
+    renderL3(verdict, stats, status, divine);
   } catch (e) {
     $('l0state').textContent = '读取失败';
     $('l0state').className = 'state bad';

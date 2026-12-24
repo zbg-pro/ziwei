@@ -23,6 +23,7 @@ const cases = [
   { name: '运行健康', method: 'GET', path: '/api/fc/health', expect: ['jobs24', 'candles', 'pending'] },
   { name: '预测成绩单', method: 'GET', path: '/api/fc/stats?horizon=1d&window=30', expect: ['models'] },
   { name: '预测结论', method: 'GET', path: '/api/fc/verdict?horizon=1d', expect: ['cur', 'last', 'lines'] },
+  { name: '术数三才面板', method: 'GET', path: '/api/fc/divine?horizon=1h&window=90', expect: ['version', 'items', 'audit'] },
   { name: '预测曲线', method: 'GET', path: '/api/fc/series?horizon=1h&window=7&model=ens', expect: ['['] },
   { name: '备份列表', method: 'GET', path: '/api/fc/backups', expect: ['['] },
 ];

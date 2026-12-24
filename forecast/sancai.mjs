@@ -90,10 +90,12 @@ export function renScore(hist, targetTs = Infinity) {
   };
 }
 
-export const SANCAI_WEIGHTS = {
-  full: { tian: 0.5, di: 0.25, ren: 0.25 },
-  noRen: { tian: 0.6, di: 0.4, ren: 0 },
-};
+// D4 预注册：规则与权重从 sancai-v1 起冻结；再改公式/权重要升版本并换模型名，旧成绩永久保留。
+export const SANCAI_VERSION = 'sancai-v1';
+export const SANCAI_WEIGHTS = Object.freeze({
+  full: Object.freeze({ tian: 0.5, di: 0.25, ren: 0.25 }),
+  noRen: Object.freeze({ tian: 0.6, di: 0.4, ren: 0 }),
+});
 
 // ---------- 三才合参：天时为主，地利人和校正 ----------
 export function sancaiScore(kind, targetTs, { rows = [], market = null } = {}) {
@@ -116,6 +118,7 @@ export function sancaiScore(kind, targetTs, { rows = [], market = null } = {}) {
     score,
     detail,
     sancai: {
+      version: SANCAI_VERSION,
       tian: round(tian.score),
       di: round(di.score),
       ren: ren.available ? round(ren.score) : null,

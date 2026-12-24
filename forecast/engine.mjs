@@ -10,6 +10,9 @@ import { fetchMarketSnap } from './market.mjs';
 import { ledgerOf, costSweep, COST_OPT_PCT, COST_EXEC_PCT, SLIPPAGE_PCT, execRawOf } from './ledger.mjs';
 import { buildSettlement, settlementOf, settlementLine } from './settlement.mjs';
 import { CODE_VER } from './version.mjs';
+import { DIVINE_MODELS } from './divine.mjs';
+import { SANCAI_VERSION } from './sancai.mjs';
+import { placeboTest } from './placebo.mjs';
 import * as q from './db.mjs';
 import * as vd from './verdict.mjs';
 import { erfc, pAboveHalf, mcnemar, bhQ, wilson, bootCI } from './statmath.mjs';
@@ -1040,6 +1043,98 @@ export class Engine {
     const dataSpanDays = cc && cc.a ? round((cc.b - cc.a) / DAY, 1) : 0;
     return { horizon, window, scope, ver: want, codeVer: CODE_VER, vers, dataSpanDays,
       total: rows.length, simCount, all: rows.length, targets: bn, models: list };
+  }
+
+  // ---------- 术数三才面板（D4：预注册 sancai-v1 的实验记录 + 对照） ----------
+  // 只读库、不改历史；audit 只数赛前 live 且带 sancai features 的行（旧版纯时间术数不算 v1 样本）。
+  divineBoard(horizon = '1h', window = 90, { targetTs = null } = {}) {
+    const since = Date.now() - window * DAY;
+    const parseF = (raw) => { try { return raw ? JSON.parse(raw) : {}; } catch { return {}; } };
+    const hasSancai = (f) => !!(f && f.sancai && typeof f.sancai === 'object');
+    const divineSet = new Set(DIVINE_MODELS);
+    const inList = DIVINE_MODELS.map(() => '?').join(',');
+    const baseSql = `SELECT f.id, f.model, f.target_ts, f.p_up, f.dir_pred, f.pct_pred, f.rerun, f.sim, f.code_ver, f.features,
+        s.actual_pct, s.dir_actual, s.hit_dir, s.suspicious, s.scored_at
+      FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
+      WHERE f.horizon=? AND f.sim=0 AND f.model IN (${inList})`;
+    const baseParams = [horizon, ...DIVINE_MODELS];
+    let latestRows;
+    if (Number.isFinite(targetTs)) {
+      latestRows = this.db.prepare(`${baseSql} AND f.target_ts=? ORDER BY f.id`).all(...baseParams, targetTs);
+    } else {
+      const rows = this.db.prepare(`${baseSql} ORDER BY f.target_ts DESC, f.id ASC`).all(...baseParams);
+      const withS = rows.filter((r) => hasSancai(parseF(r.features)));
+      const pick = withS.length ? withS : rows;
+      latestRows = pick.length ? pick.filter((r) => r.target_ts === pick[0].target_ts) : [];
+    }
+    const order = new Map(DIVINE_MODELS.map((m, i) => [m, i]));
+    latestRows.sort((a, b) => order.get(a.model) - order.get(b.model));
+    const items = latestRows.map((r) => {
+      const f = parseF(r.features);
+      const sc = hasSancai(f) ? { ...f.sancai, version: f.sancai.version || SANCAI_VERSION } : null;
+      return {
+        model: r.model, name: vd.NAMES[r.model] || r.model, targetTs: r.target_ts,
+        pUp: r.p_up, dirPred: r.dir_pred, pctPred: r.pct_pred,
+        rerun: !!r.rerun, sim: !!r.sim, codeVer: r.code_ver,
+        actualPct: r.actual_pct, dirActual: r.dir_actual, hitDir: r.hit_dir,
+        hasSancai: !!sc, score: f.score ?? null, detail: f.detail || '', sancai: sc,
+      };
+    });
+
+    const liveAll = this.db.prepare(`SELECT f.model, f.target_ts, f.dir_pred, f.p_up, f.code_ver, f.rerun, f.sim, f.features,
+        s.dir_actual, s.hit_dir, s.suspicious
+      FROM forecasts f JOIN scores s ON s.forecast_id=f.id
+      WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
+      .filter((r) => !r.rerun && !r.sim && !r.suspicious)
+      .map((r) => ({ ...r, feat: parseF(r.features) }));
+    const isDir = (r) => (r.dir_pred === 'up' || r.dir_pred === 'down')
+      && (r.dir_actual === 'up' || r.dir_actual === 'down');
+    const need = vd.thresholdsFor(horizon);
+    const audit = DIVINE_MODELS.map((model) => {
+      const mine = liveAll.filter((r) => r.model === model && hasSancai(r.feat) && isDir(r))
+        .sort((a, b) => a.target_ts - b.target_ts);
+      const dirN = mine.length;
+      const hit = mine.filter((r) => r.hit_dir === 1).length;
+      const rate = dirN ? hit / dirN : null;
+      const ci = dirN ? wilson(hit, dirN) : null;
+      const slots = new Set(mine.map((r) => r.target_ts));
+      const spanDays = dirN ? round((mine[dirN - 1].target_ts - mine[0].target_ts) / DAY, 1) : 0;
+      const baseOf = (name) => {
+        const xs = liveAll.filter((r) => r.model === name && isDir(r) && slots.has(r.target_ts));
+        const n = xs.length;
+        const h = xs.filter((r) => r.hit_dir === 1).length;
+        return {
+          n, hit: h,
+          hitRate: n ? round((h / n) * 100, 1) : null,
+          edge: n && rate !== null ? round((rate - h / n) * 100, 1) : null,
+        };
+      };
+      const placebo = placeboTest(mine.map((r) => r.dir_pred), mine.map((r) => r.dir_actual));
+      return {
+        model, name: vd.NAMES[model] || model,
+        n: mine.length, dirN, hit,
+        hitRate: rate === null ? null : round(rate * 100, 1),
+        ciLow: ci ? round(ci[0] * 100, 1) : null,
+        ciHigh: ci ? round(ci[1] * 100, 1) : null,
+        spanDays,
+        sample: dirN < 30 ? '样本不足' : dirN < 100 ? '偏少' : '正常',
+        ready: dirN >= need.n && spanDays >= need.spanDays,
+        coin: baseOf('coin'),
+        baseZhi: baseOf('baseZhi'),
+        placebo,
+      };
+    });
+    const anyReady = audit.some((a) => a.ready);
+    const needTxt = horizon === '1d' ? `${need.n} 天可判并跨 ${need.spanDays} 天` : `${need.n} 次可判并跨 ${need.spanDays} 天`;
+    const note = anyReady
+      ? `已达到 pre-registered live 门槛（${needTxt}）；仍需结合 95%CI / q 值判断，不单看命中率。`
+      : `未达到 pre-registered live 门槛（${needTxt}）；当前只展示实验记录，不下强弱结论，不事后调参。`;
+    return {
+      horizon, window, codeVer: CODE_VER, version: SANCAI_VERSION,
+      targetTs: items.length ? items[0].targetTs : null,
+      items, audit, note,
+      liveSancaiRows: liveAll.filter((r) => divineSet.has(r.model) && hasSancai(r.feat)).length,
+    };
   }
 
   // ---------- 概率校准 ----------

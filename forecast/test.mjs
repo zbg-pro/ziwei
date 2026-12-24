@@ -8,7 +8,8 @@ import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, 
 import { Engine, pAboveHalf, bhQ, mcnemar, CANDLE_RETENTION_DAYS } from './engine.mjs';
 import { tierOf, CORE } from './verdict.mjs';
 import { ledgerOf, costSweep, execRawOf, SLIPPAGE_PCT } from './ledger.mjs';
-import { diScore, renScore, sancaiScore } from './sancai.mjs';
+import { diScore, renScore, sancaiScore, SANCAI_VERSION, SANCAI_WEIGHTS } from './sancai.mjs';
+import { placeboTest } from './placebo.mjs';
 import { parseCandles } from './sources.mjs';
 import { backfillCandles } from './candle-backfill.mjs';
 import { persistDir, ewmaVolPct, ewmaBand } from './baselines.mjs';
@@ -840,6 +841,68 @@ if (fs.existsSync(hoFile)) {
   }
 }
 
+// ㉑ D4 术数预注册（sancai-v1）+ 三才明细面板 + 基线/时辰/placebo 对照
+{
+  ok(SANCAI_VERSION === 'sancai-v1' && Object.isFrozen(SANCAI_WEIGHTS.full) && Object.isFrozen(SANCAI_WEIGHTS.noRen),
+    '三才协议 sancai-v1 已冻结（权重对象不可改）');
+  const calls = ['up', 'up', 'up', 'up', 'up', 'up', 'up', 'up', 'down', 'down'];
+  const actuals = ['up', 'up', 'up', 'up', 'up', 'up', 'up', 'up', 'down', 'down'];
+  const p1 = placeboTest(calls, actuals);
+  ok(p1 && p1.n === 10 && p1.hits === 10 && p1.pValue < 0.05 && p1.pValue > 0, 'placebo：10 次全对且方向有分布 → p<0.05', JSON.stringify(p1));
+  ok(placeboTest(calls, actuals).pValue === p1.pValue, 'placebo：固定种子同输入同输出');
+  ok(placeboTest([], []) === null, 'placebo：空样本返回 null');
+  const p2 = placeboTest(['up', 'down'], ['up', 'down']);
+  ok(p2 && Math.abs(p2.pValue - 0.5) < 0.15, 'placebo：样本小时 p 值大方承认是运气', JSON.stringify(p2));
+
+  const d4File = path.join(tmp, 'd4.db');
+  const d4 = openDb(d4File);
+  const e4 = new Engine(d4, d4File, bkDir);
+  const anchor4 = Math.floor(Date.now() / 3600e3) * 3600e3;
+  const insF4 = d4.prepare(`INSERT INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim,code_ver)
+    VALUES ('x','1h',?,?,'BTC',NULL,?, ?,NULL,NULL,?,?,0,0,'t4')`);
+  const insS4 = d4.prepare(`INSERT INTO scores (forecast_id, actual_pct, dir_actual, hit_dir, suspicious, scored_at)
+    VALUES (?,?,?,?,0,'x')`);
+  const feat4 = JSON.stringify({
+    atr: 0.5, score: 0.4,
+    detail: '天时（六爻）：测试；地利：价格在20均线上方；人和：快照不足。三才合参 0.4（偏多）',
+    sancai: { version: SANCAI_VERSION, tian: 0.5, di: 0.3, ren: 0.2, renAvailable: true, weights: SANCAI_WEIGHTS.full, diRaw: {}, renRaw: {} },
+  });
+  const targetBase = anchor4 - 20 * 3600e3;
+  for (let i = 0; i < 10; i++) {
+    const ts = targetBase + i * 3600e3;
+    const up = i < 7;
+    const actual = up ? 'up' : 'down';
+    const dir = i === 9 ? 'down' : 'up';             // 8/10 命中
+    const r1 = insF4.run(ts, 'liuyao', 0.55, dir, feat4, `d4l${i}`);
+    insS4.run(r1.lastInsertRowid, up ? 0.5 : -0.5, actual, dir === actual ? 1 : 0);
+    const rc = insF4.run(ts, 'coin', 0.5, 'up', '{}', `d4c${i}`);
+    insS4.run(rc.lastInsertRowid, up ? 0.5 : -0.5, actual, actual === 'up' ? 1 : 0);
+    const bd = i % 2 ? 'down' : 'up';
+    const rb = insF4.run(ts, 'baseZhi', 0.55, bd, JSON.stringify({ seasonal: { bucket: i % 12, n: 20 }, cold: false }), `d4b${i}`);
+    insS4.run(rb.lastInsertRowid, up ? 0.5 : -0.5, actual, bd === actual ? 1 : 0);
+  }
+  // 旧版纯时间术数行（无 sancai features，且更早）不计入 v1 审计
+  const ro = insF4.run(targetBase - 3600e3, 'liuyao', 0.55, 'up', JSON.stringify({ score: 0.2, detail: '旧版纯时间' }), 'd4old');
+  insS4.run(ro.lastInsertRowid, 0, 'up', 1);
+
+  const board = e4.divineBoard('1h', 90);
+  ok(board.version === 'sancai-v1' && board.codeVer && /未达到 pre-registered live 门槛/.test(board.note),
+    'divineBoard：标协议版本与"未达门槛不下结论"', board.note);
+  ok(board.items.length === 1 && board.items[0].model === 'liuyao' && board.items[0].hasSancai
+    && board.items[0].sancai.tian === 0.5 && board.items[0].sancai.di === 0.3 && /天时/.test(board.items[0].detail),
+    'divineBoard：最新一期带天时/地利/人和明细', JSON.stringify(board.items[0]?.sancai));
+  const al = board.audit.find((a) => a.model === 'liuyao');
+  ok(al && al.dirN === 10 && al.hit === 8 && al.hitRate === 80, 'divineBoard：只数 sancai-v1 赛前行（旧版不计入）',
+    JSON.stringify(al && { dirN: al.dirN, hit: al.hit, hitRate: al.hitRate }));
+  ok(al && al.coin.n === 10 && al.coin.hitRate === 70 && al.baseZhi.n === 10
+    && al.placebo && al.placebo.n === 10 && al.placebo.hits === 8,
+    'divineBoard：同批对照 coin / 时辰季节 / placebo 齐全',
+    JSON.stringify(al && { coin: al.coin.hitRate, bz: al.baseZhi.hitRate, pl: al.placebo.pValue }));
+  ok(al && al.sample === '样本不足' && !al.ready, 'divineBoard：样本不足明确标不下结论');
+  ok(board.liveSancaiRows === 10, 'divineBoard：liveSancaiRows 排除旧版行', String(board.liveSancaiRows));
+  d4.close();
+}
+
 // ⑳ D3 剥洋葱新页：旧 /forecast 不动，新增 /forecast/lite（L0→L1→L2→L3）
 {
   const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -856,8 +919,10 @@ if (fs.existsSync(hoFile)) {
   ok(/id="s1"/.test(oldHtml) && /成绩单/.test(oldHtml), '旧 /forecast 页面保持存在、未被替换');
   ok(['cur.state', 'last.title', 'stats.dataSpanDays', 'stats.vers', 'm.tier', 'm.dirN', 'm.hitRate', 'm.netPerBet', 'dir_pred', 'p_up', 'pct_pred']
     .every((k) => liteJs.includes(k)), '简洁版取值字段与后端接口一致（含 tier/exec 口径/逐条预测字段）');
+  ok(liteJs.includes('/api/fc/divine') && /id="l3divine"/.test(liteHtml) && liteJs.includes('sc.tian') && liteJs.includes('sc.di') && liteJs.includes('a.placebo'),
+    '简洁版接入三才明细接口并展示天时/地利/人和与 placebo 对照');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 22 组 + 剥洋葱新页 7 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 8 组 + 术数预注册对照 10 组断言）');
 process.exit(bad ? 1 : 0);

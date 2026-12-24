@@ -278,6 +278,14 @@ export function createRoutes(ctx) {
         { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
     }
 
+    // D4：术数三才面板（最新一期天时/地利/人和明细 + 预注册实验对照）
+    if (p === '/api/fc/divine') {
+      const h = horizonOf(url.searchParams.get('horizon'));
+      const w = url.searchParams.get('window') ? windowOf(url.searchParams.get('window')) : 90;
+      const ts = url.searchParams.get('ts') ? Number(url.searchParams.get('ts')) : null;
+      return json(res, e.divineBoard(h, w, { targetTs: Number.isFinite(ts) ? ts : null }));
+    }
+
     if (p === '/api/fc/detail') {
       const h = horizonOf(url.searchParams.get('horizon'));
       const limit = Math.min(500, Number(url.searchParams.get('limit')) || 60);
