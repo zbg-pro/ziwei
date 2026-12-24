@@ -1069,15 +1069,18 @@ async function renderPulse() {
       ? `<span class="up">已结算</span>`
       : t.scored > 0
         ? `<span class="mutedsm">部分 ${t.scored}/${t.n}</span>`
-        : `<span class="muted">待结算</span> <span class="mutedsm">约 ${d.horizon === '1h' ? hmOf(endTs + leadMin * 60e3) : `${dayOfTz(endTs).slice(5)} 之后`}</span>`;
+        // 日线的 K 线按 UTC 日切，所以结算时刻也说 UTC：次日 00:10
+        : `<span class="muted">待结算</span> <span class="mutedsm">约 ${d.horizon === '1h'
+          ? hmOf(endTs + leadMin * 60e3)
+          : `${new Date(endTs).toISOString().slice(5, 10)} 00:10 UTC`}</span>`;
     const actual = t.actual === null || t.actual === undefined ? '—' : `<span class="${cls(t.actual)}">${signed(t.actual)}</span>`;
     const span1 = d.horizon === '1h'
       ? `${dayOfTz(t.ts)} ${hmOf(t.ts)}<span class="mutedsm">–${hmOf(endTs)}</span>`
-      : stampOf(t.ts);
+      : `${stampOf(t.ts)}<span class="mutedsm">（UTC 日 00:00–24:00）</span>`;
     return [span1, kind, String(t.n), when, settled, actual, `<span class="mutedsm">${t.codeVer}</span>`];
   });
   $('pulseTargets').innerHTML = rows.length
-    ? table(rows, [`时段（${state.tz === 'utc' ? 'UTC' : '本机时区'}）`, '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
+    ? table(rows, [`时段（${d.horizon === '1d' ? 'UTC 日' : state.tz === 'utc' ? 'UTC' : '本机时区'}）`, '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
       + `<p class="hint mutedsm" style="margin:6px 0 0">一行是一个时段：建仓机会来自"这个时段往哪走"，时段收线后才能对答案。小时线 11:00 那行＝11:00–12:00 这一小时，12:00 收线、12:05 结算，所以 11:20 看到"待结算"是正常的。</p>`
     : '<div class="muted">最近没有预测记录。</div>';
 
