@@ -6,7 +6,9 @@
 // 纯函数，不碰 DB / 网络；引擎结算与结论/推送共用同一套声明。
 
 export const SETTLE_PRIMARY = 'binance';
-export const SETTLE_CHECK_EXCHANGES = ['gate', 'bitfinex'];
+// D2：本机实测 gate / bitfinex 长期不可达，新增可达的 OKX 现货作为第二校验源；
+// 旧记录仍按 gate/bitfinex 的 legacy 声明还原，不改写历史。
+export const SETTLE_CHECK_EXCHANGES = ['okx', 'gate', 'bitfinex'];
 export const SETTLE_SPREAD_MAX_PCT = 0.5;
 export const SETTLE_RULE = '主源 binance 收盘价结算；主源缺失则等待、不切换其他来源；有第二源时最大相对价差 > 0.5% 标为数据可疑、不计成绩；不足两源时明示单源运行，不做分歧判定。';
 
@@ -82,6 +84,9 @@ export function settlementOf(row, { horizon, targetTs } = {}) {
   }
   if (Number.isFinite(row.actual_bfx)) {
     sources.push({ exchange: 'bitfinex', role: 'check', close: row.actual_bfx, fetchedAt: null });
+  }
+  if (Number.isFinite(row.actual_okx)) {
+    sources.push({ exchange: 'okx', role: 'check', close: row.actual_okx, fetchedAt: null });
   }
   const seen = new Set(sources.map((s) => s.exchange));
   return {

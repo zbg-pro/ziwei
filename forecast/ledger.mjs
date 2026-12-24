@@ -13,6 +13,17 @@
 
 export const COST_OPT_PCT = 0.1;   // 原地口径（乐观）
 export const COST_EXEC_PCT = 0.2;  // 现货 taker 往返的真实量级
+// D2：成交口径从"前收→目标收"（含跳空，实际很难成交在前收）改成"目标 K 线开盘进、收盘出"，
+// 并额外扣往返滑点 0.05%（单边 0.025% 的保守估计，小资金现货也能达到）。
+export const SLIPPAGE_PCT = 0.05;
+
+// 下一根开盘成交的毛收益（%，未扣手续费/滑点）；数据不全返回 null 由调用方回退旧口径。
+export function execRawOf(dir, open, close) {
+  if (dir !== 'up' && dir !== 'down') return null;
+  if (!Number.isFinite(open) || !Number.isFinite(close) || open <= 0) return null;
+  const r = ((close / open) - 1) * 100;
+  return (dir === 'up' ? 1 : -1) * r;
+}
 
 const round = (n, d = 2) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
 
@@ -62,6 +73,7 @@ export function ledgerOf(bets) {
 }
 
 // 把同一批下注按不同成本各算一遍，用来回答"手续费再高一点会不会翻盘"
-export function costSweep(rawBets, costs = [COST_OPT_PCT, COST_EXEC_PCT, 0.3]) {
-  return costs.map((cost) => ({ cost, ...ledgerOf(rawBets.map((b) => ({ ts: b.ts, net: b.raw - cost }))) }));
+// slip：额外往返滑点（D2 起引擎传 SLIPPAGE_PCT；默认 0 保持旧调用/旧单测口径）
+export function costSweep(rawBets, costs = [COST_OPT_PCT, COST_EXEC_PCT, 0.3], { slip = 0 } = {}) {
+  return costs.map((cost) => ({ cost, ...ledgerOf(rawBets.map((b) => ({ ts: b.ts, net: b.raw - cost - slip }))) }));
 }

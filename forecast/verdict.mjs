@@ -8,6 +8,7 @@
 
 import { MODELS, BENCH_MODELS } from './models.mjs';
 import { CODE_VER } from './version.mjs';
+import { execRawOf, SLIPPAGE_PCT } from './ledger.mjs';
 import * as q from './db.mjs';
 import { settlementOf, settlementLine } from './settlement.mjs';
 import { pAboveHalf, bhQ, wilson, bootCI } from './statmath.mjs';
@@ -34,7 +35,7 @@ export const NAMES = {
   meanrev: '均值回归', logit: '逻辑回归', ens: '统计组合', baseZhi: '时辰季节基线',
   liuyao: '六爻·占财', bazi: '八字·看财', ziwei: '紫微·财帛宫', cezi: '测字·天干',
   mkt: '市场线（期现+多空比）',
-  alwaysUp: '全押上涨', alwaysDown: '全押下跌',
+  alwaysUp: '全押上涨', alwaysDown: '全押下跌', persist: '持续性（跟上一根）',
 };
 const DIVINE = new Set(['liuyao', 'bazi', 'ziwei', 'cezi']);
 const MARKET = new Set(['mkt']);
@@ -47,7 +48,7 @@ const MARKET = new Set(['mkt']);
 // divine= 术数实验组，单独看，不抢结论
 // baseline = 零信息对照
 export const TIER = {
-  naive0: 'baseline', coin: 'baseline', alwaysUp: 'baseline', alwaysDown: 'baseline',
+  naive0: 'baseline', coin: 'baseline', alwaysUp: 'baseline', alwaysDown: 'baseline', persist: 'baseline',
   mom: 'core', meanrev: 'core', ens: 'core',
   mom5: 'watch', logit: 'watch', baseZhi: 'watch',
   liuyao: 'divine', bazi: 'divine', ziwei: 'divine', cezi: 'divine',
@@ -95,8 +96,10 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
   const since = now - windowDays * DAY;
   const want = ver === 'current' ? CODE_VER : ver;
   const rows = db.prepare(`SELECT f.model, f.target_ts, f.dir_pred, f.rerun, f.sim, f.code_ver,
-      s.actual_pct, s.dir_actual, s.hit_dir, s.suspicious
+      s.actual_pct, s.actual_close, s.dir_actual, s.hit_dir, s.suspicious,
+      COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close
     FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+    LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
     WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
     .filter((r) => !r.rerun && !r.sim && !r.suspicious && (want === 'all' || !want || r.code_ver === want));
 
@@ -117,7 +120,11 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
     const bci = bootCI(seq);
     const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct)
       && (r.dir_pred === 'up' || r.dir_pred === 'down'));
-    const rets = bets.map((r) => (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT);
+    // 与 engine.stats 同一成交口径（D2）：目标 K 线开盘进/收盘出，回退 close-to-close，扣手续费+滑点
+    const rets = bets.map((r) => {
+      const ex = execRawOf(r.dir_pred, r.entry_open, r.exit_close);
+      return (ex === null ? (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct : ex) - COST_PCT - SLIPPAGE_PCT;
+    });
     return {
       model, name: nameOf(model), cat: CAT(model), n, dirN, hit,
       hitRate: dirN ? round((hit / dirN) * 100, 1) : null,

@@ -6,6 +6,7 @@
 
 import { DIVINE_MODELS } from './divine.mjs';
 import { sancaiScore } from './sancai.mjs';
+import { ewmaVolPct } from './baselines.mjs';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mean = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
@@ -249,6 +250,7 @@ function seasonalBase(rows, i, interval) {
 // 硬给 0 会把"没有数据"伪装成"特征等于均值"，学出来的是噪声。
 export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null, logitDrop = [], residQ = null, market = null, mktSeries = null } = {}) {
   const atr = atrPct(rows) || 0.1;
+  const ewmaVol = ewmaVolPct(rows);
   const i = rows.length - 1;
   const r1 = ret(rows, i, 1);
   const r5 = mean([1, 2, 3, 4, 5].map((k) => ret(rows, i, k)));
@@ -358,7 +360,7 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
             ? { atr: round(atr), ...v.marketDetail }
           : v.seasonal
             ? { atr: round(atr), ...v.seasonal, cold: v.cold || false }
-            : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false, ...(v.mktFeat ? { mktFeat: true } : {}) }),
+            : { atr: round(atr), ...(ewmaVol === null ? {} : { ewmaVol: round(ewmaVol) }), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false, ...(v.mktFeat ? { mktFeat: true } : {}) }),
         ...(hasPct ? { half: round(half), halfFrom: q === null ? 'atr' : 'resid' } : {}),
       },
     };

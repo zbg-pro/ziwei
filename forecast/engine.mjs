@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fetchCandles } from './sources.mjs';
 import { predictAll, MODELS, BENCH_MODELS } from './models.mjs';
 import { fetchMarketSnap } from './market.mjs';
-import { ledgerOf, costSweep, COST_OPT_PCT, COST_EXEC_PCT } from './ledger.mjs';
+import { ledgerOf, costSweep, COST_OPT_PCT, COST_EXEC_PCT, SLIPPAGE_PCT, execRawOf } from './ledger.mjs';
 import { buildSettlement, settlementOf, settlementLine } from './settlement.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
@@ -17,9 +17,11 @@ import { erfc, pAboveHalf, mcnemar, bhQ, wilson, bootCI } from './statmath.mjs';
 // 对外仍然从 engine 导出，测试和工具不用改 import 路径
 export { erfc, pAboveHalf, mcnemar, bhQ, wilson };
 
-export const SYMBOLS = { binance: 'BTCUSDT', gate: 'BTC_USDT', bitfinex: 'BTCUSD' };
+export const SYMBOLS = { binance: 'BTCUSDT', gate: 'BTC_USDT', bitfinex: 'BTCUSD', okx: 'BTC-USDT' };
 const HOUR = 3600e3;
 const DAY = 86400e3;
+// 1h 行情保留天数（D2）：原 90 天会删掉回填好的历史；留 400 天供一年滚动评估。
+export const CANDLE_RETENTION_DAYS = 400;
 // 一次"下注"要付的往返成本（%）。现货 taker 双边约 0.2%，这里取 0.1% 的乐观值：
 // 连最便宜的成本都赚不回来，就是明确没有交易价值——用它做否定判断是安全的。
 export const COST_PCT = 0.1;
@@ -93,21 +95,22 @@ export class Engine {
       if (!mainOk) q.logJob(this.db, 'fetch', interval, false, '主源两轮都失败，本次沿用库里的旧 K 线');
       // 主源没拉到也不能让内存空着：老数据至少还能预测，别把整点那一笔丢掉。
       // 只要库里比内存新就采用库里（可能是另一个进程补抓进来的）。
-      const fresh = q.getCandles(this.db, 'binance', SYMBOLS.binance, interval, limit);
+      // 内存里多载一些历史（1h 2000 根 ≈ 83 天）：逻辑回归/时辰基线/回测才有足够样本，
+      // 但只从库里读，不多发网络请求。
+      const loadLimit = interval === '1h' ? 2000 : 500;
+      const fresh = q.getCandles(this.db, 'binance', SYMBOLS.binance, interval, loadLimit);
       const lastMem = this.candles[interval].at(-1)?.ts || 0;
       const lastDb = fresh.at(-1)?.ts || 0;
       if (fresh.length && lastDb > lastMem) this.candles[interval] = fresh;
       else if (!this.candles[interval].length) this.candles[interval] = fresh;
     }
 
-    // 第二轮：校验源（只取最近 30 根，用于"三家价差"旁证；挂了不影响预测）。
-    // 默认关闭：gate / bitfinex 在多数国内网络下不可达，而撞过去超时会把同进程的
-    // binance 连接一起毒掉（实测：主源刚抓成功，碰完校验源后接下来一小时全超时）。
-    // 想看三家价差时用 FC_VERIFY=1 启动。
+    // 第二轮：校验源（只取最近 30 根，用于价差旁证；挂了不影响预测）。
+    // D2：OKX 本机可达，默认作为第二现货校验源；gate / bitfinex 长期不可达，
+    // 只有 FC_VERIFY=1 时才顺带尝试。任一源失败熔断 30 分钟，不拖垮主源。
     const now = Date.now();
-    const alive = process.env.FC_VERIFY === '1'
-      ? ['gate', 'bitfinex'].filter((ex) => !(this.exDownUntil[ex] > now))
-      : [];
+    const alive = ['okx', ...(process.env.FC_VERIFY === '1' ? ['gate', 'bitfinex'] : [])]
+      .filter((ex) => !(this.exDownUntil[ex] > now));
     for (const interval of ['1d', '1h']) {
       await Promise.allSettled(alive.map(async (ex) => {
         try {
@@ -281,15 +284,18 @@ export class Engine {
     const rowOf = (ex, sym) => q.getCandleRow(this.db, ex, sym, horizon, targetTs);
     const gRow = rowOf('gate', SYMBOLS.gate);
     const bRow = rowOf('bitfinex', SYMBOLS.bitfinex);
+    const oRow = rowOf('okx', SYMBOLS.okx);
     const pRow = rowOf('binance', SYMBOLS.binance);
     const g = gRow?.close ?? null;
     const b = bRow?.close ?? null;
+    const o = oRow?.close ?? null;
     const scoredAt = new Date().toISOString();
     // B4：主源/时点/分歧处理统一生成一份声明，随每条 scores 落库
     const settlement = buildSettlement({
       horizon, targetTs, scoredAt,
       primary: { exchange: 'binance', close: close.close, fetchedAt: pRow?.fetched_at || null },
       checks: [
+        { exchange: 'okx', close: o, fetchedAt: oRow?.fetched_at || null },
         { exchange: 'gate', close: g, fetchedAt: gRow?.fetched_at || null },
         { exchange: 'bitfinex', close: b, fetchedAt: bRow?.fetched_at || null },
       ],
@@ -304,8 +310,8 @@ export class Engine {
       const hasPct = Number.isFinite(f.pct_pred);
       const hasBand = Number.isFinite(f.lo) && Number.isFinite(f.hi);
       q.saveScore(this.db, f.id, {
-        actualPct: round(actualPct), actualClose: close.close,
-        actualGate: g, actualBfx: b, spreadPct,
+        actualPct: round(actualPct), actualClose: close.close, actualOpen: close.open,
+        actualGate: g, actualBfx: b, actualOkx: o, spreadPct,
         dirActual, hitDir,
         absErr: hasPct ? round(Math.abs(f.pct_pred - actualPct)) : null,
         // 平盘日按 0.5 记，不当成跌
@@ -417,9 +423,9 @@ export class Engine {
       const has = q.listBackups(this.db, this.backupsDir).some((b) => b.kind === 'auto' && iso(b.created_at).slice(0, 10) === today);
       if (!has) this.backup('auto');
     }
-    // 1H 行情只留 90 天，防止无限长大（每天做一次就够）
+    // 1H 行情保留 CANDLE_RETENTION_DAYS 天（D2 从 90 天放宽到 400 天），防止无限长大（每天做一次就够）
     if (now >= day + 20 * 60e3 && !q.getSetting(this.db, 'lastClean', '').startsWith(today)) {
-      this.db.prepare('DELETE FROM candles WHERE interval=? AND ts < ?').run('1h', now - 90 * DAY);
+      this.db.prepare('DELETE FROM candles WHERE interval=? AND ts < ?').run('1h', now - CANDLE_RETENTION_DAYS * DAY);
       this.db.prepare("DELETE FROM jobs WHERE finished_at < ?").run(new Date(now - 30 * DAY).toISOString());
       q.setSetting(this.db, 'lastClean', today);
     }
@@ -808,8 +814,10 @@ export class Engine {
     const keep = (r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
       && (want === 'all' || !want || r.code_ver === want);
     const rows = this.db.prepare(`SELECT f.model, f.target_ts, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim, f.code_ver,
-      s.actual_pct, s.dir_actual, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious
+      s.actual_pct, s.actual_close, s.actual_open, s.dir_actual, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious,
+      COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
       WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
       .filter((r) => keep(r) && (!excludeSuspicious || !r.suspicious));
     const simCount = rows.filter((r) => r.sim).length;
@@ -845,14 +853,24 @@ export class Engine {
           return -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
         });
       const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct) && (r.dir_pred === 'up' || r.dir_pred === 'down'));
-      // 逐笔"毛收益"（未扣成本）：同一批下注要按多个成本各算一遍，所以先留原始值
-      const rawBets = bets.map((r) => ({ ts: r.target_ts, raw: (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct }));
-      const rets = rawBets.map((b) => b.raw - COST_PCT);
+      // 逐笔"毛收益"：D2 起优先按目标 K 线「开盘进 → 收盘出」算（真实可成交口径），
+      // 旧行缺开盘价时回退 close-to-close（actual_pct），并统计有多少笔用了新口径。
+      const rawBets = bets.map((r) => {
+        const ex = execRawOf(r.dir_pred, r.entry_open, r.exit_close);
+        return {
+          ts: r.target_ts,
+          raw: ex === null ? (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct : ex,
+          exec: ex !== null,
+        };
+      });
+      const execN = rawBets.filter((b) => b.exec).length;
+      const rets = rawBets.map((b) => b.raw - COST_PCT - SLIPPAGE_PCT);
       const netSum = rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null;
       const netWin = rets.filter((v) => v > 0).length;
       // 纸面账本（B3）：最大回撤 / 连亏 / 盈亏比 + 成本敏感性（0.1% 乐观、0.2% 真实 taker、0.3% 保守）
-      const ledger = ledgerOf(rawBets.map((b) => ({ ts: b.ts, net: b.raw - COST_OPT_PCT })));
-      const sweep = costSweep(rawBets);
+      // D2：每档再扣 SLIPPAGE_PCT 滑点
+      const ledger = ledgerOf(rawBets.map((b) => ({ ts: b.ts, net: b.raw - COST_OPT_PCT - SLIPPAGE_PCT })));
+      const sweep = costSweep(rawBets, [COST_OPT_PCT, COST_EXEC_PCT, 0.3], { slip: SLIPPAGE_PCT });
       return {
         model, n, dirN, hit,
         abstain: n - dirN,                                        // 弃权（含平盘）
@@ -881,6 +899,11 @@ export class Engine {
         // 交易视角：bets=下注次数，netPerBet=每笔期望收益(%本金)，netSum=累计收益(单利、每笔都押 1 单位)
         // netWinRate=扣成本后真正赚钱的笔数占比 —— 这才是"能不能赚钱"
         bets: bets.length,
+        // 成交口径透明度：多少笔下注用了「开盘进/收盘出」，多少笔回退旧 close-to-close
+        execN,
+        execFallbackN: bets.length - execN,
+        execBasis: bets.length ? (execN === bets.length ? 'open' : execN === 0 ? 'close-fallback' : 'mix') : null,
+        slippagePct: SLIPPAGE_PCT,
         netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
         netSum,
         netWinRate: rets.length ? round((netWin / rets.length) * 100, 1) : null,
@@ -928,34 +951,61 @@ export class Engine {
 
     // 两条"零信息"基线：算出同一批时段里，永远押涨 / 永远押跌 各能中多少
     // 基线必须和上面同一口径（同一 scope），否则会出现"基线 163 个时段、模型只有 41 个"的错位
-    const base = this.db.prepare(`SELECT s.dir_actual, s.actual_pct, f.rerun, f.sim, f.code_ver FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+    const base = this.db.prepare(`SELECT f.target_ts, s.dir_actual, s.actual_pct, s.actual_close, s.actual_open,
+        COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close,
+        f.rerun, f.sim, f.code_ver
+      FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
       WHERE f.horizon=? AND f.target_ts>=? AND f.model='coin' GROUP BY f.target_ts`).all(horizon, since)
       .filter((r) => keep(r) && r.dir_actual && r.dir_actual !== 'flat');
     const bn = base.length;
-    for (const [model, pick] of [['alwaysUp', 'up'], ['alwaysDown', 'down']]) {
-      const hit = base.filter((r) => r.dir_actual === pick).length;
-      const ci = bn ? wilson(hit, bn) : null;
+    // 持续性基线（D2）：上一根 K 线涨→押涨、跌→押跌；只统计库里有上一根行情的时段
+    const stepMs = horizon === '1h' ? HOUR : DAY;
+    const candleMap = new Map(this.db.prepare(`SELECT ts, open, close FROM candles
+      WHERE exchange='binance' AND symbol='BTCUSDT' AND interval=? AND ts>=?`).all(horizon, since - stepMs)
+      .map((c) => [Number(c.ts), c]));
+    const persistSlots = base.map((r) => {
+      const prev = candleMap.get(Number(r.target_ts) - stepMs);
+      if (!prev || !Number.isFinite(prev.open) || !Number.isFinite(prev.close) || prev.open <= 0) return null;
+      return { ...r, pick: prev.close >= prev.open ? 'up' : 'down' };
+    }).filter(Boolean);
+    const pushBase = (model, slots, pickOf) => {
+      const n = slots.length;
+      const hit = slots.filter((r) => r.dir_actual === pickOf(r)).length;
+      const ci = n ? wilson(hit, n) : null;
+      const rb = slots.filter((r) => Number.isFinite(r.actual_pct)).map((r) => {
+        const dir = pickOf(r);
+        const ex = execRawOf(dir, r.entry_open, r.exit_close);
+        return {
+          ts: r.target_ts,
+          raw: ex === null ? (dir === 'up' ? 1 : -1) * r.actual_pct : ex,
+          exec: ex !== null,
+        };
+      });
+      const execN = rb.filter((b) => b.exec).length;
+      const led = ledgerOf(rb.map((b) => ({ ts: b.ts, net: b.raw - COST_OPT_PCT - SLIPPAGE_PCT })));
+      const swp = costSweep(rb, [COST_OPT_PCT, COST_EXEC_PCT, 0.3], { slip: SLIPPAGE_PCT });
+      const netOf = (cost) => rb.reduce((a, b) => a + b.raw - cost - SLIPPAGE_PCT, 0);
       list.push({
-        model, n: bn, dirN: bn, hit, abstain: 0, abstainRate: 0,
-        hitRate: bn ? round((hit / bn) * 100, 1) : null,
+        model, n, dirN: n, hit, abstain: 0, abstainRate: 0,
+        hitRate: n ? round((hit / n) * 100, 1) : null,
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
         ciLowBoot: null, ciHighBoot: null,
-        mae: null, brier: null, logLoss: null, coverage: null, hitRateStrict: bn ? round((hit / bn) * 100, 1) : null,
-        sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
-        bets: bn,
+        mae: null, brier: null, logLoss: null, coverage: null, hitRateStrict: n ? round((hit / n) * 100, 1) : null,
+        sample: n < 30 ? '样本不足' : n < 100 ? '偏少' : '正常',
+        bets: n,
         // 基线也是"每期都押一边"的真下注，账本照样算——它是对照尺，但也该知道扛不扛得住
         ...(() => {
-          const rb = base.filter((r) => Number.isFinite(r.actual_pct))
-            .map((r) => ({ ts: r.ts, raw: (pick === 'up' ? 1 : -1) * r.actual_pct }));
-          const led = ledgerOf(rb.map((b) => ({ ts: b.ts, net: b.raw - COST_OPT_PCT })));
-          const swp = costSweep(rb);
           return {
             maxDD: led.maxDD, maxDDAt: led.maxDDAt, streakLoss: led.streakLoss,
             avgWin: led.avgWin, avgLoss: led.avgLoss, pf: led.pf,
-            netWinRate: rb.length ? round((rb.filter((b) => b.raw - COST_OPT_PCT > 0).length / rb.length) * 100, 1) : null,
-            netPerBet: rb.length ? round(rb.reduce((a, b) => a + b.raw - COST_OPT_PCT, 0) / rb.length, 3) : null,
-            netSum: rb.length ? round(rb.reduce((a, b) => a + b.raw - COST_OPT_PCT, 0), 2) : null,
+            netWinRate: rb.length ? round((rb.filter((b) => b.raw - COST_OPT_PCT - SLIPPAGE_PCT > 0).length / rb.length) * 100, 1) : null,
+            execN, execFallbackN: rb.length - execN,
+            execBasis: rb.length ? (execN === rb.length ? 'open' : execN === 0 ? 'close-fallback' : 'mix') : null,
+            slippagePct: SLIPPAGE_PCT,
+            netPerBet: rb.length ? round(netOf(COST_OPT_PCT) / rb.length, 3) : null,
+            netSum: rb.length ? round(netOf(COST_OPT_PCT), 2) : null,
             costSweep: swp.map((c) => ({ cost: c.cost, sum: c.sum, maxDD: c.maxDD, perBet: c.bets ? round(c.sum / c.bets, 3) : null })),
             netSum02: (swp.find((c) => c.cost === COST_EXEC_PCT) || {}).sum ?? null,
           };
@@ -964,7 +1014,10 @@ export class Engine {
         // 基线行本身没有"同批基线"的概念（它就是基线），字段留 null 保持形状一致
         baseUp: null, baseDown: null, edge: null, bias: null, probN: null,
       });
-    }
+    };
+    pushBase('alwaysUp', base, () => 'up');
+    pushBase('alwaysDown', base, () => 'down');
+    pushBase('persist', persistSlots, (r) => r.pick);
     // 版本分布：成绩好坏必须先分清"模型变强"还是"换了口径"，否则会把版本差异读成效果
     // 版本分布必须和历史成绩单同一口径：原来这里不带 scope 过滤，
     // 于是"只看赛前"的成绩单里会冒出几千条回填行的版本，读者会误以为口径混了 9 版。
@@ -1006,13 +1059,20 @@ export class Engine {
       for (let i = 0; i < edges.length - 1; i++) if (p < edges[i + 1] - 1e-9) return i;
       return edges.length - 2;
     };
+    const softY = (d) => (d === 'up' ? 1 : d === 'down' ? 0 : 0.5);
     const models = MODELS.map((model) => {
       const xs = rows.filter((r) => r.model === model);
       const bins = [];
-      for (let i = 0; i < edges.length - 1; i++) bins.push({ lo: edges[i], hi: edges[i + 1], n: 0, up: 0, pSum: 0 });
+      for (let i = 0; i < edges.length - 1; i++) {
+        bins.push({ lo: edges[i], hi: edges[i + 1], n: 0, up: 0, pSum: 0, p2Sum: 0, ySum: 0, pySum: 0 });
+      }
       for (const r of xs) {
         const b = bins[binOf(r.p_up)];
+        const y = softY(r.dir_actual);
         b.n++; b.pSum += r.p_up;
+        b.p2Sum += r.p_up * r.p_up;
+        b.ySum += y;
+        b.pySum += r.p_up * y;
         if (r.dir_actual === 'up') b.up++;
       }
       const N = xs.length;
@@ -1023,7 +1083,36 @@ export class Engine {
         if (b.n) ece += (b.n / N) * Math.abs((freq ?? 0) - (pAvg ?? 0.5));
         return { lo: b.lo, hi: b.hi, n: b.n, pAvg: pAvg === null ? null : round(pAvg, 3), freqUp: freq === null ? null : round(freq * 100, 1) };
       });
-      return { model, n: N, ece: N ? round(ece * 100, 1) : null, bins: out };
+      // Brier 分解（Murphy）：BS = 可靠性 − 分辨率 + 不确定性 + 箱内 p 方差 − 2×箱内协方差
+      // 二元/软标签（平盘记 y=0.5）都适用；逐项能回答"概率差是因为偏得离谱（reliability 高）还是没区分度（resolution 低）"。
+      let brier = null; let reliability = null; let resolution = null; let uncertainty = null; let withinP = null; let withinCov = null;
+      if (N) {
+        const ybar = xs.reduce((a, r) => a + softY(r.dir_actual), 0) / N;
+        brier = xs.reduce((a, r) => a + (r.p_up - softY(r.dir_actual)) ** 2, 0) / N;
+        reliability = 0; resolution = 0; withinP = 0; withinCov = 0;
+        for (const b of bins) {
+          if (!b.n) continue;
+          const pbar = b.pSum / b.n;
+          const yb = b.ySum / b.n;
+          reliability += (b.n / N) * (pbar - yb) ** 2;
+          resolution += (b.n / N) * (yb - ybar) ** 2;
+          // 箱内 p 的方差与 p/y 协方差（从累计量还原，避免再扫一遍）
+          withinP += (b.n / N) * Math.max(0, b.p2Sum / b.n - pbar * pbar);
+          withinCov += (b.n / N) * (b.pySum / b.n - pbar * yb);
+        }
+        uncertainty = xs.reduce((a, r) => a + (softY(r.dir_actual) - ybar) ** 2, 0) / N;
+      }
+      const r4 = (v) => (v === null ? null : round(v, 4));
+      return {
+        model, n: N, ece: N ? round(ece * 100, 1) : null, bins: out,
+        brier: r4(brier),
+        reliability: r4(reliability),
+        resolution: r4(resolution),
+        uncertainty: r4(uncertainty),
+        withinP: r4(withinP),
+        withinCov: r4(withinCov),
+        decompCheck: brier === null ? null : r4(reliability - resolution + uncertainty + withinP - 2 * withinCov),
+      };
     });
     return { horizon, window, scope, edges, models };
   }
@@ -1037,8 +1126,10 @@ export class Engine {
     const since = Date.now() - window * DAY;
     const want = ver === 'current' ? CODE_VER : ver;
     const rows = this.db.prepare(`SELECT f.model, f.p_up, f.dir_pred, f.rerun, f.sim, f.code_ver,
-      s.actual_pct, s.hit_dir, s.suspicious
+      s.actual_pct, s.actual_close, s.hit_dir, s.suspicious,
+      COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
       WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
       .filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
         && (want === 'all' || !want || r.code_ver === want) && !r.suspicious);
@@ -1049,7 +1140,10 @@ export class Engine {
         // 门槛只筛"表态强度"，不改变方向：方向早就冻结在 forecasts 里
         const picks = mine.filter((r) => (r.dir_pred === 'up' || r.dir_pred === 'down')
           && Number.isFinite(r.p_up) && Math.abs(r.p_up - 0.5) >= gate - 1e-9);
-        const rets = picks.map((r) => (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT);
+        const rets = picks.map((r) => {
+          const ex = execRawOf(r.dir_pred, r.entry_open, r.exit_close);
+          return (ex === null ? (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct : ex) - COST_PCT - SLIPPAGE_PCT;
+        });
         const wins = picks.filter((r) => r.hit_dir === 1).length;
         return {
           gate, bets: picks.length,
@@ -1067,7 +1161,10 @@ export class Engine {
     const since = Date.now() - window * DAY;
     const want = ver === 'current' ? CODE_VER : ver;
     const rows = this.db.prepare(`SELECT f.target_ts, f.pct_pred, f.lo, f.hi, f.dir_pred, f.code_ver,
-      s.actual_pct, s.hit_dir, s.suspicious, f.sim, f.rerun FROM forecasts f JOIN scores s ON s.forecast_id=f.id
+      s.actual_pct, s.actual_close, s.hit_dir, s.suspicious, f.sim, f.rerun,
+      COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close
+      FROM forecasts f JOIN scores s ON s.forecast_id=f.id
+      LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
       WHERE f.horizon=? AND f.model=? AND f.target_ts>=? ORDER BY f.target_ts`).all(horizon, model, since);
     const use = rows.filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
       && (want === 'all' || !want || r.code_ver === want));
@@ -1076,11 +1173,14 @@ export class Engine {
     return use.map((r) => {
       if (r.hit_dir !== null) { dirN++; if (r.hit_dir) hit++; }
       // 有方向才下注；弃权/平盘不动仓，净值横着走
+      // D2：优先按目标 K 线开盘进/收盘出，rawBet 已先扣往返滑点 SLIPPAGE_PCT（页面前端再按成本档位减手续费）
       let bet = null;
       let rawBet = null;
       if ((r.dir_pred === 'up' || r.dir_pred === 'down') && Number.isFinite(r.actual_pct)) {
-        rawBet = round((r.dir_pred === 'up' ? 1 : -1) * r.actual_pct, 4);
-        bet = round((r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT, 4);
+        const ex = execRawOf(r.dir_pred, r.entry_open, r.exit_close);
+        const raw = (ex === null ? (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct : ex) - SLIPPAGE_PCT;
+        rawBet = round(raw, 4);
+        bet = round(raw - COST_PCT, 4);
         equity = round(equity + bet, 4);
       }
       return {

@@ -1,14 +1,19 @@
-// 三家交易所的日线 / 小时线抓取。只做一件事：把各自的返回格式统一成
+// 四家交易所的日线 / 小时线抓取。只做一件事：把各自的返回格式统一成
 // { ts, open, high, low, close, volume }，ts 是 UTC 起点的毫秒数。
 // 用法：fetchCandles('binance', '1d', { limit: 200 })
+// 2026-12-24 实测：gate / bitfinex 在本机长期不可达；coinbase / kraken / okx / bybit 可达。
+// 第二校验源选 OKX 现货（BTC-USDT），日线用 1Dutc 保证与主源同为 UTC 零点对齐。
 
 const SOURCES = {
   binance: {
     symbol: 'BTCUSDT',
     // 多个官方域名轮流试：不同网络下被 reset 的域名不一样，写死一个就会整站抓不到
-    url: ({ interval, limit, end }) => {
+    // start/end 用于历史回填分页：两者都传时只返回该区间内的 K 线
+    url: ({ interval, limit, start, end }) => {
       const t = interval === '1h' ? '1h' : '1d';
-      const q = `klines?symbol=BTCUSDT&interval=${t}&limit=${limit}` + (end ? `&endTime=${end}` : '');
+      const q = `klines?symbol=BTCUSDT&interval=${t}&limit=${limit}`
+        + (start ? `&startTime=${start}` : '')
+        + (end ? `&endTime=${end}` : '');
       return [
         `https://api.binance.com/api/v3/${q}`,
         `https://data-api.binance.vision/api/v3/${q}`,
@@ -47,7 +52,33 @@ const SOURCES = {
       ts: Number(r[0]), open: +r[1], close: +r[2], high: +r[3], low: +r[4], volume: +r[5],
     })),
   },
+  okx: {
+    symbol: 'BTC-USDT',
+    url: ({ interval, limit, end }) => {
+      const bar = interval === '1h' ? '1H' : '1Dutc';
+      // 历史分页端点单次上限 100；普通端点只用来取最近 30 根（校验/结算用）
+      if (end) {
+        return `https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT&bar=${bar}`
+          + `&limit=${Math.min(limit, 100)}&after=${end}`;
+      }
+      return `https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=${bar}&limit=${Math.min(limit, 300)}`;
+    },
+    // { code:'0', data: [[ts, open, high, low, close, vol, ...], ...] }，最新在前
+    parse: (j) => {
+      if (!j || String(j.code) !== '0') throw new Error(j?.msg || `OKX code=${j?.code}`);
+      return (j.data || []).map((r) => ({
+        ts: Number(r[0]), open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[5],
+      }));
+    },
+  },
 };
+
+// 供单测直接验证返回格式映射（不联网、不过滤收线）
+export function parseCandles(exchange, json) {
+  const s = SOURCES[exchange];
+  if (!s) throw new Error(`未知交易所 ${exchange}`);
+  return s.parse(json);
+}
 
 // urlOrList 可以是单个 url，也可以是"同一份数据的多个镜像 url"。
 // 逐个试，全挂才算失败——不同网络下被墙的域名不一样。
@@ -79,10 +110,10 @@ function closedOnly(rows, interval, now = Date.now()) {
     .sort((a, b) => a.ts - b.ts);
 }
 
-export async function fetchCandles(exchange, interval, { limit = 200, end } = {}) {
+export async function fetchCandles(exchange, interval, { limit = 200, start, end } = {}) {
   const s = SOURCES[exchange];
   if (!s) throw new Error(`未知交易所 ${exchange}`);
-  const rows = s.parse(await getJson(s.url({ interval, limit, end })));
+  const rows = s.parse(await getJson(s.url({ interval, limit, start, end })));
   return closedOnly(rows, interval);
 }
 

@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS forecasts (
 CREATE TABLE IF NOT EXISTS scores (
   forecast_id INTEGER PRIMARY KEY,
   actual_pct REAL, actual_close REAL,
-  actual_gate REAL, actual_bfx REAL, spread_pct REAL,
+  actual_gate REAL, actual_bfx REAL, actual_okx REAL, actual_open REAL, spread_pct REAL,
   dir_actual TEXT, hit_dir INTEGER,
   abs_err REAL, brier REAL, in_interval INTEGER,
   suspicious INTEGER DEFAULT 0, scored_at TEXT,
@@ -73,7 +73,8 @@ export function openDb(file) {
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_fc_ver ON forecasts(horizon, code_ver)');
   // B4 结算来源声明：新增字段只增不减，旧行保持 NULL（读取时按 legacy 声明展示，不改写历史）
-  for (const col of ['source_exchange TEXT', 'source_close_ts INTEGER', 'source_meta TEXT']) {
+  // D2：actual_okx = 第二校验源（OKX 现货）收盘价；actual_open = 目标 K 线开盘价（新账本按下一根开盘成交）
+  for (const col of ['source_exchange TEXT', 'source_close_ts INTEGER', 'source_meta TEXT', 'actual_okx REAL', 'actual_open REAL']) {
     try { db.exec(`ALTER TABLE scores ADD COLUMN ${col}`); } catch {}
   }
   return db;
@@ -161,11 +162,12 @@ export function pendingTargets(db, horizon, sinceTs, untilTs = null) {
 
 export function saveScore(db, forecastId, s) {
   db.prepare(`INSERT OR IGNORE INTO scores
-    (forecast_id, actual_pct, actual_close, actual_gate, actual_bfx, spread_pct,
+    (forecast_id, actual_pct, actual_close, actual_gate, actual_bfx, actual_okx, actual_open, spread_pct,
      dir_actual, hit_dir, abs_err, brier, in_interval, suspicious, scored_at,
      source_exchange, source_close_ts, source_meta)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(forecastId, s.actualPct, s.actualClose, s.actualGate, s.actualBfx, s.spreadPct,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(forecastId, s.actualPct, s.actualClose, s.actualGate, s.actualBfx,
+      s.actualOkx ?? null, s.actualOpen ?? null, s.spreadPct,
       s.dirActual, s.hitDir, s.absErr, s.brier, s.inInterval, s.suspicious ? 1 : 0,
       s.scoredAt || new Date().toISOString(),
       s.sourceExchange || null, s.sourceCloseTs ?? null,

@@ -5,10 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS, marketP } from './models.mjs';
 import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
-import { Engine, pAboveHalf, bhQ, mcnemar } from './engine.mjs';
+import { Engine, pAboveHalf, bhQ, mcnemar, CANDLE_RETENTION_DAYS } from './engine.mjs';
 import { tierOf, CORE } from './verdict.mjs';
-import { ledgerOf, costSweep } from './ledger.mjs';
+import { ledgerOf, costSweep, execRawOf, SLIPPAGE_PCT } from './ledger.mjs';
 import { diScore, renScore, sancaiScore } from './sancai.mjs';
+import { parseCandles } from './sources.mjs';
+import { backfillCandles } from './candle-backfill.mjs';
+import { persistDir, ewmaVolPct, ewmaBand } from './baselines.mjs';
+import { settlementOf } from './settlement.mjs';
 
 // 单测一律不联网：市场快照走不通时引擎会自己去抓，这里先关掉，
 // 需要测市场线时在那一块临时打开、并换成假抓取函数。
@@ -667,6 +671,113 @@ if (fs.existsSync(hoFile)) {
   ok(pS.pUp >= 0.35 && pS.pUp <= 0.65 && pS.pctPred === null, '三才预测仍守概率夹紧与不给幅度');
 }
 
+// ⑲ D2 数据与评估：第二源 OKX、历史回填、长保留、强基线、开盘成交账本、Brier 分解
+{
+  // ① OKX 映射：字段顺序与 Binance 不同；错误码必须抛出来（不能被当成空数据）
+  const okxRows = parseCandles('okx', { code: '0', data: [['1798099200000', '100', '110', '90', '105', '12.5', '0', '0', '1']] });
+  ok(okxRows.length === 1 && okxRows[0].ts === 1798099200000 && okxRows[0].open === 100 && okxRows[0].high === 110
+    && okxRows[0].low === 90 && okxRows[0].close === 105 && okxRows[0].volume === 12.5, 'OKX K 线字段映射正确', JSON.stringify(okxRows[0]));
+  let okxThrow = false;
+  try { parseCandles('okx', { code: '50001', msg: 'bad' }); } catch { okxThrow = true; }
+  ok(okxThrow, 'OKX 返回错误码 → 抛错（不伪装成空数据）');
+  const legOkx = settlementOf({ actual_pct: 0.2, actual_close: 100, actual_okx: 100.05, suspicious: 0 });
+  ok(legOkx && legOkx.legacy && legOkx.sources.some((s) => s.exchange === 'okx' && s.role === 'check'), '旧记录读取也能带出 OKX 校验源');
+  ok(CANDLE_RETENTION_DAYS >= 365, '1h 行情保留至少一年（≥365 天）', String(CANDLE_RETENTION_DAYS));
+
+  // ② 回填分页：按时间窗推进、不重不漏、重复跑幂等、空页能跳过不卡死
+  {
+    const step = 3600e3;
+    const s0 = Math.floor(1_700_000_000_000 / step) * step;
+    const all = Array.from({ length: 8 }, (_, i) => ({ ts: s0 + i * step, open: 100 + i, high: 101 + i, low: 99 + i, close: 100 + i, volume: 1 }));
+    const store = new Map();
+    const seen = [];
+    const fetchPage = async ({ start: a, end: b }) => { seen.push([a, b]); return all.filter((r) => r.ts >= a && r.ts <= b); };
+    const upsert = async (rows) => { for (const r of rows) store.set(r.ts, r); };
+    const r1 = await backfillCandles({ interval: '1h', start: s0, end: s0 + 8 * step, pageSize: 3, fetchPage, upsert });
+    ok(r1.pages === 3 && r1.rows === 8 && store.size === 8 && !r1.truncated, '回填：8 根按 3/3/2 分 3 页抓完', JSON.stringify(r1));
+    const r2 = await backfillCandles({ interval: '1h', start: s0, end: s0 + 8 * step, pageSize: 3, fetchPage, upsert });
+    ok(r2.rows === 8 && store.size === 8, '回填幂等：重复跑不产生重复行');
+    ok(seen.every(([a, b]) => a < b && b - a < 3 * step), '回填每页区间不重叠、不超过页大小');
+    let calls = 0;
+    const r3 = await backfillCandles({
+      interval: '1h', start: s0, end: s0 + 10 * step, pageSize: 5,
+      fetchPage: async () => { calls++; return []; }, upsert: async () => {},
+    });
+    ok(r3.pages === 2 && calls === 2 && r3.rows === 0, '回填空页也按页边界前进，不会死循环', JSON.stringify(r3));
+  }
+
+  // ③ 强基线：持续性方向 + EWMA 波动率/区间基准
+  {
+    const up = Array.from({ length: 40 }, (_, i) => ({ ts: i, open: 100, high: 101 + i, low: 99, close: 100 + i * 0.5, volume: 1 }));
+    const dn = up.map((r, i) => ({ ...r, open: 200, close: 200 - i * 0.5 }));
+    ok(persistDir(up) === 'up' && persistDir(dn) === 'down', '持续性基线：上一根涨→up、跌→down');
+    ok(persistDir([]) === null && ewmaVolPct(up.slice(0, 5)) === null, '样本不足的基线返回 null 不硬猜');
+    const calm = Array.from({ length: 80 }, (_, i) => ({ ts: i, open: 100, high: 100.1, low: 99.9, close: 100 * (1 + (i % 2 ? 0.0005 : -0.0005)), volume: 1 }));
+    const shock = calm.map((r) => ({ ...r }));
+    for (let i = 70; i < 80; i++) shock[i] = { ...shock[i], close: shock[i].close * (1 + (i % 2 ? 0.03 : -0.03)) };
+    const vCalm = ewmaVolPct(calm);
+    const vShock = ewmaVolPct(shock);
+    ok(vCalm > 0 && vShock > vCalm * 2, 'EWMA 波动率对近端剧烈波动明显抬升', `${vCalm}/${vShock}`);
+    const band = ewmaBand(shock);
+    ok(band && Math.abs(band.lo + band.hi) < 1e-12 && band.hi > band.lo && band.half > 0, 'EWMA 区间基准上下对称、宽度为正');
+    const pBg = predictAll(rows, { interval: '1h' }).find((p) => p.model === 'mom');
+    ok(pBg && Number.isFinite(pBg.features.ewmaVol), '统计模型特征落 EWMA 波动率');
+  }
+
+  // ④ 成交量口径与 Brier 分解（纯函数）
+  {
+    ok(SLIPPAGE_PCT === 0.05, '默认往返滑点 0.05%');
+    ok(Math.abs(execRawOf('up', 100, 101) - 1) < 1e-12 && Math.abs(execRawOf('down', 100, 101) + 1) < 1e-12, 'execRawOf：看涨吃涨幅、看跌吃跌幅');
+    ok(execRawOf('up', 0, 101) === null && execRawOf('flat', 100, 101) === null, 'execRawOf：开盘价非法/无方向返回 null');
+    const swSlip = costSweep([{ ts: 1, raw: 0.2 }], [0.1], { slip: 0.05 });
+    ok(Math.abs(swSlip[0].sum - 0.05) < 1e-9, '成本敏感性同时扣滑点', String(swSlip[0].sum));
+  }
+
+  // ⑤ 引擎全流程：OKX 第二源进结算、actual_open 落库、账本按开盘成交+滑点、Brier 分解自洽
+  {
+    const d2File = path.join(tmp, 'd2.db');
+    const d2 = openDb(d2File);
+    const d2Eng = new Engine(d2, d2File, bkDir);
+    const d2Anchor = Math.floor(Date.now() / 3600e3) * 3600e3;
+    const d2Rows = fakeCandles(80, d2Anchor - 80 * 3600e3, 3600e3, 100);
+    upsertCandles(d2, 'binance', 'BTCUSDT', '1h', d2Rows);
+    d2Eng.candles['1h'] = d2Rows;
+    d2Eng.candles['1d'] = fakeCandles(80, 1_700_000_000_000, 86400e3, 100);
+    d2Eng.lastFetch = Date.now();
+    const d2Target = d2Rows.at(-1).ts + 3600e3;
+    await d2Eng.predict('1h', d2Target);
+    const prev2 = d2Rows.at(-1).close;
+    const open2 = prev2 * 1.005;
+    const close2 = prev2 * 1.015;
+    d2Rows.push({ ts: d2Target, open: open2, high: close2 * 1.001, low: open2 * 0.999, close: close2, volume: 10 });
+    d2Eng.candles['1h'] = d2Rows;
+    const okxClose = close2 * 1.001;
+    upsertCandles(d2, 'okx', 'BTC-USDT', '1h', [{ ts: d2Target, open: open2, high: close2, low: open2, close: okxClose, volume: 10 }]);
+    await d2Eng.settle('1h', d2Target);
+    const d2RowsSc = d2.prepare(`SELECT f.model, f.dir_pred, s.* FROM scores s JOIN forecasts f ON f.id=s.forecast_id
+      WHERE f.target_ts=? ORDER BY f.id`).all(d2Target);
+    const r0 = d2RowsSc[0];
+    ok(r0 && Math.abs(r0.actual_open - open2) < 1e-9 && Math.abs(r0.actual_okx - okxClose) < 1e-9, '结算落 actual_open 与 OKX 校验价');
+    const meta2 = JSON.parse(r0.source_meta);
+    ok(meta2.sources.some((s) => s.exchange === 'okx' && s.role === 'check') && meta2.singleSource === false, 'OKX 第二现货源进入结算声明并参与交叉校验', JSON.stringify(meta2.sources.map((s) => s.exchange)));
+    const stD2 = d2Eng.stats('1h', 90, { scope: 'live' });
+    const momD2 = stD2.models.find((m) => m.model === 'mom');
+    const momRow = d2RowsSc.find((r) => r.model === 'mom');
+    const expRaw = (momRow.dir_pred === 'up' ? 1 : -1) * ((close2 / open2 - 1) * 100);
+    ok(momD2 && momD2.execN === 1 && momD2.execFallbackN === 0 && momD2.execBasis === 'open' && momD2.slippagePct === SLIPPAGE_PCT,
+      '账本标记使用开盘成交口径并公开滑点', JSON.stringify(momD2 && { execN: momD2.execN, basis: momD2.execBasis }));
+    ok(momD2 && Math.abs(momD2.netPerBet - Math.round((expRaw - 0.1 - SLIPPAGE_PCT) * 1000) / 1000) < 1e-6,
+      '账本净收益 = 开盘→收盘方向收益 − 成本 − 滑点', `${momD2?.netPerBet} vs ${expRaw}`);
+    ok(stD2.models.some((m) => m.model === 'persist' && m.dirN === 1), '持续性基线进入成绩单（与全押涨跌同批）');
+    const calD2 = d2Eng.calibration('1h', 90, { scope: 'live' });
+    const cmD2 = calD2.models.find((m) => m.model === 'ens');
+    ok(cmD2 && cmD2.brier !== null && cmD2.reliability !== null && cmD2.resolution !== null && cmD2.uncertainty !== null,
+      '校准结果带 Brier 分解字段');
+    ok(cmD2 && Math.abs(cmD2.decompCheck - cmD2.brier) < 0.0002, 'Brier 分解恒等式自洽（含箱内方差/协方差项）', `${cmD2?.decompCheck} vs ${cmD2?.brier}`);
+    d2.close();
+  }
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 22 组断言）');
 process.exit(bad ? 1 : 0);
