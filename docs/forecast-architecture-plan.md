@@ -193,6 +193,7 @@ public/forecast/
 | 2026-12-24 | 代码审查修复 | `0d53e95` / tag `fc-review-fix` | 独立审查 D2/D3 后修复：① OKX 回填改 `direction='desc'` 按 `after` 从新到旧回溯 + 页上限 100，补 250 根 mock 与 `truncated` 测试，实测 `1h 5 天 okx` 120 根无漏；② `persist` 统一按 K 线实体方向并让 `engine.stats` 直接调用 `persistDir`，补跳空样本测试；③ 旧行成交只认 `scores.actual_open`，缺失回退 `actual_pct`，不再隐式 JOIN 可变 `candles` 表，补 stats/series/gateSweep/verdict 四接口口径一致测试；④ 旧页成本档位/表头/摘要文案统一为「手续费 + 0.05% 滑点」，删掉"0.1% 零滑点/0.3% 含滑点"旧描述；⑤ `ewmaBand` 不支持 level 显式抛错、`ewmaVol` 补到所有统计特征、校准 ECE 改软标签口径、`verify.mjs` 同步 OKX/开盘、引擎回填后内存立即采纳更长历史；⑥ 简洁版静态断言补字段一致性，smoke 增「预测结论」共 13 项；回归/架构/smoke 全过 |
 | 2026-12-24 | D4 | `9a3478b` / tag `fc-d4-sancai-protocol` | 术数预注册与对照：① `sancai.mjs` 冻结 `SANCAI_VERSION='sancai-v1'` 与不可变权重，落库 `features.sancai.version`；② 新增 `forecast/placebo.mjs`（固定种子 20261224、B=2000、保持看涨/看跌次数的方向置换检验）；③ 引擎新增 `divineBoard` + 路由 `GET /api/fc/divine?horizon=&window=`，返回最新一期四条术数的天时/地利/人和明细 + live 审计（仅数带 sancai features 的赛前行，旧版纯时间术数不计入）与 coin/baseZhi/placebo 同批对照，未达门槛明示"仅实验记录、不下强弱结论"；④ `/forecast/lite` L3 新增「术数三才明细」卡片与预注册对照表，最新一期若为旧口径则明确提示下一期起展示；⑤ 单测新增 10 组（冻结/placebo/面板/对照/旧行排除/字段一致），smoke 增「术数三才面板」共 14 项全过；真实库核对接口与 DOM 正常（当前最新一期尚为旧口径、live sancai 样本 0，页面如实提示） |
 | 2026-12-24 | D5 | `80aedb9` / tag `fc-d5-layers` | 架构四层拆分：① 新增 `forecast/app.mjs` 作为唯一装配层，`server.mjs` 只动态加载 app.mjs 并调用 `fcApp.routes/start/stop`，不再直接 import db/engine/routes；② 后端按层落目录：`infra/{db,sources,market}.mjs`、`domain/{models,divine,sancai,verdict,ledger,settlement,statmath,placebo,baselines}.mjs`、`service/engine.mjs`、装配 `app.mjs` + HTTP `routes.mjs`；旧路径全部保留 `export *` 兼容 shim，工具/测试/外部脚本 import 不变；engine 改用新分层路径依赖；③ 前端把本期结论/状态条/结算来源/复制导出/loadVerdict 拆到 `public/forecast/views/verdict.js`，`public/forecast.js` 只 import 视图；④ 测试新增「㉒ 四层架构」11 组（分层文件、app 装配、server 只认 app、shim、engine 依赖路径、临时库真初始化、NO_SCHED 校验）与 UI 视图拆分断言；⑤ 回归/架构/smoke 全过；重启后 Chrome headless 核对 `/forecast`（statusBar、vdTitle 正常渲染）与 `/forecast/lite` 正常加载 |
+| 2026-12-24 | 页面互通 | `922170d` / tag `fc-crosslink` | 旧 `/forecast` 与 `/forecast/lite` 双向入口互通：旧页右上与侧栏新增「简洁版」入口，简洁版头部与页脚回链旧版；周期通过 `?h=1h|1d` 双向同步（旧页支持 `?h=1h` 也可用 `#h=1h`，切换周期同步更新链接与地址栏；简洁版读取 `?h=1h` 并更新回链）；Chrome headless 核对两端链接/周期状态正确；单测补 3 组断言，全量回归与 smoke 14 项通过 |
 | 下一步 | D6 | — | 复盘：等 live 样本达到门槛后评估三才术数各法，再决定保留/归档；整理产品定位与后续数据/模型升级清单。当前 live 样本仍不足，只展示实验记录，不提前下结论 |
 
 ### B2 的 A/B 结论（为什么默认关闭）
@@ -289,6 +290,7 @@ public/forecast/
 - L1 三条依据：本期怎么押 / 核心组最近可判与扣成本净收益 / 数据跨度与上一期结算来源。
 - L2 横向对照：只显示核心组（动量、均值回归、统计组合）+ 基线（置零、抛硬币、全押涨跌、持续性、市场线等）；术数与观察席放进 `<details>` 折叠，不抢结论。
 - L3 推演过程：结论全文（本期+上一期）、各方法原始指标、本期逐条预测（赛前/补算）、周期/窗口/口径/版本；保留旧版 `/forecast` 入口。
+- 双向互通（`922170d` / tag `fc-crosslink`）：旧 `/forecast` 顶栏与侧栏挂出「简洁版」入口，简洁版头部/页脚回链旧版；当前周期通过 `?h=1h|1d` 双向同步（旧页读取 `?h=1h` 或 `#h=1h`，切换周期会更新链接与地址栏；简洁版读取 `?h=1h` 并更新回链）。
 - 验证：`node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 13 项通过（含「预测结论」）；Chrome headless 输出 DOM 与 390px 移动端截图核对渲染正常；提交 `e8925ca` / tag `fc-d3-lite`；审查修复见 `0d53e95` / tag `fc-review-fix`（补字段一致性断言、静态扫描覆盖 `forecast-lite.*`）。
 
 ---
