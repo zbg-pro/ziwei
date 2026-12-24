@@ -192,7 +192,8 @@ public/forecast/
 | 2026-12-24 | D3 | `e8925ca` / tag `fc-d3-lite` | 剥洋葱简洁版 `/forecast/lite`：新增 `public/forecast-lite.html` + `public/forecast-lite.js`，只复用现有 `/api/fc/verdict`、`/api/fc/stats`、`/api/fc/status`；L0 一句话结论（本期未收盘给当前押注分布 + 上一期结论小字）→ L1 三条依据（本期怎么押 / 核心组样本与净收益 / 数据跨度与上一期结算）→ L2 仅核心组+基线对照（术数与观察席折叠在 details）→ L3 推演过程（结论全文、全方法原始指标、本期逐条预测、口径与版本）+ 旧版 `/forecast` 入口；手机优先单列布局；`server.mjs` 新增路由；smoke 增 1 项共 12 项全过；Chrome headless DOM/移动端截图核对渲染正常；新增静态断言 7 组；旧页未改动 |
 | 2026-12-24 | 代码审查修复 | `0d53e95` / tag `fc-review-fix` | 独立审查 D2/D3 后修复：① OKX 回填改 `direction='desc'` 按 `after` 从新到旧回溯 + 页上限 100，补 250 根 mock 与 `truncated` 测试，实测 `1h 5 天 okx` 120 根无漏；② `persist` 统一按 K 线实体方向并让 `engine.stats` 直接调用 `persistDir`，补跳空样本测试；③ 旧行成交只认 `scores.actual_open`，缺失回退 `actual_pct`，不再隐式 JOIN 可变 `candles` 表，补 stats/series/gateSweep/verdict 四接口口径一致测试；④ 旧页成本档位/表头/摘要文案统一为「手续费 + 0.05% 滑点」，删掉"0.1% 零滑点/0.3% 含滑点"旧描述；⑤ `ewmaBand` 不支持 level 显式抛错、`ewmaVol` 补到所有统计特征、校准 ECE 改软标签口径、`verify.mjs` 同步 OKX/开盘、引擎回填后内存立即采纳更长历史；⑥ 简洁版静态断言补字段一致性，smoke 增「预测结论」共 13 项；回归/架构/smoke 全过 |
 | 2026-12-24 | D4 | `9a3478b` / tag `fc-d4-sancai-protocol` | 术数预注册与对照：① `sancai.mjs` 冻结 `SANCAI_VERSION='sancai-v1'` 与不可变权重，落库 `features.sancai.version`；② 新增 `forecast/placebo.mjs`（固定种子 20261224、B=2000、保持看涨/看跌次数的方向置换检验）；③ 引擎新增 `divineBoard` + 路由 `GET /api/fc/divine?horizon=&window=`，返回最新一期四条术数的天时/地利/人和明细 + live 审计（仅数带 sancai features 的赛前行，旧版纯时间术数不计入）与 coin/baseZhi/placebo 同批对照，未达门槛明示"仅实验记录、不下强弱结论"；④ `/forecast/lite` L3 新增「术数三才明细」卡片与预注册对照表，最新一期若为旧口径则明确提示下一期起展示；⑤ 单测新增 10 组（冻结/placebo/面板/对照/旧行排除/字段一致），smoke 增「术数三才面板」共 14 项全过；真实库核对接口与 DOM 正常（当前最新一期尚为旧口径、live sancai 样本 0，页面如实提示） |
-| 下一步 | D5 | — | 架构四层拆分：`forecast/app.mjs` 装配 + `routes.mjs` + `service/*` + `domain/*` + `infra/*`，`server.mjs` 只留少量装配调用；前端其余视图继续拆到 `public/forecast/views/*`；保持 `arch.test.mjs`、全量回归、smoke、`./start.sh` 全通过 |
+| 2026-12-24 | D5 | `80aedb9` / tag `fc-d5-layers` | 架构四层拆分：① 新增 `forecast/app.mjs` 作为唯一装配层，`server.mjs` 只动态加载 app.mjs 并调用 `fcApp.routes/start/stop`，不再直接 import db/engine/routes；② 后端按层落目录：`infra/{db,sources,market}.mjs`、`domain/{models,divine,sancai,verdict,ledger,settlement,statmath,placebo,baselines}.mjs`、`service/engine.mjs`、装配 `app.mjs` + HTTP `routes.mjs`；旧路径全部保留 `export *` 兼容 shim，工具/测试/外部脚本 import 不变；engine 改用新分层路径依赖；③ 前端把本期结论/状态条/结算来源/复制导出/loadVerdict 拆到 `public/forecast/views/verdict.js`，`public/forecast.js` 只 import 视图；④ 测试新增「㉒ 四层架构」11 组（分层文件、app 装配、server 只认 app、shim、engine 依赖路径、临时库真初始化、NO_SCHED 校验）与 UI 视图拆分断言；⑤ 回归/架构/smoke 全过；重启后 Chrome headless 核对 `/forecast`（statusBar、vdTitle 正常渲染）与 `/forecast/lite` 正常加载 |
+| 下一步 | D6 | — | 复盘：等 live 样本达到门槛后评估三才术数各法，再决定保留/归档；整理产品定位与后续数据/模型升级清单。当前 live 样本仍不足，只展示实验记录，不提前下结论 |
 
 ### B2 的 A/B 结论（为什么默认关闭）
 
@@ -222,7 +223,7 @@ public/forecast/
 | **D2 数据与评估** | 回填 1h 历史（目标 1 年）、增加可用第二现货源、保留更久 1h K 线；强基线（alwaysUp/Down、持续性、EWMA 波动率）；账本改下一根开盘成交 + 滑点；Brier 分解/校准曲线 | 回填脚本幂等；页面/接口无未来数据；新增单测；live/rerun/sim 严格分离 |
 | **D3 剥洋葱新页** | 新增 `/forecast/lite`（旧 `/forecast` 不动），复用现有 API：L0 一句话结论 → L1 三条依据 → L2 核心组对照（术数收实验折叠）→ L3 推演过程 + 旧版入口 | 所有数字带人话解释与分子/分母；手机优先；静态断言 + smoke + 截图核对 |
 | **D4 术数预注册与对照** | 三才权重与规则冻结；页面显示天时/地利/人和明细；对照基线/时辰季节/随机 placebo；样本不足不结论 | 固定协议写入文档；达到 live 门槛前只展示实验记录；不事后调参 |
-| **D5 架构四层拆分** | `forecast/app.mjs` 装配 + `routes.mjs` + `service/*` + `domain/*` + `infra/*`，`server.mjs` 只留少量调用；前端其余视图继续拆 | `arch.test.mjs` + 全量回归 + smoke + `./start.sh` 启动验证 |
+| **D5 架构四层拆分** | `forecast/app.mjs` 装配 + `routes.mjs` + `service/*` + `domain/*` + `infra/*`，`server.mjs` 只留少量调用；前端其余视图继续拆 | 已落地（见第 12 节）：`arch.test.mjs` + 全量回归 + smoke + `./start.sh` 启动验证全过 |
 | **D6 复盘** | 等 live 样本达到门槛后评估三才术数各法，再决定保留/归档；整理产品定位 | 结论只依据 live 数据；附证据与置信区间 |
 
 ### D1 任务分解（先执行）
@@ -326,3 +327,33 @@ public/forecast/
 - 单测 10 组：协议版本与权重冻结、placebo 固定种子/全对 p<0.05/小样本 p≈0.5/空样本 null、`divineBoard` 明细抽取、只数 sancai-v1 行（旧版行排除）、coin/baseZhi/placebo 同批对照、样本不足不下结论、`liveSancaiRows` 计数。
 - 接口与页面：`/api/fc/divine` 冒烟通过；`/forecast/lite` L3 渲染三才明细与对照；真实库当前最新一期仍为旧口径时明确提示"下一期预测起按 sancai-v1 落库展示"，live sancai 已结算样本为 0 时对照表留空并说明不拿模拟/补算充数。
 - 回归：`node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 14 项通过；`./start.sh` 重启后 Chrome headless DOM 核对正常。
+
+---
+
+## 12. D5 架构四层拆分（已落地）
+
+> 目标：让 `server.mjs` 只做装配调用，预测台内部按「基础设施 → 领域规则 → 服务编排 → 接口/装配」分层，
+> 同时用旧路径兼容 shim 保证现有工具、测试和外部脚本不被打断。
+
+| 层 | 文件 | 职责 |
+|---|---|---|
+| infra | `forecast/infra/db.mjs`、`infra/sources.mjs`、`infra/market.mjs` | SQLite 存取与迁移、交易所 K 线抓取（Binance/OKX 等）、市场结构快照抓取 |
+| domain | `forecast/domain/models.mjs`、`divine.mjs`、`sancai.mjs`、`verdict.mjs`、`ledger.mjs`、`settlement.mjs`、`statmath.mjs`、`placebo.mjs`、`baselines.mjs` | 纯规则与统计：模型、术数三才/预注册、结论门槛、账本/滑点、结算声明、显著性/placebo、基线 |
+| service | `forecast/service/engine.mjs` | 预测/结算/调度/统计编排，只依赖 domain/infra |
+| 接口/装配 | `forecast/routes.mjs`、`forecast/app.mjs`、`server.mjs` | routes 做 HTTP 参数解析与响应；app 组装 db+engine+routes 并管理 start/stop/reopen；server 只 `await import('./forecast/app.mjs')` 后调用 `fcApp.routes/start/stop` |
+
+**兼容策略**
+- 旧路径（`forecast/db.mjs`、`engine.mjs`、`models.mjs`、`verdict.mjs`、`ledger.mjs`、`settlement.mjs`、`statmath.mjs`、`sources.mjs`、`market.mjs`、`divine.mjs`、`sancai.mjs`、`placebo.mjs`、`baselines.mjs`）全部保留一行 `export * from './<层>/<文件>.mjs'` shim，`forecast/test.mjs`、`tools/*`、`forecast/verify.mjs` 等零改动可用。
+- `forecast/version.mjs` 继续留在根目录（其相对路径按自身位置找仓库根，移动会改 `code_ver` 计算基准）。
+- `server.mjs` 初始化失败时仍不影响紫微台排盘/八字/六爻/测字；日志文案保持「预测台：…（调度器已启动，NO_SCHED=1 可关）」。
+- 架构自检 `forecast/arch.test.mjs` 继续约束：预测台不依赖紫微台，紫微台只允许 import `forecast/app.mjs`。
+
+**前端视图拆分**
+- `public/forecast/views/verdict.js`：状态条 `renderStatusBar`、结算来源 `settlementLineHtml/fmtUtcTs`、结论卡 `renderVerdict`、纯文本 `/PNG 导出`、`loadVerdict`。
+- `public/forecast.js` 只保留入口/图表/其它业务视图，并通过 `import { ... } from './forecast/views/verdict.js'` 使用；旧页 HTML 结构不变。
+
+**D5 验收**
+- 单测新增 11 组：分层文件存在、`app.mjs` 装配、`server.mjs` 只认 app、旧路径 shim、`service/engine` 新依赖路径、临时库真初始化 `createForecastApp`、`NO_SCHED=1` 不启动调度；前端断言 `views/verdict.js` 存在且入口不再内联。
+- `node forecast/arch.test.mjs` 通过；`node forecast/test.mjs` 全绿；`tools/smoke.mjs` 14 项通过。
+- `./start.sh` 重启后，Chrome headless 核对 `/forecast`（`statusBar`、`vdTitle` 正常渲染）与 `/forecast/lite`（L0 正常）均可加载，`/forecast/views/verdict.js` 返回 200。
+- 提交 `80aedb9` / tag `fc-d5-layers`。
