@@ -337,11 +337,6 @@
         <option value="all">口径：全部（含模拟）</option>
       </select>
       <select id="fcVer" title="只算某一版代码算的预测；改逻辑前后不能直接比"></select>
-      <span class="grow"></span>
-      <button id="fcPredict" class="primary">立即预测</button>
-      <button id="fcSettle">立即结算</button>
-      <button id="fcFetch">抓一次行情</button>
-      <span id="fcMsg" class="muted" style="font-size:12px"></span>
     </div>
     <div id="todayTable" class="muted">加载中…</div>
   </div>
@@ -519,28 +514,31 @@
     </div>
   </details>
 
-  <!-- 运维（折叠） -->
-  <details class="fold">
-    <summary>备份与数据维护</summary>
+  <!-- 运维（折叠）：阅读动线里不再摆操作按钮，需要时再展开 -->
+  <details class="fold" id="opsFold">
+    <summary>运维：手动任务 · 飞书推送 · 备份与恢复</summary>
     <div class="body">
       <div class="note" id="healthNote" style="margin-bottom:10px"></div>
+      <div style="font-weight:600;margin:16px 0 6px">手动任务（平时自动跑，排障时用）</div>
+      <div class="bar">
+        <button id="fcPredict" class="primary">立即预测</button>
+        <button id="fcSettle">立即结算</button>
+        <button id="fcFetch">抓一次行情</button>
+        <span id="fcMsg" class="muted" style="font-size:12px"></span>
+      </div>
+      <div style="font-weight:600;margin:16px 0 6px">飞书推送 <small id="hookState" style="font-weight:400;color:var(--sub)">每日把预测摘要发到飞书群</small></div>
+      <p class="hint">填自定义机器人 Webhook 后，每天 UTC 01:05 自动把「昨日实际 + 命中 + 今日预测」发到群里。地址只存本机 SQLite，不进 Git、不打日志。</p>
+      <div class="bar">
+        <input id="fcHook" placeholder="粘贴 Webhook 地址（只存本机数据库）" style="flex:1;min-width:260px">
+        <button id="fcSaveHook">保存</button>
+        <button id="fcPush">发一条测试</button>
+        <span id="fcHookMsg" class="muted" style="font-size:12px"></span>
+      </div>
       <div style="font-weight:600;margin:16px 0 6px">备份（每日自动，保留 10 份）</div>
       <div class="bar"><button id="fcBackup" class="primary">立即备份</button></div>
       <div id="backups" class="muted">加载中…</div>
     </div>
   </details>
-
-  <!-- 飞书推送设置 -->
-  <div class="card">
-    <h2>飞书推送 <small id="hookState">每日把预测摘要发到飞书群</small></h2>
-    <p class="hint">填自定义机器人 Webhook 后，每天 UTC 01:05 自动把「昨日实际 + 命中 + 今日预测」发到群里。地址只存本机 SQLite，不进 Git、不打日志。</p>
-    <div class="bar">
-      <input id="fcHook" placeholder="粘贴 Webhook 地址（只存本机数据库）" style="flex:1;min-width:260px">
-      <button id="fcSaveHook">保存</button>
-      <button id="fcPush">发一条测试</button>
-      <span id="fcHookMsg" class="muted" style="font-size:12px"></span>
-    </div>
-  </div>
 
   <!-- ============ 口径词典 ============ -->
   <div class="sec" id="gloss"><span class="n">?</span><h2>口径词典：页面上每个百分比是什么意思</h2><small>想不起某个数字时来这查</small></div>

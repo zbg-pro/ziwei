@@ -598,8 +598,14 @@ if (fs.existsSync(hoFile)) {
   ok(/\.side\.open\s+\.side-body/.test(html) && /nth-child\(n\+7\)/.test(html), '窄屏默认隐藏侧栏内容与第 7 列以后');
   ok(/menuToggle/.test(js) && /sidePanel\.classList\.toggle\('open'/.test(js), '菜单按钮能切换侧栏开合');
   ok(/tbl-toggle/.test(js) && /展开全部/.test(js) && /classList\.toggle\('expanded'\)/.test(js), '宽表带"展开全部"按钮并可展开第 7 列以后');
+  // C2：运维按钮全部收进「运维」折叠区，今日预测主流程不再出现操作按钮
+  const todaySeg = html.slice(html.indexOf('id="todayTitle"'), html.indexOf('id="prevTitle"'));
+  ok(!/fcPredict|fcSettle|fcFetch/.test(todaySeg), '今日预测卡片不再放预测/结算/抓行情运维按钮');
+  const opsSeg = html.slice(html.indexOf('id="opsFold"'), html.indexOf('id="gloss"'));
+  ok(/fcPredict/.test(opsSeg) && /fcSettle/.test(opsSeg) && /fcFetch/.test(opsSeg), '预测/结算/抓行情按钮收进运维区');
+  ok(/fcHook/.test(opsSeg) && /fcSaveHook/.test(opsSeg) && /fcPush/.test(opsSeg) && /fcBackup/.test(opsSeg), '飞书推送与备份也收进运维区');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组断言）');
 process.exit(bad ? 1 : 0);
