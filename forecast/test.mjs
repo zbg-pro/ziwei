@@ -608,8 +608,12 @@ if (fs.existsSync(hoFile)) {
   ok(/id="vdCopy"/.test(html) && /id="vdExportPng"/.test(html), '结论卡有复制与导出 PNG 按钮');
   ok(/function verdictPlainText/.test(js) && /navigator\.clipboard/.test(js), '复制结论走纯文本拼装 + 剪贴板（带降级）');
   ok(/function exportVerdictPng/.test(js) && /canvas\.toBlob/.test(js) && /download/.test(js), '导出 PNG 用 canvas 离屏绘制并触发下载');
+  // C4：本期状态条（跑没跑/数据齐不齐/结论是否达标）
+  ok(/id="statusBar"/.test(html), '页面顶部有本期状态条容器');
+  ok(/function renderStatusBar/.test(js) && /调度：正常/.test(js) && /数据：单源运行/.test(js), '状态条能显示调度心跳与数据完整性');
+  ok(/结论：.*VD_LABEL/.test(js) || /VD_LABEL\[v\.state\]/.test(js), '状态条结论项复用结论状态标签');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组断言）');
 process.exit(bad ? 1 : 0);

@@ -186,6 +186,15 @@
   table.gloss td.k { font-weight: 600; width: 150px; white-space: nowrap; }
   table.gloss td.w { color: var(--sub); }
 
+  /* C4 本期状态条 */
+  .status-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; font-size: 12.5px; }
+  .st-item { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid var(--line);
+    border-radius: 999px; background: #fff; color: var(--sub); }
+  .st-item .st-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+  .st-item.ok { color: #1f5c23; border-color: #b9d7ba; background: #eef6ee; }
+  .st-item.warn { color: #8a5a12; border-color: #e6cfa6; background: #fdf6e9; }
+  .st-item.bad { color: #8e2420; border-color: #e3bcb9; background: #fbefee; }
+
   /* 本期结论卡 */
   .vd { border-left: 3px solid var(--accent); }
   .vd-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 10px; }
@@ -274,6 +283,13 @@
     <span class="tag">多种方法 · 定时预测 · 收线结算 · 预测 vs 实际</span>
   </div>
   <p class="lead" id="leadLine">每天 / 每小时，用 <b>12 种方法</b>（统计模型 + 术数）预测 BTC 下一根 K 线的涨跌；收线后用真实涨跌结算，日积月累回答一个问题：<b>哪套方法真的比瞎猜强</b>。</p>
+
+  <!-- C4 本期状态条：一眼看跑没跑 / 数据齐不齐 / 结论是否达标 -->
+  <div id="statusBar" class="status-bar" role="status" aria-live="polite">
+    <span class="st-item"><i class="st-dot"></i>调度：读取中…</span>
+    <span class="st-item"><i class="st-dot"></i>数据：读取中…</span>
+    <span class="st-item"><i class="st-dot"></i>结论：读取中…</span>
+  </div>
 
 
   <!-- ============ ★ 本期结论 ============ -->

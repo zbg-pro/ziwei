@@ -74,6 +74,7 @@ const state = {
   cost: 0.1,                                  // 往返成本口径（%）：0.1 乐观 / 0.2 真实 taker / 0.3 含滑点
   stats: null,                                // 最近一次排行接口的原始返回（纸面账本要用里面的回撤/连亏）
   verdict: null,                              // 当前展示的结论（复制/导出 PNG 用）
+  health: null,                               // 最近一次 /api/fc/health 返回（状态条用）
 };
 
 // ---------- 小工具 ----------
@@ -767,6 +768,38 @@ function attachEquityHover(host, pts, ids, series, geo) {
 }
 
 // 今日预测 + 概览
+// C4 本期状态条：跑没跑 / 数据齐不齐 / 结论是否达标
+function renderStatusBar() {
+  const host = $('statusBar');
+  if (!host) return;
+  const chip = (tone, text) => `<span class="st-item ${tone}"><i class="st-dot"></i>${esc(text)}</span>`;
+  const h = state.health;
+  const v = state.verdict;
+  let run = chip('', '调度：等待数据…');
+  if (h) {
+    const age = h.tickAgoSec;
+    if (age === null || age === undefined) run = chip('bad', '调度：未运行');
+    else if (age > 300) run = chip('bad', `调度：${Math.round(age / 60)} 分钟前心跳，可能停了`);
+    else if (age > 120) run = chip('warn', `调度：${Math.round(age / 60)} 分钟前心跳，略慢`);
+    else run = chip('ok', `调度：正常（${age} 秒前心跳）`);
+  }
+  let data = chip('', '数据：等待数据…');
+  if (h) {
+    const overdue = Number(h.overdue?.['1h'] || 0) + Number(h.overdue?.['1d'] || 0);
+    if (overdue > 0) data = chip('bad', `数据：到期未结 ${overdue} 期`);
+    else if (h.sources && h.sources.singleSource) data = chip('warn', `数据：单源运行（${h.sources.note || '交叉校验不可用'}）`);
+    else if (h.sources) data = chip('ok', '数据：多源在校验，无积压');
+    else data = chip('warn', '数据：健康信息不完整');
+  }
+  let verdict = chip('', '结论：等待生成…');
+  if (v) {
+    const tone = v.state === 'ok' ? 'ok'
+      : v.state === 'unreliable' || v.state === 'missing' ? 'bad' : 'warn';
+    verdict = chip(tone, `结论：${VD_LABEL[v.state] || v.state}`);
+  }
+  host.innerHTML = run + data + verdict;
+}
+
 // B4 结算来源声明：页面与推送共用同一套话术（主源/时点/分歧处理）
 function fmtUtcTs(v) {
   if (v === null || v === undefined) return '—';
@@ -1284,6 +1317,8 @@ async function renderGate() {
 // 运行脉动：三场考试 + 任务日志
 async function renderPulse() {
   const [d, h] = await Promise.all([api(`/api/fc/pulse?horizon=${state.horizon}&limit=14`), api('/api/fc/health')]);
+  state.health = h;
+  renderStatusBar();
   const tick = h.tickAgoSec == null ? '未运行' : h.tickAgoSec < 90 ? `${h.tickAgoSec} 秒前` : `⚠ ${Math.round(h.tickAgoSec / 60)} 分钟前`;
   // last 是毫秒时间戳，统一转成 UTC 日期再展示（1d 只到天，1h 到小时）
   const utcDay = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '—');
@@ -1619,12 +1654,14 @@ function renderVerdict(v, hint) {
   const badge = $('vdState');
   if (!v) {
     state.verdict = null;
+    renderStatusBar();
     $('vdTitle').textContent = '取不到结论';
     $('vdLines').innerHTML = '<li class="muted">接口没有返回内容，稍后再试。</li>';
     badge.textContent = '—'; badge.className = 'vd-badge';
     return;
   }
   state.verdict = v;
+  renderStatusBar();
   vdSlot = v.targetTs || null;
   badge.textContent = VD_LABEL[v.state] || v.state;
   badge.className = `vd-badge ${VD_CLASS[v.state] || ''}`;
