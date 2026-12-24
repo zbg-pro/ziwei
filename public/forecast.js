@@ -792,9 +792,10 @@ async function renderRank() {
   // 样本量提示：让"命中率 57% 但只测了 40 次"这件事在页面上自己说出来
   const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
   const need = 380;
-  $('rankSample').textContent = maxN >= need
+  const auto = '小时线的相邻时段并不独立（一波行情能连着好几小时），所以这些置信区间偏乐观、真实有效样本比 n 小；这也是结论要求同时跨过 30 天的原因。';
+  $('rankSample').textContent = (maxN >= need
     ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
-    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`;
+    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto;
 }
 
 

@@ -9,6 +9,7 @@
 import { MODELS } from './models.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
+import { pAboveHalf, bhQ, wilson } from './statmath.mjs';
 
 const HOUR = 3600e3;
 const DAY = 86400e3;
@@ -47,16 +48,6 @@ const iso = (ts) => new Date(ts).toISOString();
 const stamp = (ts) => iso(ts).slice(0, 16).replace('T', ' ');
 const round = (n, d = 2) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
 const pct = (v, d = 1) => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${round(v, d)}%` : '—');
-
-function wilson(k, n) {
-  if (!n) return [0, 0];
-  const z = 1.96;
-  const p = k / n;
-  const d = 1 + (z * z) / n;
-  const c = p + (z * z) / (2 * n);
-  const m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
-  return [(c - m) / d, (c + m) / d];
-}
 
 const durOf = (horizon) => (horizon === '1h' ? HOUR : DAY);
 // 时段怎么说才不歧义：K 线的 ts 是"开盘时间"，1h 的 ts 是这一小时的起点，1d 的 ts 是这一天 00:00
@@ -114,8 +105,20 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
       bets: bets.length,
       netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
       netSum: rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null,
+      pValue: null, qValue: null, significant: false,
     };
   });
+
+  // 显著性：与页面第 ② 节同一套规则（dirN≥30 才参与，BH 在参与的方法之间校正）。
+  // 结论要用 q 值，否则"从 3 条里挑最强"＋"挑完再判 CI"就是双重薅运气。
+  const tested = models.filter((m) => m.dirN >= MIN_DIR_N && m.hitRate !== null);
+  const pmap = new Map(tested.map((m) => [m.model, pAboveHalf(m.hit, m.dirN)]));
+  const qmap = bhQ([...pmap].map(([model, p]) => ({ model, p })));
+  for (const m of models) {
+    m.pValue = pmap.has(m.model) ? round(pmap.get(m.model), 4) : null;
+    m.qValue = qmap.has(m.model) ? round(qmap.get(m.model), 4) : null;
+    m.significant = m.qValue !== null && m.qValue < 0.05;
+  }
 
   // 两条零信息基线：同一批已结算时段里"永远押涨/押跌"的中签率
   const baseRows = rows.filter((r) => r.model === 'coin' && r.dir_actual && r.dir_actual !== 'flat');
@@ -231,8 +234,8 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
     base: w.base,
     models: w.models.filter((m) => m.dirN > 0)
       .sort((a, b) => (b.ciLow ?? -1) - (a.ciLow ?? -1))
-      .map(({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum }) =>
-        ({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum })),
+      .map(({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum, qValue }) =>
+        ({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum, qValue })),
   };
 
   // 只从核心组里选最强：观察席与术数是别的组，硬塞进来会让结论被重复投的票带偏
@@ -249,6 +252,10 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
   const nOk = best.dirN >= nNeed;
   const ciOk = best.ciLow !== null && best.ciLow > 50;
   const moneyOk = best.netPerBet !== null && best.netPerBet > 0;
+  // 只在核心组里挑"最强"本身就用掉了选择权：挑完再拿它的 CI 判显著性会高估。
+  // 所以真下结论时，还要求它过得了多重比较校正（12 条方法一起考之后仍然显著）。
+  const Q_MAX = 0.05;
+  const qOk = best.qValue !== null && best.qValue < Q_MAX;
 
   lines.push(`窗口 ${w.windowDays} 天（实际跨 ${w.spanDays} 天，${w.slots} 个时段）里，最稳的一条是 ${best.name}：可判 ${best.dirN} 条、命中 ${best.hitRate}%、95%CI [${best.ciLow}, ${best.ciHigh}]。`);
   // 基线排第一不是好消息：说明模型还没跑出超过"不做判断"的信息量
@@ -262,6 +269,7 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
   if (!spanOk) lacks.push(`跨度不够（${w.spanDays}/${spanNeed} 天）`);
   if (!ciOk) lacks.push(`置信区间跨过 50%（下界 ${best.ciLow}%，说明现在还分不出它比抛硬币强）`);
   if (nOk && spanOk && ciOk && !moneyOk) lacks.push(`扣成本后每笔 ${best.netPerBet}%（≤0，方向对也不赚钱）`);
+  if (nOk && spanOk && !qOk) lacks.push(`多重比较校正后仍不显著（q=${best.qValue === null ? '样本不足未算' : best.qValue}，要 <${Q_MAX}）——“它最强”很可能只是 12 条里挑出来的运气`);
 
   if (!lacks.length) {
     // 唯一真正"有结论"的情形：三条件全过
