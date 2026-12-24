@@ -121,6 +121,8 @@ const TIPS = {
   brier: 'Brier＝概率预测的均方误差，越低越好。<b>0.25 相当于永远说 50%</b>，低于它才算概率有信息量。',
   pair: '配对检验：只比两条方法<b>都表过态</b>的时段，数"一方对、另一方错"的次数。两边差不多＝分不出高低；p &lt; 0.05 才算真的更强。它比各算各的命中率灵敏，因为同一时段的行情噪声被抵消了。',
   qValue: 'q 值＝多重比较校正后的显著性（BH-FDR）。同时考 12 条方法，哪怕全是瞎猜，也总有一条"碰巧"过 5% 线；q 值就是把这个运气扣掉。<b>q &lt; 0.05 才算真的站得住</b>；q 越大越像运气。样本不足 30 条的方法不算，显示「—」。',
+  edge: '超同批基线（pt）＝这条方法的命中率 − 在<b>它自己表过态的那些时段</b>里"永远押涨/永远押跌"能中的比例（取高的那边）。<br>为什么必须同批比：均值回归只在 48 个时段表态，全押上涨是在 54 个时段上算的，分母不同不能直接比。这个数是<b>负的</b>就说明"它挑时段挑得比瞎押还不如"。',
+  bias: '幅度偏差＝平均(预测涨跌 − 实际涨跌)。<b>正数</b>＝长期高估幅度，负数＝长期低估。MAE 只说"差多少"，这一列说"往哪边偏"。',
   logLoss: 'LogLoss（对数损失）＝比 Brier 更狠的概率评分，<b>0.693 相当于永远说 50%</b>，越低越好。它对“嘴硬又错”罚得特别重：说 65% 结果跌，罚得比说 52% 重得多。',
   coverage: '区间覆盖%＝真实涨跌落进“80% 预测区间”的比例。理想约 80%；偏低＝区间太窄，偏高＝区间太宽没用。',
   sampleTag: '样本＝可判次数所处的档位：偏少（&lt;30）时命中率会上下乱跳，别急着下结论。',
@@ -758,11 +760,15 @@ async function renderRank() {
       String(m.dirN),
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
       hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm" title="95% 置信区间跨过 50%，也就是还分不清是不是瞎猜">±</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}`,
+      m.edge === null || m.edge === undefined ? '<span class="mutedsm">—</span>'
+        : `<span class="${m.edge > 0 ? 'up' : 'down'}">${m.edge > 0 ? '+' : ''}${fmt(m.edge, 1)}pt</span>`,
       // 交易视角：每笔期望收益 + 累计。命中率高但每笔期望为负 → 这套规则赚不到钱
       m.netPerBet === null || m.netPerBet === undefined ? '—'
         : `<span class="${m.netPerBet > 0 ? 'up' : 'down'}">${m.netPerBet > 0 ? '+' : ''}${fmt(m.netPerBet, 2)}%</span>`,
       m.netSum === null || m.netSum === undefined ? '—' : `<span class="${m.netSum > 0 ? 'up' : 'down'}">${m.netSum > 0 ? '+' : ''}${fmt(m.netSum, 1)}%</span>`,
       fmt(m.mae),
+      m.bias === null || m.bias === undefined ? '—'
+        : `<span class="${m.bias > 0 ? 'down' : m.bias < 0 ? 'up' : ''}">${m.bias > 0 ? '+' : ''}${fmt(m.bias, 2)}</span>`,
       fmt(m.brier, 4),
       m.logLoss === null || m.logLoss === undefined ? '—' : fmt(m.logLoss, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
@@ -787,7 +793,7 @@ async function renderRank() {
     rows.push(`${title}`);
     g.forEach((m, i) => rows.push(rowOf(m, i)));
   }
-  $('rankTable').innerHTML = table(rows, ['#', '方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q 值'), tp('sampleTag', '样本')]);
+  $('rankTable').innerHTML = table(rows, ['#', '方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('bias', '偏差'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q 值'), tp('sampleTag', '样本')]);
 
   // 样本量提示：让"命中率 57% 但只测了 40 次"这件事在页面上自己说出来
   const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
@@ -1020,12 +1026,14 @@ function renderWalkforward(wf) {
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
       hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>`,
       fmt(m.mae),
+      m.bias === null || m.bias === undefined ? '—'
+        : `<span class="${m.bias > 0 ? 'down' : m.bias < 0 ? 'up' : ''}">${m.bias > 0 ? '+' : ''}${fmt(m.bias, 2)}</span>`,
       fmt(m.brier, 4),
       m.logLoss === null || m.logLoss === undefined ? '—' : fmt(m.logLoss, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
     ];
   });
-  $('wfTable').innerHTML = table(rows, ['方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('wfHit', '命中%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('coverage', '覆盖%')]);
+  $('wfTable').innerHTML = table(rows, ['方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('wfHit', '命中%'), tp('mae', 'MAE%'), tp('bias', '偏差'), tp('brier', 'Brier'), tp('coverage', '覆盖%')]);
   $('wfFoot').innerHTML = `区间 ${String(d.from).slice(0, 16).replace('T', ' ')} → ${String(d.to).slice(0, 16).replace('T', ' ')} · 代码版本 <b>${d.codeVer}</b> · 生成于 ${String(d.generatedAt).slice(0, 16).replace('T', ' ')}`
     + `<br>重新生成：<code>node tools/walkforward.mjs ${d.horizon} ${d.steps}</code>（默认只回放统计模型，加 <code>--divine</code> 连术数一起）`;
 }

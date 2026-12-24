@@ -337,7 +337,36 @@ ok(mcnemar(4, 3).p > 0.5, '4 比 3（样本很小）不该显著', String(mcnema
   ok(!pw.pairs.some((x) => x.both === 0), '配对：没有共同时段的不出对比行');
 }
 
-// ⑭ 封存检验产物自洽（存在才验，没跑过不算失败）
+// ⑭ 同批基线 / 概率口径 / 幅度偏差：全部用干净库构造
+{
+  const f3 = path.join(os.tmpdir(), `fc-edge-${Date.now()}.db`);
+  const d3 = openDb(f3);
+  const e3 = new Engine(d3, f3, bkDir);
+  const base = Math.floor(Date.now() / 3600e3) * 3600e3 - 400 * 86400e3;
+  const insF = d3.prepare(`INSERT INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim)
+    VALUES ('x','1h',?,'meanrev','BTC',0.5,0.6,?,0,1,'{}',?,0,0)`);
+  const insS = d3.prepare(`INSERT INTO scores (forecast_id, actual_pct, dir_actual, hit_dir, brier, suspicious) VALUES (?, ?, ?, ?, ?, 0)`);
+  // 40 个表态时段：28 涨 12 跌（瞎押涨能中 70%），模型只中 24 个（60%）
+  for (let i = 0; i < 40; i++) {
+    const up = i < 28;
+    const hit = i < 24 ? 1 : 0;
+    const r = insF.run(base + i * 3600e3, up ? 'up' : 'down', `e${i}`);
+    insS.run(r.lastInsertRowid, up ? 0.5 : -0.5, up ? 'up' : 'down', hit, 0.16);
+  }
+  // 10 个弃权时段：p_up=0.5、brier=0.25，不该把概率评分稀释到 0.25
+  for (let i = 0; i < 10; i++) {
+    const r = insF.run(base + (40 + i) * 3600e3, 'up', `a${i}`);
+    insS.run(r.lastInsertRowid, 0.5, 'up', null, 0.25);
+  }
+  const st = e3.stats('1h', 100000, { scope: 'live' });
+  const m = st.models.find((x) => x.model === 'meanrev');
+  ok(m.baseUp === 70 && m.baseDown === 30, '同批基线：只数它自己表态的时段', `${m.baseUp}/${m.baseDown}`);
+  ok(m.edge === -10, '超同批基线：60% vs 70% → −10pt', String(m.edge));
+  ok(m.probN === 40 && m.brier === 0.16, '概率评分只算表态行（不被弃权稀释）', `${m.probN}/${m.brier}`);
+  ok(m.bias === 0.24, '幅度偏差：只挑涨的时段下注，平均高估 0.24', String(m.bias));
+}
+
+// ⑮ 封存检验产物自洽（存在才验，没跑过不算失败）
 const hoFile = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'holdout-1h.json');
 if (fs.existsSync(hoFile)) {
   const ho = JSON.parse(fs.readFileSync(hoFile, 'utf8'));
@@ -351,5 +380,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 4 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);

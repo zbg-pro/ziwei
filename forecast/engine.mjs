@@ -724,7 +724,13 @@ export class Engine {
       // 扣成本口径：给方向就下注 1 单位（本金），吃满实际涨跌，再扣一次往返成本。
       // 命中率高但幅度小的时候，"赚的次数×小赚 − 亏的次数×大亏 − 每笔成本" 很容易是负的。
       // 对数损失：比 Brier 更狠的概率评分，错得离谱（说 65% 结果跌）罚得重
-      const lls = xs.filter((r) => Number.isFinite(r.p_up) && r.dir_actual)
+      // 概率评分只在"真表态、真有方向"的行上算。
+      // 否则弃权 90% 的方法（所有行 p_up≈0.5）会把 Brier 稀释到 0.25 附近，看着不比别人差。
+      // 例外：置零基线（naive0）的 p_up 恒为 0.5，那是它"永远说 50%"的正式声明，不是弃权占位，
+      // 所以它的概率分数按全部有效结局算，才能当 ln2 / 0.25 这把尺子。
+      const probRows = xs.filter((r) => Number.isFinite(r.p_up) && r.dir_actual !== 'flat'
+        && (r.hit_dir !== null || model === 'naive0'));
+      const lls = probRows
         .map((r) => {
           const y = r.dir_actual === 'up' ? 1 : r.dir_actual === 'down' ? 0 : 0.5;
           const p = Math.min(0.99, Math.max(0.01, r.p_up));
@@ -743,7 +749,13 @@ export class Engine {
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
         // 幅度类指标只按"真的给了幅度"的行算，否则术数弃权到 null 会把 MAE 稀释成假的漂亮
         mae: avgOf(xs, 'abs_err', 2),
-        brier: avgOf(xs, 'brier', 4),
+        bias: (() => {
+          // 幅度偏差：平均(预测 − 实际)。正=系统性高估，负=系统性低估；MAE 看不出方向，这一列才看得出
+          const v = xs.filter((r) => Number.isFinite(r.pct_pred) && Number.isFinite(r.actual_pct));
+          return v.length ? round(v.reduce((a, r) => a + (r.pct_pred - r.actual_pct), 0) / v.length, 3) : null;
+        })(),
+        probN: probRows.length,
+        brier: avgOf(probRows, 'brier', 4),
         logLoss: lls.length ? round(lls.reduce((a, b) => a + b, 0) / lls.length, 4) : null,
         coverage: pctOf(xs, 'in_interval'),
         hitRateStrict: n ? round((hit / n) * 100, 1) : null,   // 严口径：弃权也当错
@@ -756,6 +768,22 @@ export class Engine {
         netWinRate: rets.length ? round((netWin / rets.length) * 100, 1) : null,
         baseline: false,
         tier: vd.tierOf(model),
+        // 同批基线：在这条方法自己表过态的时段里，"永远押涨/押跌"能中多少。
+        // 拿全时段的基线去和"只挑 48 个时段表态的模型"比是不公平的（分母不同）。
+        baseUp: (() => {
+          const dirs = xs.filter((r) => r.hit_dir !== null);
+          return dirs.length ? round((dirs.filter((r) => r.dir_actual === 'up').length / dirs.length) * 100, 1) : null;
+        })(),
+        baseDown: (() => {
+          const dirs = xs.filter((r) => r.hit_dir !== null);
+          return dirs.length ? round((dirs.filter((r) => r.dir_actual === 'down').length / dirs.length) * 100, 1) : null;
+        })(),
+        edge: (() => {
+          const dirs = xs.filter((r) => r.hit_dir !== null);
+          if (!dirs.length || rate === null) return null;
+          const up = dirs.filter((r) => r.dir_actual === 'up').length / dirs.length;
+          return round((rate - Math.max(up, 1 - up)) * 100, 1);   // 比"同批里随便押一边"高几个点
+        })(),
       };
     });
 
@@ -788,6 +816,8 @@ export class Engine {
         sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
         bets: bn, netPerBet: null, netSum: null, netWinRate: null,
         baseline: true, tier: 'baseline',
+        // 基线行本身没有"同批基线"的概念（它就是基线），字段留 null 保持形状一致
+        baseUp: null, baseDown: null, edge: null, bias: null, probN: null,
       });
     }
     // 版本分布：成绩好坏必须先分清"模型变强"还是"换了口径"，否则会把版本差异读成效果
