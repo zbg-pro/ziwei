@@ -8,6 +8,9 @@
     "test": "node forecast/test.mjs",
     "backtest": "node forecast/backtest.mjs 240",
     "walkforward": "node tools/walkforward.mjs 1h 800",
+    "audit": "node tools/eval-audit.mjs",
+    "holdout": "node tools/holdout-check.mjs 1h 600",
+    "ablation": "node tools/feature-ablation.mjs 1h 400",
     "smoke": "node tools/smoke.mjs"
   },
   "dependencies": {

@@ -1,0 +1,125 @@
+// 评估口径自检：一张表告诉你 7 项主流评估要素各自"做到哪一步、证据在哪、去哪看"。
+// 每项都是自动判定（查代码 + 查离线产物 + 查线上接口），不靠人回忆。
+//
+// 跑法：node tools/eval-audit.mjs
+//       node tools/eval-audit.mjs --json    # 机器可读，方便以后接 CI
+// 退出码：全部 ✅ 或 🟡 时 0；有 ❌ 时 1（怎么补，表里最后一句就是命令）。
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BASE = process.env.FC_BASE || 'http://localhost:8787';
+const jsonOut = process.argv.includes('--json');
+
+const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'data', f), 'utf8')); } catch { return null; } };
+const get = async (p) => { try { const r = await fetch(BASE + p); return r.ok ? await r.json() : null; } catch { return null; } };
+
+const rows = [];
+const add = (name, status, evidence, where, how) => rows.push({ name, status, evidence, where, how });
+
+// 1) 样本外验证：滚动回测（walk-forward）产物在不在、跑了多少步
+{
+  const wf = read('walkforward-1h.json');
+  add('样本外验证（walk-forward）',
+    wf ? (wf.steps >= 200 ? '✅' : '🟡') : '❌',
+    wf ? `${wf.steps} 步 · 截止 ${(wf.generatedAt || '').slice(0, 10)} · 代码 ${wf.codeVer || '—'}` : '没有 data/walkforward-1h.json',
+    '⑤ 滚动回测',
+    'node tools/walkforward.mjs 1h 800');
+}
+
+// 2) 基准对照：成绩单里必须同时有 随机/全押涨/全押跌 三条零信息基线
+{
+  const st = await get('/api/fc/stats?horizon=1h&window=90');
+  const all = st?.models || [];
+  // alwaysUp/alwaysDown 是"同一批时段"里现算的零信息基线；coin（掷硬币）是常规模型但同属零信息参照
+  const base = all.filter((m) => m.baseline).map((m) => m.model);
+  const hasCoin = all.some((m) => m.model === 'coin');
+  add('基准对照（零信息基线）',
+    base.includes('alwaysUp') && base.includes('alwaysDown') && hasCoin ? '✅' : '❌',
+    base.length ? `基线 ${base.join(' / ')}${hasCoin ? ' / 掷硬币 coin' : ''}${st?.targets ? ` · 同批 ${st.targets} 个时段` : ''}` : '成绩单里没有基线行',
+    '② 方法成绩排行（灰底"基线"行）',
+    'curl "$FC_BASE/api/fc/stats?horizon=1h&window=90"');
+}
+
+// 3) 概率评分：Brier + LogLoss + 校准曲线（ECE）
+{
+  const st = await get('/api/fc/stats?horizon=1h&window=90');
+  const withLl = (st?.models || []).filter((m) => Number.isFinite(m.logLoss));
+  const cal = await get('/api/fc/calib?horizon=1h&window=90');
+  const withEce = (cal?.models || []).filter((m) => Number.isFinite(m.ece));
+  const okAll = withLl.length && withEce.length;
+  const sample = withEce.sort((a, b) => b.n - a.n)[0];
+  add('概率评分（Brier / LogLoss / 校准）',
+    okAll ? '✅' : withLl.length ? '🟡' : '❌',
+    okAll ? `LogLoss ${withLl.length} 条有值 · 校准 ${withEce.length} 条有 ECE${sample ? `（${sample.model} n=${sample.n} ECE=${sample.ece}%）` : ''}` : '缺 LogLoss 或校准数据（窗口内还没有已结算样本）',
+    '② 排行表 LogLoss 列 + ② 概率校准卡',
+    'curl "$FC_BASE/api/fc/calib?horizon=1h&window=90"');
+}
+
+// 4) 显著性：Wilson CI（一直都在）+ p 值 + 多重比较校正 q 值
+{
+  const st = await get('/api/fc/stats?horizon=1h&window=90');
+  const arr = st?.models || [];
+  const withCi = arr.filter((m) => Number.isFinite(m.ciLow)).length;
+  const withQ = arr.filter((m) => Number.isFinite(m.qValue)).length;
+  const sig = arr.filter((m) => m.significant).length;
+  const best = arr.filter((m) => Number.isFinite(m.qValue)).sort((a, b) => a.qValue - b.qValue)[0];
+  add('显著性（CI / p / q）',
+    withQ ? '✅' : withCi ? '🟡' : '❌',
+    withQ ? `${withCi} 条有 CI · ${withQ} 条有 q 值 · 显著 ${sig} 条${best ? `（最小 q=${best.qValue}，${best.model}）` : ''}` : `${withCi} 条只有 CI，没有 p/q`,
+    '② 排行表「q 值」列',
+    'curl "$FC_BASE/api/fc/stats?horizon=1h&window=90"');
+}
+
+// 5) 扣成本净值：每笔期望 + 累计（按 0.1% 往返成本）
+{
+  const st = await get('/api/fc/stats?horizon=1h&window=90');
+  const withNet = (st?.models || []).filter((m) => Number.isFinite(m.netPerBet));
+  add('扣成本净值',
+    withNet.length ? '✅' : '❌',
+    withNet.length ? `${withNet.length} 条有每笔净值 · 最好 ${[...withNet].sort((a, b) => b.netPerBet - a.netPerBet)[0].netPerBet}%/笔` : '没有可下注样本（或都是平盘）',
+    '② 排行表「扣成本/笔」「累计%」+ ③ 净值曲线',
+    'curl "$FC_BASE/api/fc/stats?horizon=1h&window=90"');
+}
+
+// 6) 严格 train/test：封存检验产物（前 70% 调参、后 30% 只看）
+{
+  const ho = read('holdout-1h.json');
+  add('严格 train/test（封存段）',
+    ho ? '✅' : '❌',
+    ho ? `分界 ${ho.splitLabel} UTC · 训练 ${ho.models.reduce((a, m) => a + m.train.dirN, 0)} 笔 / 封存 ${ho.models.reduce((a, m) => a + m.holdout.dirN, 0)} 笔${ho.best ? ` · 训练段最强 ${ho.best.model} 封存排第 ${ho.best.holdoutRank}` : ''}` : '没有 data/holdout-1h.json',
+    '⑤ 封存检验',
+    'node tools/holdout-check.mjs 1h 600');
+}
+
+// 7) 特征与消融：逐个去掉特征重训，看命中/Brier 变化 + 标准化系数
+{
+  const ab = read('ablation.json');
+  const rowsN = ab?.rows?.length || 0;
+  // deltaBrier = 去掉该特征后 Brier − 基准：>0 说明这个特征有用，<0 说明它在帮倒忙
+  const worst = (ab?.rows || []).filter((r) => r.deltaBrier < -0.0005).map((r) => r.feature);
+  const useful = (ab?.rows || []).filter((r) => r.deltaBrier > 0.0005).map((r) => r.feature);
+  add('特征与消融',
+    ab ? (rowsN >= 8 ? '✅' : '🟡') : '❌',
+    ab ? `${rowsN} 个特征逐个试过 · 基准命中 ${ab.baseline?.hitRate}% · 有贡献 ${useful.length ? useful.join('、') : '无'} · 帮倒忙 ${worst.length ? worst.join('、') : '无'}${ab.codeVer && ab.codeVer.includes('dirty') ? '（旧版本产物，建议重跑）' : ''}` : '没有 data/ablation.json',
+    '⑤ 特征消融',
+    'node tools/feature-ablation.mjs 1h 400');
+}
+
+if (jsonOut) {
+  console.log(JSON.stringify(rows, null, 2));
+} else {
+  const pad = (s, n) => { const w = [...s].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? 2 : 1), 0); return s + ' '.repeat(Math.max(0, n - w)); };
+  console.log('\n评估口径自检 —— 7 项主流要素，做到哪一步（数据现取，不是写死的）\n');
+  for (const r of rows) {
+    console.log(`${r.status} ${pad(r.name, 26)} ${r.evidence}`);
+    console.log(`   ↳ 页面：${r.where}   补跑：${r.how}\n`);
+  }
+  const bad = rows.filter((r) => r.status === '❌').length;
+  const half = rows.filter((r) => r.status === '🟡').length;
+  console.log(`合计：${rows.length - bad - half} 项齐 / ${half} 项半 / ${bad} 项缺`);
+}
+
+process.exit(rows.some((r) => r.status === '❌') ? 1 : 0);
