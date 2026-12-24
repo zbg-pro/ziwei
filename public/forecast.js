@@ -119,6 +119,7 @@ const TIPS = {
   netSum: '累计%＝这段时间按 1 单位本金一路累加的收益（% 本金）。0 以上才赚；样本少时曲线形状别当真。',
   mae: 'MAE%＝预测幅度与真实涨跌的平均绝对误差（百分点），衡量“幅度猜得准不准”，与方向对错无关。',
   brier: 'Brier＝概率预测的均方误差，越低越好。<b>0.25 相当于永远说 50%</b>，低于它才算概率有信息量。',
+  pair: '配对检验：只比两条方法<b>都表过态</b>的时段，数"一方对、另一方错"的次数。两边差不多＝分不出高低；p &lt; 0.05 才算真的更强。它比各算各的命中率灵敏，因为同一时段的行情噪声被抵消了。',
   qValue: 'q 值＝多重比较校正后的显著性（BH-FDR）。同时考 12 条方法，哪怕全是瞎猜，也总有一条"碰巧"过 5% 线；q 值就是把这个运气扣掉。<b>q &lt; 0.05 才算真的站得住</b>；q 越大越像运气。样本不足 30 条的方法不算，显示「—」。',
   logLoss: 'LogLoss（对数损失）＝比 Brier 更狠的概率评分，<b>0.693 相当于永远说 50%</b>，越低越好。它对“嘴硬又错”罚得特别重：说 65% 结果跌，罚得比说 52% 重得多。',
   coverage: '区间覆盖%＝真实涨跌落进“80% 预测区间”的比例。理想约 80%；偏低＝区间太窄，偏高＝区间太宽没用。',
@@ -796,6 +797,49 @@ async function renderRank() {
     : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`;
 }
 
+
+// ---------- 两两对决（配对检验）----------
+async function renderPairwise() {
+  const host = $('pwTable');
+  if (!host) return;
+  let d;
+  try {
+    d = await api(`/api/fc/pairwise?horizon=${state.horizon}&window=${state.window}&scope=${state.scope}&ver=${state.ver}`);
+  } catch (e) { host.innerHTML = `<div class="muted">读不到配对检验：${esc(e.message)}</div>`; return; }
+  $('pwNote').textContent = `${d.slots} 个时段 · 核心组`;
+  if (!d.pairs.length) {
+    host.innerHTML = `<div class="muted">核心组里得有两条方法各自攒到 30 个可判时段才比得出来，现在还不够（${(d.models || []).map((m) => `${m.name} ${m.n}`).join('、') || '暂无'}）。</div>`;
+    $('pwFoot').textContent = '';
+    return;
+  }
+  const rows = d.pairs.map((p) => {
+    const na = (M[p.a] || {}).name || p.a;
+    const nb = (M[p.b] || {}).name || p.b;
+    const diff = p.aRate === null || p.bRate === null ? null : p.aRate - p.bRate;
+    const concl = p.same
+      ? '<span class="muted">完全一致：同一批时段同对同错，分不出高低</span>'
+      : p.significant
+        ? `<b class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? na : nb} 明显更强</b>`
+        : '<span class="muted">分不出高低（差异在运气范围内）</span>';
+    return [
+      na, nb, String(p.both),
+      `${p.onlyA}`, `${p.onlyB}`,
+      diff === null ? '—' : `<span class="${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${fmt(diff, 1)}pt</span>`,
+      p.p === null ? '—' : fmt(p.p, 3),
+      p.q === null ? '<span class="mutedsm">—</span>' : p.significant ? `<b class="up">${fmt(p.q, 3)}</b>` : `<span class="muted">${fmt(p.q, 3)}</span>`,
+      concl,
+    ];
+  });
+  host.innerHTML = table(rows, [
+    tp('pair', '方法 A'), tp('pair', '方法 B'), tp('pair', '共同时段'),
+    tp('pair', 'A 对 B 错'), tp('pair', 'A 错 B 对'), tp('pair', '命中差'), tp('pair', 'p 值'), tp('qValue', 'q 值'), '结论',
+  ]);
+  const worst = d.pairs.find((p) => p.same);
+  $('pwFoot').textContent = worst
+    ? `${(M[worst.a] || {}).name || worst.a} 与 ${(M[worst.b] || {}).name || worst.b} 在 ${worst.both} 个共同时段里完全同对同错——说明它们是同一个信号的两种写法，不是独立的两条路。共同时段少于一二十个时，这张表只能当参考。`
+    : '共同时段少于一二十个时，这张表只能当参考。';
+}
+
 // ---------- 封存检验（读离线工具写的 holdout-<周期>.json） ----------
 // 带正负号 + 红绿的小格子（全局那个 signed() 只出文字，这里要上色，所以另起一个名字）
 const signedCell = (v, d = 2, unit = '%') => (v === null || v === undefined ? '—'
@@ -1276,14 +1320,14 @@ async function loadAll() {
   await loadSeries();
   renderCharts();
   renderToday(st);
-  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout()]);
+  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout(), renderPairwise()]);
 }
 
 // 只切换周期/窗口时重载图表和统计，不重建方法卡
 async function reloadPeriod() {
   await loadSeries();
   renderCharts();
-  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout()]);
+  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict(), renderCalib(), renderAblation(), renderHoldout(), renderPairwise()]);
   const st = await api('/api/fc/status');
   renderToday(st);
 }

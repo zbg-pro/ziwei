@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS } from './models.mjs';
 import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
-import { Engine, pAboveHalf, bhQ } from './engine.mjs';
+import { Engine, pAboveHalf, bhQ, mcnemar } from './engine.mjs';
 import { tierOf, CORE } from './verdict.mjs';
 
 let bad = 0;
@@ -306,7 +306,13 @@ ok(tierOf('coin') === 'baseline' && tierOf('naive0') === 'baseline', '零信息�
 ok(['liuyao', 'bazi', 'ziwei', 'cezi'].every((m) => tierOf(m) === 'divine'), '四条术数归 divine');
 ok(['mom5', 'logit', 'baseZhi'].every((m) => tierOf(m) === 'watch'), '同族重复归 watch');
 
-// ⑫ 封存检验产物自洽（存在才验，没跑过不算失败）
+// ⑫ 配对检验：明显一边倒要显著，势均力敌不能显著
+ok(mcnemar(20, 2).p < 0.01, 'A 对 20 次、B 对 2 次 → 显著', String(mcnemar(20, 2).p));
+ok(mcnemar(10, 10).p > 0.5, '10 比 10 → 分不出高低', String(mcnemar(10, 10).p));
+ok(mcnemar(0, 0).p === null, '一次都没分出差 → 不给 p');
+ok(mcnemar(4, 3).p > 0.5, '4 比 3（样本很小）不该显著', String(mcnemar(4, 3).p));
+
+// ⑬ 封存检验产物自洽（存在才验，没跑过不算失败）
 const hoFile = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'holdout-1h.json');
 if (fs.existsSync(hoFile)) {
   const ho = JSON.parse(fs.readFileSync(hoFile, 'utf8'));
@@ -320,5 +326,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 4 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);

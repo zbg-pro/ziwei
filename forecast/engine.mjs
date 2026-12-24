@@ -631,6 +631,62 @@ export class Engine {
     };
   }
 
+  // ---------- 两两对决（配对检验） ----------
+  // 只回答一个问题：同一批时段里，A 是不是真的比 B 强？
+  // 只比"两条都表过态"的时段（都弃权的场次没有信息），所以每条对比的分母各不相同，要一起看。
+  pairwise(horizon = '1h', window = 90, { scope = 'live', ver = 'all', group = 'core' } = {}) {
+    const since = Date.now() - window * DAY;
+    const want = ver === 'current' ? CODE_VER : ver;
+    const rows = this.db.prepare(`SELECT f.target_ts ts, f.model, s.hit_dir hit, f.rerun, f.sim, f.code_ver
+      FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon=? AND f.target_ts>=? AND s.hit_dir IS NOT NULL AND s.suspicious=0`).all(horizon, since)
+      .filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
+        && (want === 'all' || !want || r.code_ver === want));
+
+    const by = new Map();                       // model -> Map(ts -> 对/错)
+    for (const r of rows) {
+      if (!by.has(r.model)) by.set(r.model, new Map());
+      by.get(r.model).set(r.ts, r.hit === 1);
+    }
+    const pool = group === 'core' ? vd.CORE : group === 'divine' ? ['liuyao', 'bazi', 'ziwei', 'cezi'] : MODELS;
+    const ids = pool.filter((m) => by.has(m) && by.get(m).size >= vd.MIN_DIR_N);
+    const pairs = [];
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const A = ids[i]; const B = ids[j];
+        let both = 0; let aRight = 0; let bRight = 0; let onlyA = 0; let onlyB = 0;
+        for (const [ts, okA] of by.get(A)) {
+          if (!by.get(B).has(ts)) continue;
+          const okB = by.get(B).get(ts);
+          both++;
+          if (okA) aRight++;
+          if (okB) bRight++;
+          if (okA && !okB) onlyA++;
+          if (!okA && okB) onlyB++;
+        }
+        const t = mcnemar(onlyA, onlyB);
+        pairs.push({
+          a: A, b: B, both,
+          aRate: both ? round((aRight / both) * 100, 1) : null,
+          bRate: both ? round((bRight / both) * 100, 1) : null,
+          onlyA, onlyB, same: onlyA + onlyB === 0,   // 完全一致：同一批时段同对同错，无法区分谁更强
+          p: t.p === null ? null : round(t.p, 3), q: null,
+        });
+      }
+    }
+    // 对比次数多了同样会"总有一对碰巧显著"，所以再做一次 BH 校正
+    const qm = bhQ(pairs.filter((x) => x.p !== null).map((x) => ({ model: `${x.a}~${x.b}`, p: x.p })));
+    for (const x of pairs) {
+      const q = qm.get(`${x.a}~${x.b}`);
+      x.q = q === undefined ? null : round(q, 3);
+      x.significant = x.q !== null && x.q < 0.05;
+    }
+    const slots = new Set(rows.map((r) => r.ts)).size;
+    return { horizon, window, scope, group, codeVer: CODE_VER, slots,
+      models: ids.map((m) => ({ model: m, name: vd.NAMES[m] || m, n: by.get(m).size })),
+      pairs: pairs.sort((x, y) => (x.p ?? 1) - (y.p ?? 1)) };
+  }
+
   // ---------- 统计 ----------
   // scope 决定"算不算数"：
   //   live  = 只算赛前真实预测（rerun=0 且 sim=0）—— 唯一能当成绩单的口径
@@ -866,6 +922,18 @@ export function pAboveHalf(hit, n) {
   if (!n || n < 1) return null;
   const z = ((hit / n) - 0.5) / Math.sqrt(0.25 / n);
   return Math.min(1, Math.max(0, 0.5 * erfc(z / Math.SQRT2)));
+}
+
+// 配对检验（McNemar）：同一批时段、两条方法都表过态的场次里，数"A 对 B 错"(b) 与"A 错 B 对"(c)。
+// 为什么比各算各的 CI 灵敏：命中率 54% vs 50% 各算区间会大幅重叠，
+// 但同一时段上"谁对"是配对的，把成对差异收成 b 与 c 两个数，噪声小得多。
+// 连续性校正 |b−c|−1，双侧 p（正态近似，n≥20 就够用）。
+export function mcnemar(b, c) {
+  const n = b + c;
+  if (!n) return { b, c, n, p: null };
+  const z = (Math.abs(b - c) - 1) / Math.sqrt(n);
+  const p = Math.min(1, Math.max(0, erfc(Math.abs(z) / Math.SQRT2)));
+  return { b, c, n, p };
 }
 
 // Benjamini–Hochberg：同时考 12 条方法，总有一条"碰巧"过 5% 线。

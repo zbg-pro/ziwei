@@ -15,7 +15,7 @@ const DAY = 86400e3;
 export const COST_PCT = 0.1;      // 与 engine 同一口径：一次往返成本（%）
 export const N_ENOUGH = 380;      // 判 55% vs 50%（95% 置信）所需可判样本
 export const SPAN_ENOUGH_DAYS = 30; // 双条件之二：结论必须跨过至少 30 天，防"17 天里 380 次"的自相关假象
-const MIN_DIR_N = 30;             // 连"偏少"的门槛都没过，连描述都不值得写强弱
+export const MIN_DIR_N = 30;             // 连"偏少"的门槛都没过，连描述都不值得写强弱
 
 export const NAMES = {
   naive0: '置零基线', coin: '抛硬币基线', mom: '动量·追1日', mom5: '动量·5日均',

@@ -151,6 +151,16 @@ export function createRoutes(ctx) {
       }
     }
 
+    // 两两对决（McNemar 配对检验）：现算，因为要跟着窗口/口径/版本切换
+    if (p === '/api/fc/pairwise') {
+      const h = horizonOf(url.searchParams.get('horizon'));
+      const window = Math.min(100000, Number(url.searchParams.get('window')) || 90);
+      const scope = url.searchParams.get('scope') || 'live';
+      const ver = url.searchParams.get('ver') || 'all';
+      const group = url.searchParams.get('group') || 'core';
+      return json(res, e.pairwise(h, window, { scope, ver, group }));
+    }
+
     if (p === '/api/fc/pulse') {
       const h = horizonOf(url.searchParams.get('horizon'));
       const limit = Math.min(60, Number(url.searchParams.get('limit')) || 14);
