@@ -121,6 +121,24 @@ export function createRoutes(ctx) {
         { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
     }
 
+    // 概率校准：p_up 分箱 vs 实际上涨频率 + ECE
+    if (p === '/api/fc/calib') {
+      const h = horizonOf(url.searchParams.get('horizon'));
+      return json(res, e.calibration(h, windowOf(url.searchParams.get('window')),
+        { scope: scopeOf(url.searchParams.get('scope')), ver: url.searchParams.get('ver') || 'all' }));
+    }
+
+    // 特征消融：读离线工具跑出来的结果（不在这里现算，避免拖慢页面）
+    if (p === '/api/fc/ablation') {
+      const file = path.join(path.dirname(ctx.dbFile), 'ablation.json');
+      if (!fs.existsSync(file)) return json(res, { ready: false, hint: '还没跑过消融：node tools/feature-ablation.mjs 1h 600' });
+      try {
+        return json(res, { ready: true, ...JSON.parse(fs.readFileSync(file, 'utf8')) });
+      } catch (err) {
+        return json(res, { ready: false, hint: `ablation.json 读不了：${err.message}` });
+      }
+    }
+
     if (p === '/api/fc/pulse') {
       const h = horizonOf(url.searchParams.get('horizon'));
       const limit = Math.min(60, Number(url.searchParams.get('limit')) || 14);

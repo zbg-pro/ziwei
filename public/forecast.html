@@ -327,6 +327,20 @@
     <p class="hint mutedsm" id="rankVerNote" style="margin:4px 0 0"></p>
   </div>
 
+  <!-- 概率校准 -->
+  <div class="card">
+    <h2>概率校准：它说 60% 的时候，真的涨了 60% 吗 <small id="calNote"></small></h2>
+    <p class="hint">前两列评分（Brier / LogLoss）只回答"概率准不准"，这张图回答"<b>错在哪</b>"：把每次预测的<b>上涨概率</b>按 0.05 分箱（横轴），箱里统计<b>实际上涨的频率</b>（纵轴）。<b>45° 灰虚线＝完美校准</b>——点落在线上，说明它喊的概率和真实频率一致；点在线<b>上方</b>＝它太保守（实际更容易涨），在<b>下方</b>＝它太自信。<br>
+      读图三件事：① 每个点上标着 <b>n</b>，n 小于 10 的点只能看趋势别当真；② <b>ECE</b>＝加权平均偏离（箱占比 × |预测−实际|），0 最好，5% 以内算能用；③ 概率被夹在 [0.35, 0.65]，所以它永远不可能画出比 65% 更极端的点。下拉换方法。</p>
+    <div class="bar">
+      <select id="calModel" title="看哪条方法的校准"></select>
+      <span class="grow"></span>
+      <span class="muted" id="calEce" style="font-size:12px"></span>
+    </div>
+    <div class="chart-host" id="calChart"></div>
+    <p class="hint mutedsm" id="calFoot" style="margin:6px 0 0"></p>
+  </div>
+
   <!-- 累计命中率 -->
   <div class="card">
     <h2>累计方向命中率 <small id="cumNote"></small></h2>
@@ -467,6 +481,8 @@
         <tr><td class="k">累计%</td><td>该方法从窗口起点的累计收益（% 本金）</td><td class="w">0 以上才赚。样本少时曲线形状别当真，它只说明这段时间的账。</td></tr>
         <tr><td class="k">MAE%</td><td>预测幅度与真实涨跌的平均绝对误差（百分点）</td><td class="w">衡量“涨跌幅度猜得准不准”，与方向对不对无关。越小越好；和 ATR 比才有意义。</td></tr>
         <tr><td class="k">Brier</td><td>概率预测的均方误差，(p − 实际)² 的平均</td><td class="w">越低越好，<b>0.25 = 永远说 50%</b>。只有明显低于 0.25 才说明概率有信息量。</td></tr>
+        <tr><td class="k">LogLoss</td><td>对数损失：−[y·ln p + (1−y)·ln(1−p)] 的平均</td><td class="w">越低越好，<b>0.693 = 永远说 50%</b>。比 Brier 更狠：<b>嘴硬又错</b>罚得特别重（说 65% 结果跌）。</td></tr>
+        <tr><td class="k">校准 / ECE</td><td>把上涨概率分箱，比较“预测均值”与“实际上涨频率”；ECE＝各箱加权偏离之和</td><td class="w">看第 ② 节校准图：点贴 45° 线＝概率可信。ECE 0 最好，<b>5% 以内能用</b>；十几以上就是“概率不能当概率用”。</td></tr>
         <tr><td class="k">区间覆盖%</td><td>真实涨跌落在“80% 预测区间”内的比例</td><td class="w">理想约 80%。明显偏低＝区间太窄（过度自信），明显偏高＝区间太宽（没信息）。</td></tr>
         <tr><td class="k">门槛（pt）</td><td>|上涨概率 − 50%|，单位是百分点。10pt = 只押概率 ≥60% 或 ≤40% 的时段</td><td class="w">抬高门槛只是“少下注”，<b>不等于更准</b>。要看的信号是“笔数还够、每笔期望由负转正”。</td></tr>
         <tr><td class="k">实际涨跌 vs 预测幅度</td><td>该窗口收盘对收盘的涨跌（%） vs 方法预测的涨跌（%）</td><td class="w">柱子＝实际，细线＝预测。正负是方向，绝对差是误差；置零基线恒为 0%，它不是实际。</td></tr>

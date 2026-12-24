@@ -176,6 +176,23 @@ const p2 = await eng.pushDaily();            // 第二次：30 分钟退避，�
 ok(p1.ok === false, '首次推送失败如实返回（不抛异常）', String(p1.reason));
 ok(/退避|6 次/.test(String(p2.reason)), '失败后进入退避', String(p2.reason));
 
+// ========== 四、概率评分与校准 ==========
+console.log('▍概率评分');
+const st1 = eng.stats('1h', 90, { scope: 'live' });
+const withP = st1.models.filter((m) => m.logLoss !== null);
+ok(withP.length >= 5, 'logLoss 真有值（不是全 null）', String(withP.length));
+ok(withP.every((m) => m.logLoss > 0 && m.logLoss < 5), 'logLoss 落在合理区间');
+// 永远说 50% 的方法，它的 logLoss 应该正好是 ln2（因为平盘按 y=0.5 记）
+const nv = st1.models.find((m) => m.model === 'naive0');
+ok(nv && Math.abs(nv.logLoss - Math.log(2)) < 1e-3, '置零基线 logLoss ≈ ln2', String(nv && nv.logLoss));
+
+const cal = eng.calibration('1h', 90, { scope: 'live' });
+ok(cal.edges.length === 7 && cal.models.every((m) => m.bins.length === 6), '校准分 6 箱');
+const cm = cal.models.find((m) => m.model === 'ens');
+ok(cm && cm.bins.reduce((a, b) => a + b.n, 0) === cm.n, '各箱样本数合计＝该模型总数');
+ok(cm.ece !== null && cm.ece >= 0 && cm.ece <= 100, 'ECE 是 0–100 的百分数', String(cm.ece));
+ok(cal.models.every((m) => m.bins.every((b) => b.n === 0 || (b.freqUp >= 0 && b.freqUp <= 100))), '箱内上涨频率合法');
+
 // ========== 四、结论（verdict）==========
 console.log('▍结论');
 const vd = await import('./verdict.mjs');
@@ -243,5 +260,5 @@ ok(back && back.title === vOk.title && back.lines.length === vOk.lines.length, '
 ok(vd.listVerdicts(db, '1h', { limit: 10 }).length >= 1, '历史可列');
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 结论 18 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组断言）');
 process.exit(bad ? 1 : 0);

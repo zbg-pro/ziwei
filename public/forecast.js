@@ -117,6 +117,7 @@ const TIPS = {
   netSum: '累计%＝这段时间按 1 单位本金一路累加的收益（% 本金）。0 以上才赚；样本少时曲线形状别当真。',
   mae: 'MAE%＝预测幅度与真实涨跌的平均绝对误差（百分点），衡量“幅度猜得准不准”，与方向对错无关。',
   brier: 'Brier＝概率预测的均方误差，越低越好。<b>0.25 相当于永远说 50%</b>，低于它才算概率有信息量。',
+  logLoss: 'LogLoss（对数损失）＝比 Brier 更狠的概率评分，<b>0.693 相当于永远说 50%</b>，越低越好。它对“嘴硬又错”罚得特别重：说 65% 结果跌，罚得比说 52% 重得多。',
   coverage: '区间覆盖%＝真实涨跌落进“80% 预测区间”的比例。理想约 80%；偏低＝区间太窄，偏高＝区间太宽没用。',
   sampleTag: '样本＝可判次数所处的档位：偏少（&lt;30）时命中率会上下乱跳，别急着下结论。',
   gate: '门槛＝|上涨概率−50%|，单位百分点。10pt＝只押概率≥60% 或≤40% 的时段。抬高门槛只是“少下注”，<b>不等于更准</b>。',
@@ -760,11 +761,12 @@ async function renderRank() {
       m.netSum === null || m.netSum === undefined ? '—' : `<span class="${m.netSum > 0 ? 'up' : 'down'}">${m.netSum > 0 ? '+' : ''}${fmt(m.netSum, 1)}%</span>`,
       fmt(m.mae),
       fmt(m.brier, 4),
+      m.logLoss === null || m.logLoss === undefined ? '—' : fmt(m.logLoss, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
       flag[m.sample] || '',
     ];
   });
-  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('coverage', '区间覆盖'), tp('sampleTag', '样本')]);
+  $('rankTable').innerHTML = table(rows, ['#', '方法', '类别', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('sampleTag', '样本')]);
 
   // 样本量提示：让"命中率 57% 但只测了 40 次"这件事在页面上自己说出来
   const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
@@ -773,6 +775,68 @@ async function renderRank() {
     ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
     : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`;
 }
+
+// ---------- 概率校准 ----------
+async function renderCalib() {
+  const host = $('calChart');
+  if (!host) return;
+  let d;
+  try {
+    d = await api(`/api/fc/calib?horizon=${state.horizon}&window=${state.window}&scope=${state.scope}&ver=${encodeURIComponent(state.ver)}`);
+  } catch (e) { host.innerHTML = `<div class="muted">校准数据取不到：${esc(e.message)}</div>`; return; }
+
+  const usable = (d.models || []).filter((m) => m.n >= 10);
+  const sel = $('calModel');
+  if (!sel.options.length || sel.dataset.h !== state.horizon) {
+    sel.innerHTML = usable.map((m) => `<option value="${m.model}">${esc((M[m.model] || {}).name || m.model)}</option>`).join('');
+    sel.dataset.h = state.horizon;
+    if (M.ens) sel.value = 'ens';
+  }
+  const pick = usable.find((m) => m.model === sel.value) || usable[0];
+  if (!pick) {
+    host.innerHTML = '<div class="muted">这个窗口里没有方法攒到 10 条已结算的概率，画不出校准图。</div>';
+    $('calEce').textContent = '';
+    $('calFoot').textContent = '';
+    return;
+  }
+  const color = (M[pick.model] || {}).color || '#475569';
+  const W = 760; const H = 320; const padL = 46; const padR = 18; const padT = 16; const padB = 34;
+  const x0 = 0.35; const x1 = 0.65;
+  const X = (p) => padL + ((p - x0) / (x1 - x0)) * (W - padL - padR);
+  const Y = (f) => padT + ((100 - f) / 100) * (H - padT - padB);
+
+  let grid = '';
+  for (const p of [0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65]) {
+    grid += `<line x1="${X(p)}" x2="${X(p)}" y1="${padT}" y2="${H - padB}" stroke="#f1e9db" />`
+      + `<text x="${X(p)}" y="${H - padB + 14}" font-size="10" fill="#9b9184" text-anchor="middle">${Math.round(p * 100)}%</text>`;
+  }
+  for (const f of [0, 25, 50, 75, 100]) {
+    grid += `<line x1="${padL}" x2="${W - padR}" y1="${Y(f)}" y2="${Y(f)}" stroke="${f === 50 ? '#e2d6c2' : '#f1e9db'}" />`
+      + `<text x="${padL - 6}" y="${Y(f) + 3}" font-size="10" fill="#9b9184" text-anchor="end">${f}%</text>`;
+  }
+  // 完美校准线：预测 p → 实际上涨 p
+  const diag = `<line x1="${X(x0)}" y1="${Y(x0 * 100)}" x2="${X(x1)}" y2="${Y(x1 * 100)}" stroke="#9b9184" stroke-dasharray="4 3" />`;
+
+  const pts = (pick.bins || []).filter((b) => b.n > 0 && b.freqUp !== null);
+  const dots = pts.map((b) => {
+    const r = Math.max(3, Math.min(9, Math.sqrt(b.n) * 1.6));
+    const above = b.freqUp > (b.pAvg ?? 0.5) * 100;
+    return `<circle cx="${X(b.pAvg)}" cy="${Y(b.freqUp)}" r="${r}" fill="${color}" opacity="${above ? 0.85 : 0.6}" />`
+      + `<text x="${X(b.pAvg)}" y="${Y(b.freqUp) - r - 4}" font-size="10" fill="#6b5c47" text-anchor="middle">${b.n}</text>`;
+  }).join('');
+  const line = pts.length > 1
+    ? `<polyline points="${pts.map((b) => `${X(b.pAvg)},${Y(b.freqUp)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="1.6" opacity="0.7" />`
+    : '';
+
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${grid}${diag}${line}${dots}</svg>`;
+  $('calNote').textContent = `${(M[pick.model] || {}).name || pick.model} · ${pick.n} 条已结算 · 近 ${d.window} 天`;
+  $('calEce').innerHTML = `ECE = <b>${pick.ece}%</b>`;
+  const near = pts.filter((b) => Math.abs((b.freqUp ?? 50) - (b.pAvg ?? 0.5) * 100) >= 8);
+  $('calFoot').textContent = near.length
+    ? `偏离最大的箱：${near.map((b) => `${Math.round(b.lo * 100)}–${Math.round(b.hi * 100)}%（说 ${Math.round((b.pAvg || 0) * 100)}%，实际涨 ${b.freqUp}%，n=${b.n}）`).join('；')}`
+    : '各箱都贴着 45° 线，这条方法的概率没有明显系统性偏差（样本还小时别过度解读）。';
+}
+$('calModel').addEventListener('change', () => renderCalib());
 
 // 滚动回测（读脚本写的 JSON，页面只负责显示）
 function renderWalkforward(wf) {
@@ -793,6 +857,7 @@ function renderWalkforward(wf) {
       hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>`,
       fmt(m.mae),
       fmt(m.brier, 4),
+      m.logLoss === null || m.logLoss === undefined ? '—' : fmt(m.logLoss, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
     ];
   });
@@ -1065,14 +1130,14 @@ async function loadAll() {
   await loadSeries();
   renderCharts();
   renderToday(st);
-  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict()]);
+  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict(), renderCalib()]);
 }
 
 // 只切换周期/窗口时重载图表和统计，不重建方法卡
 async function reloadPeriod() {
   await loadSeries();
   renderCharts();
-  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict()]);
+  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict(), renderCalib()]);
   const st = await api('/api/fc/status');
   renderToday(st);
 }

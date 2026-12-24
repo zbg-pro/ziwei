@@ -525,7 +525,7 @@ export class Engine {
     const keep = (r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
       && (want === 'all' || !want || r.code_ver === want);
     const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim, f.code_ver,
-      s.actual_pct, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious
+      s.actual_pct, s.dir_actual, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
       WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
       .filter((r) => keep(r) && (!excludeSuspicious || !r.suspicious));
@@ -540,6 +540,13 @@ export class Engine {
       const ci = rate === null ? null : wilson(hit, dirN);
       // 扣成本口径：给方向就下注 1 单位（本金），吃满实际涨跌，再扣一次往返成本。
       // 命中率高但幅度小的时候，"赚的次数×小赚 − 亏的次数×大亏 − 每笔成本" 很容易是负的。
+      // 对数损失：比 Brier 更狠的概率评分，错得离谱（说 65% 结果跌）罚得重
+      const lls = xs.filter((r) => Number.isFinite(r.p_up) && r.dir_actual)
+        .map((r) => {
+          const y = r.dir_actual === 'up' ? 1 : r.dir_actual === 'down' ? 0 : 0.5;
+          const p = Math.min(0.99, Math.max(0.01, r.p_up));
+          return -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+        });
       const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct) && (r.dir_pred === 'up' || r.dir_pred === 'down'));
       const rets = bets.map((r) => (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT);
       const netSum = rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null;
@@ -554,6 +561,7 @@ export class Engine {
         // 幅度类指标只按"真的给了幅度"的行算，否则术数弃权到 null 会把 MAE 稀释成假的漂亮
         mae: avgOf(xs, 'abs_err', 2),
         brier: avgOf(xs, 'brier', 4),
+        logLoss: lls.length ? round(lls.reduce((a, b) => a + b, 0) / lls.length, 4) : null,
         coverage: pctOf(xs, 'in_interval'),
         hitRateStrict: n ? round((hit / n) * 100, 1) : null,   // 严口径：弃权也当错
         sample: dirN < 30 ? '样本不足' : dirN < 100 ? '偏少' : '正常',
@@ -581,7 +589,7 @@ export class Engine {
         hitRate: bn ? round((hit / bn) * 100, 1) : null,
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
-        mae: null, brier: null, coverage: null, hitRateStrict: bn ? round((hit / bn) * 100, 1) : null,
+        mae: null, brier: null, logLoss: null, coverage: null, hitRateStrict: bn ? round((hit / bn) * 100, 1) : null,
         sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
         bets: bn, netPerBet: null, netSum: null, netWinRate: null,
         baseline: true,
@@ -594,6 +602,47 @@ export class Engine {
       .map((v) => ({ ver: v.code_ver || 'legacy', n: v.n, targets: v.targets }));
     return { horizon, window, scope, ver: want, codeVer: CODE_VER, vers,
       total: rows.length, simCount, all: rows.length, targets: bn, models: list };
+  }
+
+  // ---------- 概率校准 ----------
+  // 回答"它说 60% 的时候，真的涨了 60% 吗"。把 p_up 分箱，箱里统计实际上涨频率。
+  // ECE（期望校准误差）= Σ(该箱占比 × |预测均值 − 实际上涨率|)，0 最好，越小说明概率越可信。
+  calibration(horizon = '1h', window = 90, { scope = 'live', ver = 'all' } = {}) {
+    const since = Date.now() - window * DAY;
+    const want = ver === 'current' ? CODE_VER : ver;
+    const rows = this.db.prepare(`SELECT f.model, f.p_up, f.rerun, f.sim, f.code_ver, s.dir_actual, s.suspicious
+      FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
+      .filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
+        && (want === 'all' || !want || r.code_ver === want) && !r.suspicious
+        && Number.isFinite(r.p_up) && r.dir_actual);
+
+    // 概率被夹在 [0.35,0.65]，所以只在这个区间分 6 箱
+    const edges = [0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65];
+    const binOf = (p) => {
+      for (let i = 0; i < edges.length - 1; i++) if (p < edges[i + 1] - 1e-9) return i;
+      return edges.length - 2;
+    };
+    const models = MODELS.map((model) => {
+      const xs = rows.filter((r) => r.model === model);
+      const bins = [];
+      for (let i = 0; i < edges.length - 1; i++) bins.push({ lo: edges[i], hi: edges[i + 1], n: 0, up: 0, pSum: 0 });
+      for (const r of xs) {
+        const b = bins[binOf(r.p_up)];
+        b.n++; b.pSum += r.p_up;
+        if (r.dir_actual === 'up') b.up++;
+      }
+      const N = xs.length;
+      let ece = 0;
+      const out = bins.map((b) => {
+        const freq = b.n ? b.up / b.n : null;
+        const pAvg = b.n ? b.pSum / b.n : null;
+        if (b.n) ece += (b.n / N) * Math.abs((freq ?? 0) - (pAvg ?? 0.5));
+        return { lo: b.lo, hi: b.hi, n: b.n, pAvg: pAvg === null ? null : round(pAvg, 3), freqUp: freq === null ? null : round(freq * 100, 1) };
+      });
+      return { model, n: N, ece: N ? round(ece * 100, 1) : null, bins: out };
+    });
+    return { horizon, window, scope, edges, models };
   }
 
   // ---------- 阈值实验（gate sweep） ----------
