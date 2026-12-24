@@ -174,4 +174,7 @@ public/forecast/
 | 2026-12-24 | 计划建立 | — | 本文档 |
 | 2026-12-24 | 架构自检 | `b078896` / tag `fc-arch-guard` | `forecast/arch.test.mjs`（`npm run test:arch`）：预测台不许引用紫微台代码/数据集/接口，紫微台不许越界 import 预测台内部 |
 | 2026-12-24 | A1 | `b078896` / tag `fc-a1-coin` | 抛硬币基线 pct 改为 null、只赌方向；历史 104 行用 `tools/repair-coin.mjs` 确定性重算（已备份）。修复后 coin 56 个可判时段、命中 67.9%、edge +8.9pt |
-| 下一步 | A2 | — | 80% 区间改按各模型历史残差分位定宽（现覆盖 62–83%） |
+| 2026-12-24 | A2 | `faa8872` / tag `fc-a2-interval` | 80% 区间改按各模型历史残差 80 分位定宽（1h 实测半宽 0.83–1.45%，原来固定 0.75×ATR≈0.5%）；无 ≥30 条历史则退回 ATR；features 落 `half/halfFrom` |
+| 2026-12-24 | A3+A4 | `facc21a` / tag `fc-a3-a4-label` | stats 增 `dataSpanDays`（窗口 90 天但库里只有 26.1 天）；日线 dirN<30 不再显示命中率百分比，改"样本不足 n/120 天" |
+| 2026-12-24 | A5+A6 | `c74016b` / tag `fc-a5-a6-sources` | health 增 `lagMin`/`sources`（单源运行明示）；落后阈值按周期分开；stats 增 `invHitRate`，命中率≤40% 且 n≥10 时提示"↺ 反指" |
+| 下一步 | B1 | — | 引入市场隐含概率基准（Deribit 期权 / Polymarket），作为第 13 条对照 |
