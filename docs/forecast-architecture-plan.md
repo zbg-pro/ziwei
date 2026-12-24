@@ -188,7 +188,8 @@ public/forecast/
 | 2026-12-24 | C4 | `8c33871` / tag `fc-c4-status` | 页面顶部新增本期状态条：调度心跳（正常/略慢/可能停了）、数据完整性（到期未结/单源运行/多源校验）、结论状态（复用 VD_LABEL），与结论卡联动刷新 |
 | 2026-12-24 | C5 | `73fff52` / tag `fc-c5-modules` | 前端拆模块第一步：抽出 `public/forecast/core.js`（元数据/状态/格式化/接口/表格/提示）与 `public/forecast/views/rank.js`（成绩排行视图），入口改为 ES module；`server.mjs` 静态路由支持 `/forecast/**/*.js`；其余视图留待后续继续拆 |
 | 2026-12-24 | D1 | `e08a10a` / tag `fc-d1-sancai` | 三才术数 v2：新增 `forecast/sancai.mjs`（天时=原六爻/八字/紫微/测字时间盘；地利=MA20 位置+5 根动量，ATR 归一；人和=期现溢价/多空比/资金费率 z 值，只用 `ts<targetTs` 快照）；三才权重 0.5/0.25/0.25，人和缺失时 0.6/0.4；`features.divine.sancai` 落三段明细与原始分量；新增单测 8 组；真实库 1h/1d 抽检明细正常，历史行未改写 |
-| 下一步 | D2 / D3 | — | 按第 10 节：D2 数据与评估补齐（1h 回填、多源校验、强基线、真实成本口径）；D3 剥洋葱新页 `/forecast/lite`（旧页不动）；再 D4 术数预注册与对照、D5 架构四层拆分 |
+| 2026-12-24 | D2 | `0992e5e` / tag `fc-d2-eval` | 数据与评估升级：① `sources.mjs` 新增可达的 OKX 现货源（`1Dutc` 日线 UTC 对齐），默认作为第二校验源并写入 `scores.actual_okx` 与 `source_meta`；② 新增 `forecast/candle-backfill.mjs` + `tools/backfill-candles.mjs`（分页、幂等、空页跳过），实测回填 1h 365 天 8760 根、1d 730 天 730 根；③ 1h 保留期 90→400 天，内存载入 1h 2000 根/1d 500 根；④ 新增强基线 `persist`（跟上一根方向）进成绩单与 `baselines.mjs`（持续性/EWMA 波动率/区间基准），`features.ewmaVol` 落统计模型；⑤ 账本与净值图改「目标 K 线开盘进→收盘出」，额外扣往返滑点 0.05%，`scores.actual_open` 新字段记录（旧行回退 close-to-close 并标 `execFallbackN`/`execBasis`）；⑥ 校准接口补 Brier 分解（reliability/resolution/uncertainty/箱内方差与协方差，恒等式自检），页面文案同步成交口径；新增单测 22 组；真实库接口核对统计/校准字段正常，历史 `forecasts/scores` 未改写 |
+| 下一步 | D3 | — | 新增 `/forecast/lite` 剥洋葱新页（旧 `/forecast` 不动）：L0 一句话结论 → L1 三条依据 → L2 核心组对照（术数收实验折叠）→ L3 推演过程 + 旧版入口；随后 D4 术数预注册与对照、D5 架构四层拆分 |
 
 ### B2 的 A/B 结论（为什么默认关闭）
 
@@ -241,3 +242,31 @@ public/forecast/
 3. 三才合参：明细含天时/地利/人和；权重和为 1；人和缺失权重降为 0.6/0.4；同输入同输出。
 4. 接入 predictAll：features 带 sancai 明细；仍守概率夹紧、不给幅度。
 5. 跑 `node forecast/arch.test.mjs && node forecast/test.mjs`，全绿；真实库抽一条预测核对；提交并打 tag `fc-d1-sancai`。
+
+### D2 任务分解与口径（已落地）
+
+**数据**
+- 第二现货源：OKX `BTC-USDT`（本机实测 Coinbase/Kraken/OKX/Bybit 可达，gate/bitfinex 不可达）；`refresh()` 默认抓 OKX 最近 30 根做价差校验，`FC_VERIFY=1` 才附带 gate/bitfinex；失败熔断 30 分钟。日线用 `bar=1Dutc` 保证 UTC 零点对齐。
+- 回填：`node tools/backfill-candles.mjs [1h|1d] [天数=365] [exchange=binance]`，按页区间请求 + `upsertCandles` 主键幂等；实测 1h 365 天 8760 根、1d 730 天 730 根。
+- 保留：1h 清理阈值 90 天 → `CANDLE_RETENTION_DAYS=400` 天；引擎内存从库载入 1h 最多 2000 根、1d 500 根（不增加网络请求）。
+
+**强基线**
+- `persist`：上一根 K 线涨→押涨、跌→押跌，作为 baseline 行与 `alwaysUp/alwaysDown` 同批同口径计算，不落预测表、不计入 12 条正式方法。
+- `baselines.mjs`：`persistDir` / `ewmaVolPct(lambda=0.94,warmup=20)` / `ewmaBand(80% z=1.2816)`；统计模型 `features.ewmaVol` 落 EWMA 波动率。
+
+**成交账本口径**
+- 每笔毛收益优先用目标 K 线「开盘价进 → 收盘价出」：`dirSign × (close/open − 1) × 100%`；缺开盘价的旧行回退 `actual_pct`（close-to-close）并在 stats 标 `execN / execFallbackN / execBasis`。
+- 额外扣往返滑点 `SLIPPAGE_PCT=0.05%`；三档手续费 0.1/0.2/0.3% 均叠加滑点；`scores.actual_open` 为新字段，历史行不改写。
+- 净值曲线（series）与门槛检验（gateSweep）、结论（verdict）统一同一口径。
+
+**校准**
+- `/api/fc/calib` 每个模型新增 `brier / reliability / resolution / uncertainty / withinP / withinCov / decompCheck`，满足
+  `Brier = reliability − resolution + uncertainty + withinP − 2×withinCov`（软标签平盘 y=0.5 同样成立）。
+
+**测试（TDD）**
+1. OKX 字段映射与错误码抛错；legacy 记录读取带出 OKX 源；保留天数 ≥365。
+2. 回填分页 3/3/2、不重不漏、重复跑幂等、空页跳过不死循环。
+3. 持续性方向、EWMA 波动率对近端冲击抬升、EWMA 区间基准对称、统计特征落 `ewmaVol`。
+4. `execRawOf` 方向符号与非法输入返回 null；`costSweep` 叠加滑点。
+5. 引擎全流程：OKX 第二源进 `source_meta`、`actual_open/actual_okx` 落库、账本按开盘成交+滑点精确核对、`persist` 入成绩单、Brier 分解恒等式自洽。
+6. `node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 11 项通过；`./start.sh` 重启后接口核对正常；提交并打 tag `fc-d2-eval`。
