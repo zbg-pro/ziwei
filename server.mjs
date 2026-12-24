@@ -1885,7 +1885,8 @@ const server = http.createServer(async (req, res) => {
     const f = path.join(PUBLIC, 'index.html');
     return send(res, 200, fs.readFileSync(f, 'utf8'), 'text/html; charset=utf-8');
   }
-  if (req.method === 'GET' && /^\/[A-Za-z0-9_.-]+\.(js|css|svg|png)$/.test(url.pathname)) {
+  // 根目录静态资源 + 预测台拆出的前端模块（public/forecast/core.js、public/forecast/views/*.js）
+  if (req.method === 'GET' && /^(?:\/[A-Za-z0-9_.-]+\.(?:js|css|svg|png)|\/forecast\/(?:views\/)?[A-Za-z0-9_-]+\.js)$/.test(url.pathname)) {
     const f = path.join(PUBLIC, url.pathname);
     if (!fs.existsSync(f)) return send(res, 404, 'not found', 'text/plain');
     const type = url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8'

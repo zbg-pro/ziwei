@@ -1,0 +1,98 @@
+// 视图：成绩排行（C5 首个拆分视图，其余视图暂留入口）。
+import { $, api, state, fmt, esc, M, table, tp } from '../core.js';
+
+// 成绩排行
+export async function renderRank() {
+  const st = await api(`/api/fc/stats?horizon=${state.horizon}&window=${state.window}&scope=${state.scope}&ver=${state.ver}`);
+  state.stats = st;
+  const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟行';
+  const list = st.models.filter((m) => m.dirN > 0).sort((a, b) => {
+    const ra = a.hitRate === null ? -1 : a.hitRate;
+    const rb = b.hitRate === null ? -1 : b.hitRate;
+    return rb - ra;
+  });
+  const verText = state.ver === 'all' ? '全部版本' : state.ver === 'current' ? `当前版本 ${st.codeVer}` : state.ver;
+  // 窗口天数与"库里真有几天行情"是两件事：只写窗口天数会让人误以为样本很足
+  const spanTxt = st.dataSpanDays ? `（库里行情只有 ${st.dataSpanDays} 天）` : '';
+  const note = `窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'}${spanTxt} · ${scopeText} · ${verText} · 共 ${st.targets} 个时段`;
+  $('rankNote').textContent = note;
+
+  // 版本下拉：每次改预测逻辑都会换版本号，混着算等于把不同尺子量的身高放一起
+  const vers = st.vers || [];
+  const sel = $('fcVer');
+  const opt = [['all', `版本：全部（${vers.reduce((a, v) => a + v.n, 0)} 条）`]]
+    .concat(vers.map((v) => [v.ver, `版本 ${v.ver === st.codeVer ? v.ver + '（当前）' : v.ver}（${v.n} 条 / ${v.targets} 时段）`]));
+  sel.innerHTML = opt.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  sel.value = state.ver;
+  const hasCurrent = vers.some((v) => v.ver === st.codeVer);
+  $('rankVerNote').textContent = !vers.length
+    ? `当前代码版本 ${st.codeVer}，这个窗口里还没有已结算数据。`
+    : vers.length > 1
+      ? `当前代码版本 ${st.codeVer}；这份成绩单混了 ${vers.length} 个版本（${vers.map((v) => `${v.ver} ${v.n} 条`).join('、')}）。门槛/口径不同，横向比之前先切到同一版本。`
+      : hasCurrent
+        ? `当前代码版本 ${st.codeVer}，这个窗口的数据都属于这一版，可以放心比。`
+        : `当前代码版本 ${st.codeVer}，但窗口里的 ${vers[0].n} 条都产生于加版本号之前（标为 legacy），口径可能不同；新版本的预测要等下一个整点结算后才出现。`;
+  if (!list.length) { $('rankTable').innerHTML = '<div class="muted">该窗口/口径下没有已结算数据。切到「赛前＋事后补算」能看到更多历史。</div>'; return; }
+  state.rankTop = list.filter((m) => !m.baseline).slice(0, 5).map((m) => m.model);
+  const flag = { '样本不足': '<span class="badge warn">样本不足</span>', '偏少': '<span class="badge">样本偏少</span>', '正常': '' };
+  const rowOf = (m, i) => {
+    const meta = M[m.model] || { name: m.model, color: '#888', cat: 'stat' };
+    const hr = m.hitRate;
+    const barW = hr === null ? 0 : Math.max(2, Math.min(100, hr));
+    const bootTxt = (m.ciLowBoot === null || m.ciLowBoot === undefined) ? ''
+      : `；按"相邻小时不独立"做块自助校正后 [${m.ciLowBoot}–${m.ciHighBoot}]`;
+    const ciTip = m.ciLow === null ? '' : ` title="95% 置信区间（Wilson）：${m.ciLow}–${m.ciHigh}%${bootTxt}。小时线相邻时段不独立，威尔逊区间会偏窄，结论用的是校正后那个下界。"`;
+    const ci = (m.ciLow === null || m.ciHigh === null) ? '' : ` <span class="mutedsm"${ciTip}>[${m.ciLow}–${m.ciHigh}${m.ciLowBoot !== null && m.ciLowBoot !== undefined ? `<span class="mutedsm"> → ${m.ciLowBoot}–${m.ciHighBoot}</span>` : ''}]</span>`;
+    const crosses = m.ciLow !== null && m.ciLow <= 50 && m.ciHigh >= 50;
+    return [
+      `<b>${m.baseline ? '·' : i + 1}</b>`,
+      `<span style="color:${meta.color}">●</span> ${meta.name} ${m.baseline ? '<span class="badge">基线</span>' : ''}`,
+      String(m.dirN),
+      m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
+      (hr === null || (state.horizon === '1d' && m.dirN < 30))
+        ? `<span class="badge warn">样本不足</span> <span class="mutedsm">${m.dirN}/120 天</span>`
+        : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm" title="95% 置信区间跨过 50%，也就是还分不清是不是瞎猜">±</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}${(m.dirN >= 10 && hr !== null && hr <= 40 && m.invHitRate !== null) ? ` <span class="mutedsm" title="把它的方向反过来用，能中 ${m.invHitRate}%。样本只有 ${m.dirN} 次，先当'可能写反了'的线索，别当策略">↺ 反指 ${m.invHitRate}%</span>` : ''}`,
+      m.edge === null || m.edge === undefined ? '<span class="mutedsm">—</span>'
+        : `<span class="${m.edge > 0 ? 'up' : 'down'}">${m.edge > 0 ? '+' : ''}${fmt(m.edge, 1)}pt</span>`,
+      // 交易视角：每笔期望收益 + 累计。命中率高但每笔期望为负 → 这套规则赚不到钱
+      m.netPerBet === null || m.netPerBet === undefined ? '—'
+        : `<span class="${m.netPerBet > 0 ? 'up' : 'down'}">${m.netPerBet > 0 ? '+' : ''}${fmt(m.netPerBet, 2)}%</span>`,
+      m.netSum === null || m.netSum === undefined ? '—' : `<span class="${m.netSum > 0 ? 'up' : 'down'}">${m.netSum > 0 ? '+' : ''}${fmt(m.netSum, 1)}%</span>`,
+      fmt(m.mae),
+      m.bias === null || m.bias === undefined ? '—'
+        : `<span class="${m.bias > 0 ? 'down' : m.bias < 0 ? 'up' : ''}">${m.bias > 0 ? '+' : ''}${fmt(m.bias, 2)}</span>`,
+      fmt(m.brier, 4),
+      m.logLoss === null || m.logLoss === undefined ? '—' : fmt(m.logLoss, 4),
+      m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
+      // 多重比较校正后的显著性：q<0.05 才算"过了 12 条一起考"这条线
+      m.qValue === null || m.qValue === undefined ? '<span class="mutedsm">—</span>'
+        : m.significant ? `<b class="up">${fmt(m.qValue, 3)}</b> <span class="badge">显著</span>`
+          : `<span class="muted">${fmt(m.qValue, 3)}</span>`,
+      flag[m.sample] || '',
+    ];
+  };
+  // 分组显示：核心组才评强弱，观察席和术数只摆出来看，不和核心混排
+  const GROUPS = [
+    ['core', '核心策略 —— 评强弱只看这三条（趋势 / 反转 / 概率模型彼此不重复）'],
+    ['watch', '观察席 —— 同族重复的算法（跟核心用同一批价重算），只记录、不参评'],
+    ['divine', '术数实验组 —— 另一个体系，单独看，不抢结论'],
+    ['baseline', '零信息对照 —— 任何方法赢不过它们，就说明没本事'],
+  ];
+  const rows = [];
+  for (const [tier, title] of GROUPS) {
+    const g = list.filter((m) => (m.tier || 'watch') === tier);
+    if (!g.length) continue;
+    rows.push(`${title}`);
+    g.forEach((m, i) => rows.push(rowOf(m, i)));
+  }
+  $('rankTable').innerHTML = table(rows, ['#', '方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('bias', '偏差'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q 值'), tp('sampleTag', '样本')]);
+
+  const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
+  const need = state.horizon === '1d' ? 120 : 380;
+  const auto = state.horizon === '1d'
+    ? '日线一天只出一个样本，所以门槛单独放宽到 120 天（约 4 个月）；能不能下结论仍看 95%CI 下界是否高于 50% 和 q 值，门槛低不等于放松标准。'
+    : '小时线的相邻时段并不独立（一波行情能连着好几小时），所以普通置信区间偏乐观。表里方括号第一个区间是普通算法，箭头后面是"把连涨连跌一起搬进抽样"的校正区间（块自助法），箭头后的区间一般更宽（个别方法样本少时会略窄，那是抽样波动）；结论用箭头后的下界把关，并要求跨过 30 天。';
+  $('rankSample').textContent = (maxN >= need
+    ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
+    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto;
+}

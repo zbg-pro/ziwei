@@ -59,9 +59,11 @@ for (const file of walk(HERE)) {
   }
 }
 
-// ---------- 规则 2：预测台前端 ----------
-for (const name of ['forecast.js', 'forecast.html']) {
-  const file = path.join(ROOT, 'public', name);
+// ---------- 规则 2：预测台前端（入口 + public/forecast/** 拆出的模块）----------
+const frontendFiles = ['forecast.js', 'forecast.html'].map((name) => path.join(ROOT, 'public', name));
+const frontendDir = path.join(ROOT, 'public', 'forecast');
+if (fs.existsSync(frontendDir)) frontendFiles.push(...walk(frontendDir));
+for (const file of frontendFiles) {
   if (!fs.existsSync(file)) continue;
   const src = fs.readFileSync(file, 'utf8');
   for (const t of FORBIDDEN_TEXT) {

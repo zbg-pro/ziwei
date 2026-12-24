@@ -1,0 +1,224 @@
+// 前端核心（C5 拆分）：页面元数据、状态、格式化、接口/表格/提示等公共件。
+// 只做纯工具与共享状态，不直接渲染业务卡片。
+export const $ = (id) => document.getElementById(id);
+
+// ---------- 方法元数据（页面上"它在赌什么"的说明来源，与 models.mjs 对齐） ----------
+export const METHODS = [
+  { id: 'naive0', name: '置零基线', cat: 'base', color: '#6b6b6b',
+    how: '永远预测涨跌 0%，等于什么都不做。',
+    read: '任何方法跑不赢它，就说明这套预测没有信息量。' },
+  { id: 'coin', name: '抛硬币基线', cat: 'base', color: '#a3a3a3',
+    how: '方向按时段哈希随机定，纯随机对照。',
+    read: '赢它只是底线，不是本事。' },
+  { id: 'mom', name: '动量·追1日', cat: 'stat', color: '#f97316',
+    how: '赌今天延续昨天的方向，幅度取昨天的一半。',
+    read: '检验"追涨杀跌"在 BTC 上灵不灵。' },
+  { id: 'mom5', name: '动量·5日均', cat: 'stat', color: '#b45309',
+    how: '看最近 5 天平均涨跌，赌趋势继续。',
+    read: '检验"趋势是否有惯性"。' },
+  { id: 'meanrev', name: '均值回归', cat: 'stat', color: '#16a34a',
+    how: '价格离 20 日均线越远，越赌它往回拉。',
+    read: '动量的天然对手，震荡市里可能更灵。' },
+  { id: 'logit', name: '逻辑回归', cat: 'stat', color: '#2563eb',
+    how: '用动量、均线偏离、RSI、成交量等 10 个特征训练一个涨跌分类器，输出上涨概率。',
+    read: '统计派主力，看它概率是否校准得比 0.5 强。' },
+  { id: 'ens', name: '统计组合', cat: 'stat', color: '#475569',
+    how: '把 逻辑回归 / 5日动量 / 均值回归 按"近期谁更准"加权合成。',
+    read: '统计派的代表线。单模型不稳时的兜底。' },
+  { id: 'baseZhi', name: '时辰季节基线', cat: 'base', color: '#94a3b8',
+    how: '只统计"历史上同一个时辰（日线看同一个星期几）涨的比例"，不学任何别的东西；样本不足 12 个就弃权。',
+    read: '零信息基线之二。任何模型赢不过它，就说明它学到的不如"这个钟点爱涨"这条常识。' },
+  { id: 'liuyao', name: '六爻·占财', cat: 'div', color: '#0ea5e9',
+    how: '以预测时刻起卦，用神取"妻财"（问价格），按旺衰空破给分。',
+    read: '术数派。看它是否稳定地偏多或偏空。' },
+  { id: 'bazi', name: '八字·看财', cat: 'div', color: '#db2777',
+    how: '取目标时段四柱，判"财星能不能担"。',
+    read: '术数派。四柱同党 vs 财星强弱定分。' },
+  { id: 'ziwei', name: '紫微·财帛宫', cat: 'div', color: '#7c3aed',
+    how: '看该时段财帛宫的四化与庙陷。',
+    read: '术数派。禄/权/科加分，忌/陷减分。' },
+  { id: 'cezi', name: '测字·天干', cat: 'div', color: '#0d9488',
+    how: '按日干取字、按宋系字形计笔画起卦。',
+    read: '术数派。笔画起上下卦、和数定动爻。' },
+];
+export const BASELINES = [
+  { id: 'alwaysUp', name: '全押上涨', cat: 'base', color: '#8f9e86',
+    how: '每个时段都押涨，不做任何判断。', read: '零信息基线：赢不过它等于没本事。' },
+  { id: 'alwaysDown', name: '全押下跌', cat: 'base', color: '#a98682',
+    how: '每个时段都押跌，不做任何判断。', read: '零信息基线：赢不过它等于没本事。' },
+];
+// 市场线（B1）只进"今日/本小时明细"和名字颜色表，不进折线图的 ALL_IDS：
+// 它没有幅度预测（pct 恒为空），画进"预测 vs 实际"图只会是一条空线，反而让人以为它弃权了。
+export const MARKET = {
+  id: 'mkt', name: '市场线', cat: 'mkt', color: '#b45309',
+  how: '用币安永续的期现溢价（标记价÷指数−1）与散户多空比，按最近 48 小时的分位判方向：溢价高=看涨，多空比高=看跌，两者矛盾时就弃权。',
+  read: '对照尺，不是自家预测。连"市场自己的看法"都跑不赢的方法，别急着下注。注意它不是期权隐含概率——Deribit/Polymarket 在本机不可达，这是代理线。',
+};
+export const M = Object.fromEntries([...METHODS, ...BASELINES, MARKET].map((m) => [m.id, m]));
+export const CAT_LABEL = { base: '基线', stat: '统计', div: '术数', mkt: '市场' };
+// 线型按类别固定：即使色弱/黑白打印，也能靠"虚线=基线、实线=统计、点线=术数"分辨
+export const DASH = { base: '5 3', stat: '', div: '2 3', mkt: '6 2' };
+export const dashOf = (id) => DASH[(M[id] || {}).cat] || '';
+export const ALL_IDS = METHODS.map((m) => m.id);
+
+export const state = {
+  horizon: '1d',
+  window: 90,
+  scope: 'live',                             // live=只看赛前预测（默认）；rerun=含补算；all=含模拟
+  ver: 'all',                                // all=不分代码版本；other=只看某一版（防止拿旧口径给新代码记成绩）
+  selected: ['ens', 'liuyao', 'bazi', 'ziwei', 'cezi'], // 主图/累计图默认对比这 5 条
+  rankTop: ['ens', 'logit', 'mom', 'meanrev', 'mom5'],  // 排行前 5（"只看前 5"按钮用）
+  data: null,                                 // 当前周期的 series 缓存：{id -> [{ts,pred,actual,hit,cumHitRate}]}
+  tz: (() => { try { return localStorage.getItem('fcTz') || 'local'; } catch { return 'local'; } })(), // 时间轴：local | utc
+  cost: 0.1,                                  // 往返成本口径（%）：0.1 乐观 / 0.2 真实 taker / 0.3 含滑点
+  stats: null,                                // 最近一次排行接口的原始返回（纸面账本要用里面的回撤/连亏）
+  verdict: null,                              // 当前展示的结论（复制/导出 PNG 用）
+  health: null,                               // 最近一次 /api/fc/health 返回（状态条用）
+};
+
+// ---------- 小工具 ----------
+export const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v) ? '—' : Number(v).toFixed(d));
+export const signed = (v, d = 2) => {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—';
+  const n = Number(v);
+  return `${n > 0 ? '+' : ''}${n.toFixed(d)}%`;
+};
+export const cls = (v) => (v > 0.1 ? 'up' : v < -0.1 ? 'down' : 'flat');
+export const arrow = (v) => (v > 0.1 ? '↑' : v < -0.1 ? '↓' : '→');
+export const pad2 = (n) => String(n).padStart(2, '0');
+export const dayOf = (ts) => new Date(ts).toISOString().slice(0, 10);                 // 日线：UTC 日（K 线本身按 UTC 切）
+export const hourOf = (ts) => {
+  const d = new Date(ts);
+  if (state.tz === 'utc') return d.toISOString().slice(5, 13).replace('T', ' ');
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:00`;  // 本地时区
+};
+export const stampOf = (ts) => (state.horizon === '1h' ? hourOf(ts) : dayOf(ts));
+// 坐标轴/浮层里标注“这是哪个时区的时间”
+export const tzTag = () => (state.horizon === '1h' ? (state.tz === 'utc' ? 'UTC' : '本地时间') : 'UTC 日');
+export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+export async function api(path, body) {
+  const opt = body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {};
+  const res = await fetch(path, opt);
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+  return j;
+}
+export const msg = (t) => { $('fcMsg').textContent = t; };
+
+// ---------- 表格骨架 ----------
+// 列数 > 6 的表在窄屏默认只显示前 6 列，按钮展开全部（CSS 负责过滤列，桌面端始终全列）
+export function table(rows, head) {
+  const more = head.length > 6;
+  return `<div class="tbl-wrap${more ? ' has-more' : ''}">`
+    + (more ? `<button class="tbl-toggle" type="button" data-cols="${head.length}" aria-expanded="false">展开全部 ${head.length} 列</button>` : '')
+    + `<div class="tw"><table class="fc"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>`
+    + rows.map((r) => (typeof r === 'string'
+      ? `<tr class="grp"><td colspan="${head.length}">${r}</td></tr>`
+      : `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)).join('')
+    + '</tbody></table></div></div>';
+}
+
+// 宽表"展开全部/收起"：事件委托，表是后续动态注入的
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest && e.target.closest('.tbl-toggle');
+  if (!btn) return;
+  const wrap = btn.closest('.tbl-wrap');
+  if (!wrap) return;
+  const open = wrap.classList.toggle('expanded');
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  btn.textContent = open ? '收起（只看前 6 列）' : `展开全部 ${btn.dataset.cols} 列`;
+});
+
+// 手机端菜单折叠
+(function mobileMenu() {
+  const sidePanel = document.querySelector('.side');
+  const btn = $('menuToggle');
+  if (!sidePanel || !btn) return;
+  const setOpen = (open) => {
+    sidePanel.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.textContent = open ? '✕ 收起' : '☰ 菜单';
+  };
+  btn.addEventListener('click', () => setOpen(!sidePanel.classList.contains('open')));
+  sidePanel.querySelectorAll('nav a').forEach((a) => a.addEventListener('click', () => {
+    if (window.matchMedia && window.matchMedia('(max-width: 980px)').matches) setOpen(false);
+  }));
+})();
+
+
+// ---------- 口径提示（所有百分比都能悬停/点击看解释）----------
+export const TIPS = {
+  dir: '方向＝它这一注押涨、押跌还是弃权。<b>弃权</b>表示这期它不表态（不进命中率分母）。',
+  predPct: '预测幅度＝它预计这根 K 线涨跌多少（%）。正负是方向，大小要和 ATR 一起看：太小就是“没什么可说”。',
+  pUp: '上涨概率＝模型给出的“这一期收涨”的概率。50% = 完全没观点；离 50% 越远＝它越有把握（但准不准要另说）。',
+  range80: '80% 区间＝它认为真实涨跌有八成概率落在这个范围内。真实值经常跑出去，就说明区间给窄了（看“区间覆盖%”）。',
+  dirN: '可判＝真正参与计分的次数，也就是命中率的分母。<b>n&lt;30 基本不用看</b>；要在 95% 置信下分辨 55% 与 50%，小时线约需 380 个时段，日线约需 120 天。',
+  abstain: '弃权率＝这期它没表态的比例。弃权越高，命中率只代表“它愿意说话的那几次”，和别人不可比。',
+  hitRate: '方向命中率＝给了方向的时段里猜对的比例，对÷（对＋错）。弃权和平盘不进分母。方括号是按样本量算的 95% 置信区间，<b>跨过 50% ＝ 还在瞎猜范围</b>。',
+  netPerBet: '扣成本/笔＝每笔下注扣掉 0.1% 往返手续费后的平均收益。<b>正数才赚钱</b>；命中率高但这里是负数很常见。',
+  netSum: '累计%＝这段时间按 1 单位本金一路累加的收益（% 本金）。0 以上才赚；样本少时曲线形状别当真。',
+  mae: 'MAE%＝预测幅度与真实涨跌的平均绝对误差（百分点），衡量“幅度猜得准不准”，与方向对错无关。',
+  brier: 'Brier＝概率预测的均方误差，越低越好。<b>0.25 相当于永远说 50%</b>，低于它才算概率有信息量。',
+  pair: '配对检验：只比两条方法<b>都表过态</b>的时段，数"一方对、另一方错"的次数。两边差不多＝分不出高低；p &lt; 0.05 才算真的更强。它比各算各的命中率灵敏，因为同一时段的行情噪声被抵消了。',
+  qValue: 'q 值＝多重比较校正后的显著性（BH-FDR）。同时考 12 条方法，哪怕全是瞎猜，也总有一条"碰巧"过 5% 线；q 值就是把这个运气扣掉。<b>q &lt; 0.05 才算真的站得住</b>；q 越大越像运气。样本不足 30 条的方法不算，显示「—」。',
+  edge: '超同批基线（pt）＝这条方法的命中率 − 在<b>它自己表过态的那些时段</b>里"永远押涨/永远押跌"能中的比例（取高的那边）。<br>为什么必须同批比：均值回归只在 48 个时段表态，全押上涨是在 54 个时段上算的，分母不同不能直接比。这个数是<b>负的</b>就说明"它挑时段挑得比瞎押还不如"。',
+  bias: '幅度偏差＝平均(预测涨跌 − 实际涨跌)。<b>正数</b>＝长期高估幅度，负数＝长期低估。MAE 只说"差多少"，这一列说"往哪边偏"。',
+  logLoss: 'LogLoss（对数损失）＝比 Brier 更狠的概率评分，<b>0.693 相当于永远说 50%</b>，越低越好。它对“嘴硬又错”罚得特别重：说 65% 结果跌，罚得比说 52% 重得多。',
+  coverage: '区间覆盖%＝真实涨跌落进“80% 预测区间”的比例。理想约 80%；偏低＝区间太窄（过度自信），偏高＝区间太宽（没信息）。<br>区间宽度从 2026-12-24 起改为按"该模型自己历史偏差的 80 分位"来定，之前是固定 0.75×ATR——所以覆盖偏低的旧记录是旧口径，新旧混算会显得偏低。',
+  sampleTag: '样本＝可判次数所处的档位：偏少（&lt;30）时命中率会上下乱跳，别急着下结论。',
+  gate: '门槛＝|上涨概率−50%|，单位百分点。10pt＝只押概率≥60% 或≤40% 的时段。抬高门槛只是“少下注”，<b>不等于更准</b>。',
+  wfHit: '滚动回测命中率＝历史 K 线重放规则的命中率（步数＝重放出的下注次数）。它证明不了今天好用，且<b>不能和 live 成绩混看</b>。',
+  flat: '平盘＝|实际涨跌| 小于阈值，视为没有方向。判“平”不等于判对，只是不计分。',
+};
+
+// tp(key,label)：给表头/字段挂一个问号 + 提示
+export function tp(key, label) {
+  const t = TIPS[key];
+  if (!t) return label;
+  return `<span data-tip="${esc(t)}">${label}<i class="qq">?</i></span>`;
+}
+
+// 全局只用一个浮层：悬停 150ms 出现，点击也能开（触屏），Esc 关闭
+(function tooltipEngine() {
+  const tip = document.createElement('div');
+  tip.className = 'tipg';
+  document.body.appendChild(tip);
+  let timer = null; let cur = null;
+  const place = (x, y) => {
+    const r = tip.getBoundingClientRect();
+    let left = x + 14; let top = y + 16;
+    if (left + r.width > innerWidth - 10) left = Math.max(10, x - r.width - 14);
+    if (top + r.height > innerHeight - 10) top = Math.max(10, y - r.height - 14);
+    tip.style.left = `${left}px`; tip.style.top = `${top}px`;
+  };
+  const show = (el, x, y) => {
+    tip.innerHTML = el.getAttribute('data-tip');
+    tip.style.display = 'block';
+    place(x, y);
+  };
+  const hide = () => { clearTimeout(timer); tip.style.display = 'none'; cur = null; };
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest && e.target.closest('[data-tip]');
+    if (!el || el === cur) return;
+    cur = el;
+    clearTimeout(timer);
+    timer = setTimeout(() => show(el, e.clientX, e.clientY), 150);
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (!cur || tip.style.display !== 'block') return;
+    place(e.clientX, e.clientY);
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (e.target.closest && e.target.closest('[data-tip]')) hide();
+  });
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest && e.target.closest('[data-tip]');
+    if (!el) return;
+    if (cur === el && tip.style.display === 'block') { hide(); return; }
+    clearTimeout(timer); cur = el;
+    show(el, e.clientX || innerWidth / 2, e.clientY || 120);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
+  window.addEventListener('scroll', hide, { passive: true });
+})();

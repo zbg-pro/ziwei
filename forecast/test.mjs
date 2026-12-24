@@ -593,7 +593,10 @@ if (fs.existsSync(hoFile)) {
 {
   const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
   const html = fs.readFileSync(path.join(root, 'public', 'forecast.html'), 'utf8');
-  const js = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8');
+  const coreSrcPath = path.join(root, 'public', 'forecast', 'core.js');
+  // C5 拆模块后公共件可能在 core.js：C1~C4 的静态断言对入口 + core 一起检查
+  const js = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8')
+    + (fs.existsSync(coreSrcPath) ? fs.readFileSync(coreSrcPath, 'utf8') : '');
   ok(/id="menuToggle"/.test(html) && /id="sideBody"/.test(html), '侧栏有手机菜单按钮与可折叠容器');
   ok(/\.side\.open\s+\.side-body/.test(html) && /nth-child\(n\+7\)/.test(html), '窄屏默认隐藏侧栏内容与第 7 列以后');
   ok(/menuToggle/.test(js) && /sidePanel\.classList\.toggle\('open'/.test(js), '菜单按钮能切换侧栏开合');
@@ -612,8 +615,18 @@ if (fs.existsSync(hoFile)) {
   ok(/id="statusBar"/.test(html), '页面顶部有本期状态条容器');
   ok(/function renderStatusBar/.test(js) && /调度：正常/.test(js) && /数据：单源运行/.test(js), '状态条能显示调度心跳与数据完整性');
   ok(/结论：.*VD_LABEL/.test(js) || /VD_LABEL\[v\.state\]/.test(js), '状态条结论项复用结论状态标签');
+  // C5：前端拆模块（先拆 core.js 与 views/rank.js，其余暂留入口）
+  const corePath = path.join(root, 'public', 'forecast', 'core.js');
+  const rankPath = path.join(root, 'public', 'forecast', 'views', 'rank.js');
+  ok(fs.existsSync(corePath) && fs.existsSync(rankPath), '前端模块目录含 core.js 与 views/rank.js');
+  const core = fs.existsSync(corePath) ? fs.readFileSync(corePath, 'utf8') : '';
+  const rank = fs.existsSync(rankPath) ? fs.readFileSync(rankPath, 'utf8') : '';
+  ok(/type="module"[^>]*src="\/forecast\.js"/.test(html), '页面入口改为 ES module');
+  ok(/from '\.\/forecast\/core\.js'/.test(js) && /from '\.\/forecast\/views\/rank\.js'/.test(js), '入口从 core 与 rank 视图导入');
+  ok(/export const state/.test(core) && /export function table/.test(core) && /export async function api/.test(core), 'core 导出状态/表格/接口等公共件');
+  ok(/export async function renderRank/.test(rank) && /from '\.\.\/core\.js'/.test(rank), 'views/rank.js 导出 renderRank 并从 core 取依赖');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组断言）');
 process.exit(bad ? 1 : 0);
