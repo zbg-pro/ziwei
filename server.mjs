@@ -1432,44 +1432,20 @@ const nodeOk = () => {
   const [a, b] = process.versions.node.split('.').map(Number);
   return a > 22 || (a === 22 && b >= 5);
 };
-let fcdb = null; let Engine = null; let createForecastRoutes = null;
+const FC_DATA = path.join(HERE, 'data');
+let fcApp = null;
 if (nodeOk()) {
   try {
-    fcdb = await import('./forecast/db.mjs');
-    ({ Engine } = await import('./forecast/engine.mjs'));
-    ({ createRoutes: createForecastRoutes } = await import('./forecast/routes.mjs'));
+    const { createForecastApp } = await import('./forecast/app.mjs');
+    fcApp = createForecastApp({ dataDir: FC_DATA });
   } catch (e) {
-    console.log(`⚠ 预测台模块加载失败：${e.message}`);
-    fcdb = null; Engine = null; createForecastRoutes = null;
+    console.log(`⚠ 预测台初始化失败（不影响排盘）：${e.message}`);
+    fcApp = null;
   }
 } else {
   console.log(`⚠ 当前 Node ${process.versions.node} 没有 node:sqlite（需要 ≥ ${NODE_MIN}）`);
   console.log('  预测台已关闭；排盘/八字/六爻/测字不受影响。升级 Node 后重启即可启用预测台。');
 }
-
-const FC_DATA = path.join(HERE, 'data');
-const FC_DB_FILE = path.join(FC_DATA, 'forecast.db');
-const FC_BAK_DIR = path.join(FC_DATA, 'backups');
-let fcDb = null;
-let fcEngine = null;
-if (fcdb && Engine) {
-  try {
-    fcDb = fcdb.openDb(FC_DB_FILE);
-    fcEngine = new Engine(fcDb, FC_DB_FILE, FC_BAK_DIR);
-  } catch (e) {
-    console.log(`⚠ 预测库初始化失败（不影响排盘）：${e.message}`);
-  }
-}
-const fcRoutes = createForecastRoutes ? createForecastRoutes({
-  getEngine: () => fcEngine,
-  getDb: () => fcDb,
-  dbFile: FC_DB_FILE,
-  backupsDir: FC_BAK_DIR,
-  reopen() {
-    fcDb = fcdb.openDb(FC_DB_FILE);
-    fcEngine = new Engine(fcDb, FC_DB_FILE, FC_BAK_DIR);
-  },
-}) : null;
 
 // ---------- 数据集（13 维原文）状态与更新 ----------
 // 只有「13 维原文解读」读 data/year-YYYY.jsonl.zst；排盘、八字、大运、六爻、测字都是本机实时算的。
@@ -1729,11 +1705,11 @@ function proStatus() {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname.startsWith('/api/fc/')) {
-    if (!fcEngine || !fcRoutes) {
+    if (!fcApp || !fcApp.routes) {
       send(res, 503, JSON.stringify({ error: `预测台不可用：需要 Node ≥ 22.5（当前 ${process.versions.node}）` }), 'application/json; charset=utf-8');
       return;
     }
-    return fcRoutes(req, res, url);
+    return fcApp.routes(req, res, url);
   }
   // ── 专业版（final-edition 甲子分片）──────────────────────────────
   if (req.method === 'GET' && (url.pathname === '/pro' || url.pathname === '/pro.html')) {
@@ -1909,7 +1885,7 @@ process.on('exit', (code) => console.error(`[exit] code=${code} ${new Date().toI
 // 必须自己 exit，否则 kill 会"打不死"这个进程（刚踩过）
 const bye = (sig) => {
   console.error(`[signal] ${sig} ${new Date().toISOString()}`);
-  try { fcEngine?.stop(); } catch {}
+  try { fcApp?.stop(); } catch {}
   process.exit(0);
 };
 process.on('SIGTERM', () => bye('SIGTERM'));
@@ -1939,9 +1915,8 @@ server.listen(PORT, () => {
   } else {
     console.log(`zstd：${String(probe.stdout).trim()}`);
   }
-  if (fcEngine && !process.env.NO_SCHED) {
-    fcEngine.start();
-    console.log(`预测台：${FC_DB_FILE}（调度器已启动，NO_SCHED=1 可关）`);
+  if (fcApp && fcApp.start()) {
+    console.log(`预测台：${fcApp.dbFile}（调度器已启动，NO_SCHED=1 可关）`);
   }
   // 专业版预取：启动 20 秒后按历史 miss 次数播种队列，之后每 60 秒巡查一次（串行、有磁盘和数量上限）
   if (proPrefetchOn) {

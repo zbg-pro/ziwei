@@ -2,9 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import * as q from './db.mjs';
-import * as vd from './verdict.mjs';
-import { SETTLE_PRIMARY, SETTLE_RULE, SETTLE_SPREAD_MAX_PCT, settlementOf } from './settlement.mjs';
+import * as q from './infra/db.mjs';
+import * as vd from './domain/verdict.mjs';
+import { SETTLE_PRIMARY, SETTLE_RULE, SETTLE_SPREAD_MAX_PCT, settlementOf } from './domain/settlement.mjs';
 import { CODE_VER } from './version.mjs';
 
 const json = (res, obj, code = 200) => {
