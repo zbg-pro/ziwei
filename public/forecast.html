@@ -152,7 +152,10 @@
   .shell { display: flex; gap: 22px; align-items: flex-start; }
   .side { position: sticky; top: 14px; flex: 0 0 206px; background: var(--card); border: 1px solid var(--line);
     border-radius: 14px; padding: 14px 12px; box-shadow: var(--shadow); max-height: calc(100vh - 28px); overflow: auto; }
-  .side .brand { font-size: 15px; font-weight: 700; letter-spacing: 1px; padding: 0 8px 10px; }
+  .side-head { display: flex; align-items: center; gap: 8px; }
+  .side .brand { flex: 1; font-size: 15px; font-weight: 700; letter-spacing: 1px; padding: 0 8px 10px; }
+  .menu-toggle { display: none; align-items: center; gap: 5px; padding: 6px 11px; border: 1px solid var(--line);
+    border-radius: 9px; background: #fff; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .side .brand small { display: block; font-weight: 400; font-size: 11px; color: var(--sub); letter-spacing: 0; margin-top: 4px; line-height: 1.5; }
   .side .grp { font-size: 11px; color: #b3a89b; padding: 10px 8px 6px; letter-spacing: .5px; }
   .side .period-tabs { display: flex; flex-direction: column; gap: 6px; margin: 0; }
@@ -206,12 +209,26 @@
   .vd-ev th:first-child, .vd-ev td:first-child { text-align: left; }
   .vd-ev th { color: var(--sub); font-weight: 500; background: #faf7f1; }
 
+  /* 宽表：窄屏默认只显示前 6 列，点按钮再展开全部列 */
+  .tbl-toggle { display: none; margin: 0 0 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: #fff; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
   @media (max-width: 980px) {
     .shell { flex-direction: column; gap: 10px; }
-    .side { position: static; flex: none; width: 100%; max-height: none; }
+    .side { position: static; flex: none; width: 100%; max-height: none; padding: 10px 12px; }
+    .side .brand { padding: 0; margin: 0; }
+    .menu-toggle { display: inline-flex; }
+    .side-body { display: none; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+    .side.open .side-body { display: block; }
     .side .period-tabs { flex-direction: row; }
+    .side .period-tabs button { width: auto; flex: 1; text-align: center; }
     .side nav { flex-direction: row; flex-wrap: wrap; }
     .side nav a { white-space: nowrap; }
+    .tbl-wrap.has-more .tbl-toggle { display: inline-flex; }
+    .tbl-wrap.has-more:not(.expanded) table.fc th:nth-child(n+7),
+    .tbl-wrap.has-more:not(.expanded) table.fc td:nth-child(n+7) { display: none; }
+    .tw { -webkit-overflow-scrolling: touch; }
+    .card { padding: 13px 12px; }
+    .wrap { padding-left: 10px; padding-right: 10px; }
   }
 </style>
 </head>
@@ -219,28 +236,33 @@
 <div class="wrap">
 <div class="shell">
   <aside class="side">
-    <div class="brand">BTC 预测台<small>12 种方法 · 定时预测 · 收线结算</small></div>
-    <div class="grp">周期</div>
-    <div class="period-tabs">
-      <button data-h="1d" class="on">日线 · 看每天</button>
-      <button data-h="1h">小时线 · 看每小时</button>
+    <div class="side-head">
+      <div class="brand">BTC 预测台<small>12 种方法 · 定时预测 · 收线结算</small></div>
+      <button id="menuToggle" class="menu-toggle" type="button" aria-expanded="false" aria-controls="sideBody">☰ 菜单</button>
     </div>
-    <div class="grp">看板</div>
-    <nav id="sideNav">
-      <a href="#verdict"><span class="no">★</span>本期结论</a>
-      <a href="#s1"><span class="no">1</span>今天</a>
-      <a href="#s2"><span class="no">2</span>谁更靠谱</a>
-      <a href="#s3"><span class="no">3</span>能不能赚钱</a>
-      <a href="#s4"><span class="no">4</span>预测 vs 实际</a>
-      <a href="#s5"><span class="no">5</span>滚动回测</a>
-      <a href="#s6"><span class="no">6</span>系统在跑吗</a>
-      <a href="#s7"><span class="no">7</span>附录</a>
-      <a href="#gloss"><span class="no">?</span>口径词典</a>
-    </nav>
-    <div class="foot">
-      <button id="tzBtn" type="button" title="K 线按 UTC 切；这里只切换‘显示的钟点’用哪个时区">时间轴：本地</button>
-      <a href="/pro">专业版（大限·流年）</a>
-      <a href="/">← 回紫微台</a>
+    <div class="side-body" id="sideBody">
+      <div class="grp">周期</div>
+      <div class="period-tabs">
+        <button data-h="1d" class="on">日线 · 看每天</button>
+        <button data-h="1h">小时线 · 看每小时</button>
+      </div>
+      <div class="grp">看板</div>
+      <nav id="sideNav">
+        <a href="#verdict"><span class="no">★</span>本期结论</a>
+        <a href="#s1"><span class="no">1</span>今天</a>
+        <a href="#s2"><span class="no">2</span>谁更靠谱</a>
+        <a href="#s3"><span class="no">3</span>能不能赚钱</a>
+        <a href="#s4"><span class="no">4</span>预测 vs 实际</a>
+        <a href="#s5"><span class="no">5</span>滚动回测</a>
+        <a href="#s6"><span class="no">6</span>系统在跑吗</a>
+        <a href="#s7"><span class="no">7</span>附录</a>
+        <a href="#gloss"><span class="no">?</span>口径词典</a>
+      </nav>
+      <div class="foot">
+        <button id="tzBtn" type="button" title="K 线按 UTC 切；这里只切换‘显示的钟点’用哪个时区">时间轴：本地</button>
+        <a href="/pro">专业版（大限·流年）</a>
+        <a href="/">← 回紫微台</a>
+      </div>
     </div>
   </aside>
   <main class="main">

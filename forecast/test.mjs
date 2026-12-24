@@ -589,6 +589,17 @@ if (fs.existsSync(hoFile)) {
   ok(b4v3.state === 'unreliable' && b4v3.lines.some((l) => /结算来源/.test(l) && /0\.5%|可疑/.test(l)), '可疑期结论正文写明来源与分歧处理', b4v3.lines.join(' | '));
 }
 
+// ⑰ C1 手机适配：菜单可折叠、宽表默认只显示前 6 列 + 展开全部
+{
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+  const html = fs.readFileSync(path.join(root, 'public', 'forecast.html'), 'utf8');
+  const js = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8');
+  ok(/id="menuToggle"/.test(html) && /id="sideBody"/.test(html), '侧栏有手机菜单按钮与可折叠容器');
+  ok(/\.side\.open\s+\.side-body/.test(html) && /nth-child\(n\+7\)/.test(html), '窄屏默认隐藏侧栏内容与第 7 列以后');
+  ok(/menuToggle/.test(js) && /sidePanel\.classList\.toggle\('open'/.test(js), '菜单按钮能切换侧栏开合');
+  ok(/tbl-toggle/.test(js) && /展开全部/.test(js) && /classList\.toggle\('expanded'\)/.test(js), '宽表带"展开全部"按钮并可展开第 7 列以后');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组断言）');
 process.exit(bad ? 1 : 0);

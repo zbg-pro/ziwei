@@ -106,13 +106,44 @@ async function api(path, body) {
 const msg = (t) => { $('fcMsg').textContent = t; };
 
 // ---------- 表格骨架 ----------
+// 列数 > 6 的表在窄屏默认只显示前 6 列，按钮展开全部（CSS 负责过滤列，桌面端始终全列）
 function table(rows, head) {
-  return `<div class="tw"><table class="fc"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>`
+  const more = head.length > 6;
+  return `<div class="tbl-wrap${more ? ' has-more' : ''}">`
+    + (more ? `<button class="tbl-toggle" type="button" data-cols="${head.length}" aria-expanded="false">展开全部 ${head.length} 列</button>` : '')
+    + `<div class="tw"><table class="fc"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>`
     + rows.map((r) => (typeof r === 'string'
       ? `<tr class="grp"><td colspan="${head.length}">${r}</td></tr>`
       : `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)).join('')
-    + '</tbody></table></div>';
+    + '</tbody></table></div></div>';
 }
+
+// 宽表"展开全部/收起"：事件委托，表是后续动态注入的
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest && e.target.closest('.tbl-toggle');
+  if (!btn) return;
+  const wrap = btn.closest('.tbl-wrap');
+  if (!wrap) return;
+  const open = wrap.classList.toggle('expanded');
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  btn.textContent = open ? '收起（只看前 6 列）' : `展开全部 ${btn.dataset.cols} 列`;
+});
+
+// 手机端菜单折叠
+(function mobileMenu() {
+  const sidePanel = document.querySelector('.side');
+  const btn = $('menuToggle');
+  if (!sidePanel || !btn) return;
+  const setOpen = (open) => {
+    sidePanel.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.textContent = open ? '✕ 收起' : '☰ 菜单';
+  };
+  btn.addEventListener('click', () => setOpen(!sidePanel.classList.contains('open')));
+  sidePanel.querySelectorAll('nav a').forEach((a) => a.addEventListener('click', () => {
+    if (window.matchMedia && window.matchMedia('(max-width: 980px)').matches) setOpen(false);
+  }));
+})();
 
 
 // ---------- 口径提示（所有百分比都能悬停/点击看解释）----------
@@ -1455,9 +1486,10 @@ function vdEvidenceHtml(v) {
   if (w) {
     const ms = (w.models || []).slice(0, 8);
     rows.push(`<div class="muted" style="margin:8px 0">窗口：近 ${w.windowDays} 天 · 实际跨 ${w.spanDays} 天 · ${w.slots} 个时段 · ${w.rows} 条结算；零信息基线 全押涨中 ${w.base.alwaysUp ?? '—'}% / 全押跌中 ${w.base.alwaysDown ?? '—'}%（${w.base.n} 个有方向时段）</div>`);
-    rows.push('<table><thead><tr><th>方法</th><th>类别</th><th>可判 n</th><th>命中%</th><th>95%CI 下界</th><th>扣成本/笔</th><th>累计%</th></tr></thead><tbody>'
-      + ms.map((m) => `<tr><td>${esc(m.name)}</td><td>${m.cat}</td><td>${m.dirN}</td><td>${m.hitRate ?? '—'}</td><td>${m.ciLow ?? '—'}</td><td>${m.netPerBet ?? '—'}</td><td>${m.netSum ?? '—'}</td></tr>`).join('')
-      + '</tbody></table>');
+    rows.push(table(
+      ms.map((m) => [esc(m.name), m.cat, m.dirN, m.hitRate ?? '—', m.ciLow ?? '—', m.netPerBet ?? '—', m.netSum ?? '—']),
+      ['方法', '类别', '可判 n', '命中%', '95%CI 下界', '扣成本/笔', '累计%'],
+    ));
   }
   rows.push(`<div class="muted" style="margin-top:8px">判定门槛：可判 n ≥ ${th.nEnough ?? 380} 条 且 跨 ≥ ${th.spanDays ?? 30} 天；命中率的 95%CI 用 Wilson 区间算。${v.codeVer ? `代码版本 ${v.codeVer}。` : ''}生成于 ${v.generatedAt ? stampFull(v.generatedAt) : '—'}。</div>`);
   return rows.join('');
