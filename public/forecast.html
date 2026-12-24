@@ -65,10 +65,17 @@
   /* 表格 */
   /* 列多的表在窄屏横向滚：滚动条放在外层容器上（给 table 加 display:block 会让 thead/tbody 各自算列宽，表头就和数据错开了） */
   .tw { overflow-x: auto; }
-  table.fc { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  table.fc tr.grp td { background: #f1f1ec; color: #3b3b34; font-weight: 600; font-size: 12px;
-    text-align: left !important; padding: 6px 8px; letter-spacing: .2px; }
-  table.fc th, table.fc td { padding: 7px 7px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  table.fc { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  table.fc tr.grp td { background: #efece4 !important; color: #3b3b34; font-weight: 600; font-size: 12px; border-top: 1px solid #ddd8ca;
+    text-align: left !important; padding: 6px 8px; letter-spacing: .2px; border-right: 0; }
+  /* 竖线把每一列圈起来：数字多、列多的时候，靠横线分不出这一格属于哪个表头 */
+  table.fc th, table.fc td { padding: 7px 8px; border-bottom: 1px solid var(--line); border-right: 1px solid #e0dace; text-align: right; white-space: nowrap; }
+  table.fc th:last-child, table.fc td:last-child { border-right: 0; }
+  /* 斑马纹 + 悬停：一眼跟住整行，不会读到隔壁行去 */
+  table.fc tbody tr:nth-child(even) td { background: #f2ecdb; }
+  table.fc tbody tr:hover td { background: #e9dfc6; }
+  /* 表头吸顶，滚到表格下半段也知道哪一列是什么 */
+  table.fc thead th { position: sticky; top: 0; z-index: 2; background: #faf7f0; border-bottom: 1px solid #ded8ca; }
   table.fc th:first-child, table.fc td:first-child { text-align: left; }
   table.fc th:nth-child(2), table.fc td:nth-child(2) { text-align: left; }
   table.fc th:first-child, table.fc td:first-child { width: 34px; }
