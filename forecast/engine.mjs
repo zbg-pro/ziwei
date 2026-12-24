@@ -856,7 +856,10 @@ export class Engine {
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
       WHERE f.horizon=? AND f.target_ts>=? GROUP BY f.code_ver ORDER BY n DESC`).all(horizon, since)
       .map((v) => ({ ver: v.code_ver || 'legacy', n: v.n, targets: v.targets }));
-    return { horizon, window, scope, ver: want, codeVer: CODE_VER, vers,
+    // 真实数据跨度：窗口写 90 天，但库里可能只有 20 天行情——不说明就会把"样本少"看成"样本够"
+    const cc = this.db.prepare(`SELECT MIN(ts) a, MAX(ts) b FROM candles WHERE exchange='binance' AND interval=? AND ts>=?`).get(horizon, since);
+    const dataSpanDays = cc && cc.a ? round((cc.b - cc.a) / DAY, 1) : 0;
+    return { horizon, window, scope, ver: want, codeVer: CODE_VER, vers, dataSpanDays,
       total: rows.length, simCount, all: rows.length, targets: bn, models: list };
   }
 

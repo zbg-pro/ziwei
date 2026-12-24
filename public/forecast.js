@@ -654,8 +654,14 @@ function renderToday(st) {
   // ---- 累计命中（统计组合）----
   const ens = state.data?.byModel?.ens || [];
   const lastCum = [...ens].reverse().find((p) => p && p.cumHitRate !== null);
-  $('kHit').innerHTML = lastCum ? `<span class="${lastCum.cumHitRate >= 50 ? 'up' : 'down'}">${fmt(lastCum.cumHitRate, 1)}%</span>` : '—';
-  $('kHitSub').textContent = `${ens.length} 个已结算时段`;
+  // 日线一天只出一个样本，样本 <30 时百分比只会误导人，直接说"样本不足"
+  const tooFew = !isH && ens.length < 30;
+  $('kHit').innerHTML = tooFew
+    ? '<span class="badge warn">样本不足</span>'
+    : (lastCum ? `<span class="${lastCum.cumHitRate >= 50 ? 'up' : 'down'}">${fmt(lastCum.cumHitRate, 1)}%</span>` : '—');
+  $('kHitSub').textContent = tooFew
+    ? `只有 ${ens.length} 天，日线要 120 天才看命中率`
+    : `${ens.length} 个已结算时段`;
 
   // ---- 今日预测明细 ----
   $('todayTitle').firstChild.textContent = (isH ? '本小时预测明细 ' : '今日预测明细 ');
@@ -727,7 +733,9 @@ async function renderRank() {
     return rb - ra;
   });
   const verText = state.ver === 'all' ? '全部版本' : state.ver === 'current' ? `当前版本 ${st.codeVer}` : state.ver;
-  const note = `窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'} · ${scopeText} · ${verText} · 共 ${st.targets} 个时段`;
+  // 窗口天数与"库里真有几天行情"是两件事：只写窗口天数会让人误以为样本很足
+  const spanTxt = st.dataSpanDays ? `（库里行情只有 ${st.dataSpanDays} 天）` : '';
+  const note = `窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'}${spanTxt} · ${scopeText} · ${verText} · 共 ${st.targets} 个时段`;
   $('rankNote').textContent = note;
 
   // 版本下拉：每次改预测逻辑都会换版本号，混着算等于把不同尺子量的身高放一起
@@ -762,7 +770,9 @@ async function renderRank() {
       `<span style="color:${meta.color}">●</span> ${meta.name} ${m.baseline ? '<span class="badge">基线</span>' : ''}`,
       String(m.dirN),
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
-      hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm" title="95% 置信区间跨过 50%，也就是还分不清是不是瞎猜">±</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}`,
+      (hr === null || (state.horizon === '1d' && m.dirN < 30))
+        ? `<span class="badge warn">样本不足</span> <span class="mutedsm">${m.dirN}/120 天</span>`
+        : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm" title="95% 置信区间跨过 50%，也就是还分不清是不是瞎猜">±</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}`,
       m.edge === null || m.edge === undefined ? '<span class="mutedsm">—</span>'
         : `<span class="${m.edge > 0 ? 'up' : 'down'}">${m.edge > 0 ? '+' : ''}${fmt(m.edge, 1)}pt</span>`,
       // 交易视角：每笔期望收益 + 累计。命中率高但每笔期望为负 → 这套规则赚不到钱
@@ -1028,7 +1038,9 @@ function renderWalkforward(wf) {
       `<span style="color:${meta.color}">●</span> ${meta.name}`,
       String(m.dirN),
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
-      hr === null ? '—' : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>`,
+      (hr === null || (state.horizon === '1d' && m.dirN < 30))
+        ? `<span class="badge warn">样本不足</span> <span class="mutedsm">${m.dirN}/120 天</span>`
+        : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>`,
       fmt(m.mae),
       m.bias === null || m.bias === undefined ? '—'
         : `<span class="${m.bias > 0 ? 'down' : m.bias < 0 ? 'up' : ''}">${m.bias > 0 ? '+' : ''}${fmt(m.bias, 2)}</span>`,

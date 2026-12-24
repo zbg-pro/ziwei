@@ -399,6 +399,13 @@ ok(mcnemar(4, 3).p > 0.5, '4 比 3（样本很小）不该显著', String(mcnema
   ok(sm.bootCI(seq).join() === sm.bootCI(seq).join(), '同数据同结果（固定种子，可复现）');
 }
 
+// ⑬c 窗口天数 ≠ 库里行情天数：不能说"最近 90 天"却不提只有 20 天数据
+{
+  const st = eng.stats('1h', 90);
+  ok(typeof st.dataSpanDays === 'number' && st.dataSpanDays > 0, 'stats 返回真实数据跨度', String(st.dataSpanDays));
+  ok(st.dataSpanDays <= 90, '数据跨度不会超过窗口', String(st.dataSpanDays));
+}
+
 // ⑭ 同批基线 / 概率口径 / 幅度偏差：全部用干净库构造
 {
   const f3 = path.join(os.tmpdir(), `fc-edge-${Date.now()}.db`);
@@ -442,5 +449,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 4 组 + 自相关 2 组 + 区间宽度 2 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 4 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);
