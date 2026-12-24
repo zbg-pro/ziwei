@@ -584,7 +584,6 @@ export class Engine {
       m.pValue = pmap.has(m.model) ? round(pmap.get(m.model), 4) : null;
       m.qValue = qmap.has(m.model) ? round(qmap.get(m.model), 4) : null;
       m.significant = m.qValue !== null && m.qValue < 0.05;
-      m.testedCount = tested.length;
     }
 
     // 两条"零信息"基线：算出同一批时段里，永远押涨 / 永远押跌 各能中多少

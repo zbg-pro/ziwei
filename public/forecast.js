@@ -781,59 +781,66 @@ async function renderRank() {
     : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`;
 }
 
-// ---------- 封存检验（读离线工具写的 holdout.json） ----------
+// ---------- 封存检验（读离线工具写的 holdout-<周期>.json） ----------
+// 带正负号 + 红绿的小格子（全局那个 signed() 只出文字，这里要上色，所以另起一个名字）
+const signedCell = (v, d = 2, unit = '%') => (v === null || v === undefined ? '—'
+  : `<span class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : ''}${fmt(v, d)}${unit}</span>`);
+
 async function renderHoldout() {
   const host = $('hoTable');
   if (!host) return;
   let d;
   try { d = await api(`/api/fc/holdout?horizon=${state.horizon}`); } catch (e) { host.innerHTML = `<div class="muted">读不到封存检验：${esc(e.message)}</div>`; return; }
   if (!d.ready) {
-    host.innerHTML = `<div class="muted">还没跑过封存检验。命令行执行一次就有：<br><code>node tools/holdout-check.mjs ${state.horizon} ${state.horizon === '1h' ? 600 : 300}</code></div>`;
+    const cmd = `node tools/holdout-check.mjs ${state.horizon} ${state.horizon === '1h' ? 600 : 300}`;
+    host.innerHTML = `<div class="muted">还没跑过 ${state.horizon} 的封存检验，命令行跑一次就有：<br><code>${cmd}</code></div>`;
     $('hoNote').textContent = ''; $('hoFoot').textContent = '';
     return;
   }
-  $('hoNote').textContent = `${d.horizon} · 回放 ${d.steps} 步 · 分界 ${d.splitLabel} UTC`;
+
+  const skipped = (d.skipped || []).map((m) => (M[m] || {}).name || m).join('、');
+  $('hoNote').textContent = `${d.horizon} · 回放 ${d.steps} 步 · 分界 ${d.splitLabel} UTC${skipped ? ` · 术数不参与（${skipped}）` : ''}`;
+
   const best = d.best;
   const models = [...(d.models || [])].sort((a, b) => (b.train.hitRate ?? -1) - (a.train.hitRate ?? -1));
-  const rows1 = models.map((m) => {
+  const rows = models.map((m) => {
     const meta = M[m.model] || { name: m.model, color: '#888' };
-    const isBest = best && best.model === m.model;
-    const drop = m.train.hitRate !== null && m.holdout.hitRate !== null ? m.holdout.hitRate - m.train.hitRate : null;
+    const hitCell = (x) => (x.hitRate === null ? '—' : `${fmt(x.hitRate, 1)}% <span class="mutedsm">n=${x.dirN}</span>`);
+    const drop = m.train.hitRate === null || m.holdout.hitRate === null ? null : m.holdout.hitRate - m.train.hitRate;
     return [
-      `<span style="color:${meta.color}">●</span> ${meta.name} ${isBest ? '<span class="badge">训练段最强</span>' : ''}`,
-      m.train.hitRate === null ? '—' : `${fmt(m.train.hitRate, 1)}% <span class="mutedsm">n=${m.train.dirN}</span>`,
-      m.holdout.hitRate === null ? '—' : `${fmt(m.holdout.hitRate, 1)}% <span class="mutedsm">n=${m.holdout.dirN}</span>`,
-      drop === null ? '—' : `<span class="${drop >= 0 ? 'up' : 'down'}">${drop > 0 ? '+' : ''}${fmt(drop, 1)} pt</span>`,
-      m.holdout.netPerBet === null ? '—' : `<span class="${m.holdout.netPerBet > 0 ? 'up' : 'down'}">${m.holdout.netPerBet > 0 ? '+' : ''}${fmt(m.holdout.netPerBet, 3)}%</span>`,
+      `<span style="color:${meta.color}">●</span> ${meta.name} ${best && best.model === m.model ? '<span class="badge">训练段最强</span>' : ''}`,
+      hitCell(m.train),
+      hitCell(m.holdout),
+      signedCell(drop, 1, ' pt'),
+      signedCell(m.holdout.netPerBet, 3),
     ];
   });
-  let html = table(rows1, ['方法', '训练段命中', '封存段命中', '变化', '封存段每笔']);
+  let html = table(rows, ['方法', '训练段命中', '封存段命中', '变化', '封存段每笔']);
 
   const gates = d.gate || [];
   if (gates.length) {
-    html += '<p class="hint" style="margin:14px 0 4px"><b>门槛检验</b>：训练段挑门槛，封存段验效果（每笔＝扣 0.1% 成本后单笔收益）</p>';
-    html += table(gates.map((g) => {
-      const better = g.holdoutNet > g.holdoutNetGate0;
-      return [
-        (M[g.model] || {}).name || g.model,
-        `${Math.round(g.chosen * 100)} pt`,
-        `<span class="${g.trainNet > 0 ? 'up' : 'down'}">${g.trainNet > 0 ? '+' : ''}${fmt(g.trainNet, 2)}%</span> <span class="mutedsm">(${g.trainBets} 笔)</span>`,
-        `<span class="${g.holdoutNet > 0 ? 'up' : 'down'}">${g.holdoutNet > 0 ? '+' : ''}${fmt(g.holdoutNet, 2)}%</span> <span class="mutedsm">(${g.holdoutBets} 笔)</span>`,
-        `<span class="${g.holdoutNetGate0 > 0 ? 'up' : 'down'}">${g.holdoutNetGate0 > 0 ? '+' : ''}${fmt(g.holdoutNetGate0, 2)}%</span>`,
-        better ? '<span class="badge">门槛有帮助</span>' : '<span class="badge warn">门槛没帮上</span>',
-      ];
-    }), ['方法', '训练段选的', '训练段净收益', '封存段净收益', '封存段不设门槛', '判读']);
+    html += '<p class="hint" style="margin:14px 0 4px"><b>门槛检验</b>：训练段挑门槛，封存段验效果；每笔已扣往返成本</p>';
+    html += table(gates.map((g) => [
+      (M[g.model] || {}).name || g.model,
+      `${Math.round(g.chosen * 100)} pt`,
+      `${signedCell(g.trainNet)} <span class="mutedsm">(${g.trainBets} 笔)</span>`,
+      `${signedCell(g.holdoutNet)} <span class="mutedsm">(${g.holdoutBets} 笔)</span>`,
+      signedCell(g.holdoutNetGate0),
+      g.holdoutNet > g.holdoutNetGate0 ? '<span class="badge">门槛有帮助</span>' : '<span class="badge warn">门槛没帮上</span>',
+    ]), ['方法', '训练段选的', '训练段净收益', '封存段净收益', '封存段不设门槛', '判读']);
   }
   host.innerHTML = html;
 
+  // 结论：用数据说话，三句以内
   const parts = [];
   if (best) {
-    parts.push(`训练段最强是 ${(M[best.model] || {}).name || best.model}（${best.trainHit}%，从 ${best.pool} 条里选），封存段 ${best.holdoutHit}%、排第 ${best.holdoutRank}——${best.holdoutRank <= 2 ? '名次基本守住了，选人没有明显过拟合' : '名次掉得厉害，说明“训练段最强”多半是运气'}`);
+    parts.push(`训练段最强是 ${(M[best.model] || {}).name || best.model}（${best.trainHit}%，${best.pool} 条够样本里选），封存段 ${best.holdoutHit}%、排第 ${best.holdoutRank}——${best.holdoutRank <= 2 ? '名次守住了，选人没有明显过拟合' : '名次掉得厉害，多半是运气'}`);
   }
-  const gateWins = gates.filter((g) => g.holdoutNet > g.holdoutNetGate0).length;
-  if (gates.length) parts.push(`门槛在封存段${gateWins ? `有 ${gateWins}/${gates.length} 条比不设门槛更好` : '一条都没能比不设门槛更好'}，${gateWins === gates.length ? '可以继续用' : '先别据此加仓'}`);
-  const anyPositive = models.some((m) => (m.holdout.netPerBet ?? -1) > 0);
-  parts.push(anyPositive ? '封存段里有方法扣成本后仍为正' : '封存段里没有一条方法扣成本后为正——现状是"都在亏手续费"，还谈不上策略');
+  const wins = gates.filter((g) => g.holdoutNet > g.holdoutNetGate0).length;
+  if (gates.length) parts.push(`门槛在封存段 ${wins}/${gates.length} 条比不设门槛好，${wins === gates.length ? '可以继续用' : '先别据此加仓'}`);
+  parts.push(models.some((m) => (m.holdout.netPerBet ?? -1) > 0)
+    ? '封存段有方法扣成本后仍为正'
+    : '封存段没有一条方法扣成本后为正——现状是"都在亏手续费"，还谈不上策略');
   $('hoFoot').textContent = `结论：${parts.join('；')}。`;
 }
 

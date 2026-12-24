@@ -9,7 +9,7 @@
 //   node tools/holdout-check.mjs              # 1h，默认 800 步，按 70/30 切
 //   node tools/holdout-check.mjs 1h 1000
 //   node tools/holdout-check.mjs 1d 400
-// 结果写到 data/holdout.json，页面第 ⑤ 节直接读。
+// 结果写到 data/holdout-<周期>.json，页面第 ⑤ 节直接读。
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,13 +17,13 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { predictAll } from '../forecast/models.mjs';
 import { CODE_VER } from '../forecast/version.mjs';
+import { COST_PCT } from '../forecast/engine.mjs';   // 成本口径只有一处定义，别在这里再抄一个
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const horizon = ['1h', '1d'].includes(args[0]) ? args[0] : '1h';
 const steps = Math.max(100, Number(args[1]) || 800);
-const COST = 0.1;          // 与线上同一口径：一次往返成本（%）
-const GATES = [0, 0.05, 0.10, 0.15, 0.20];
+const GATES = [0, 0.05, 0.10, 0.15, 0.20];   // 门槛：|p_up−0.5| 小于它就不下注
 
 const db = new DatabaseSync(path.join(ROOT, 'data/forecast.db'), { readOnly: true });
 const rows = db.prepare(`SELECT ts, open, high, low, close, volume FROM candles
@@ -56,11 +56,14 @@ const cut = order[Math.floor(order.length * 0.7)];
 const seg = (c) => (c.ts < cut ? 'train' : 'holdout');
 const splitTs = cut;
 
+// 一张"下注单"：模型给了方向，且当日/当小时真的涨或跌了（平盘既不算对也不算错，直接不入表）
+// 这一条必须和线上成绩单完全同口径，否则页面上的两个命中率对不上，还以为是 bug。
+const isBet = (c) => (c.dir === 'up' || c.dir === 'down') && c.actDir !== 'flat';
 const agg = (list) => {
-  const dirN = list.filter((c) => c.dir === 'up' || c.dir === 'down').length;
-  const hit = list.filter((c) => (c.dir === 'up' || c.dir === 'down') && c.dir === c.actDir).length;
-  const bets = list.filter((c) => (c.dir === 'up' || c.dir === 'down') && c.actDir !== 'flat');
-  const net = bets.reduce((a, c) => a + (c.dir === 'up' ? 1 : -1) * c.actual - COST, 0);
+  const bets = list.filter(isBet);
+  const dirN = bets.length;
+  const hit = bets.filter((c) => c.dir === c.actDir).length;
+  const net = bets.reduce((a, c) => a + (c.dir === 'up' ? 1 : -1) * c.actual - COST_PCT, 0);
   return {
     dirN, hit, hitRate: dirN ? Math.round((hit / dirN) * 1e4) / 1e2 : null,
     bets: bets.length, net: Math.round(net * 100) / 100,
@@ -76,14 +79,16 @@ const models = [...new Set(cells.map((c) => c.model))].map((m) => {
 
 // ---------- 三、用训练段挑人，看封存段还站不站得住 ----------
 const eligible = models.filter((m) => m.train.dirN >= 30);
+// 名次只在同一批"够样本"的方法里算，否则会出现"从 6 条里选，却在 8 条里排第 2"的错位
 const best = [...eligible].sort((a, b) => (b.train.hitRate ?? 0) - (a.train.hitRate ?? 0))[0] || null;
 const hoRank = best
-  ? [...models].sort((a, b) => (b.holdout.hitRate ?? 0) - (a.holdout.hitRate ?? 0)).findIndex((m) => m.model === best.model) + 1
+  ? [...eligible].sort((a, b) => (b.holdout.hitRate ?? 0) - (a.holdout.hitRate ?? 0)).findIndex((m) => m.model === best.model) + 1
   : null;
 
 // ---------- 四、门槛：训练段选最优，封存段验 ----------
-const gateBy = (list, gate) => agg(list.filter((c) => (c.dir === 'up' || c.dir === 'down')
-  && Number.isFinite(c.pUp) && Math.abs(c.pUp - 0.5) >= gate - 1e-9));
+// 门槛只对"有概率输出"的方法有意义，术数/规则类没有 p_up，自然进不来
+const gateBy = (list, gate) => agg(list.filter((c) => isBet(c)
+  && Number.isFinite(c.pUp) && Math.abs(c.pUp - 0.5) >= gate));
 
 const gateRes = ['ens', 'logit'].filter((m) => models.some((x) => x.model === m)).map((m) => {
   const trAll = cells.filter((c) => c.model === m && seg(c) === 'train');
@@ -112,7 +117,9 @@ const payload = {
   splitTs, splitLabel: new Date(splitTs).toISOString().slice(0, 16).replace('T', ' '),
   fromLabel: new Date(order[0]).toISOString().slice(0, 16).replace('T', ' '),
   toLabel: new Date(order.at(-1)).toISOString().slice(0, 16).replace('T', ' '),
-  models, best: best ? { model: best.model, trainHit: best.train.hitRate, holdoutHit: best.holdout.hitRate, holdoutRank: hoRank, pool: eligible.length } : null,
+  models,
+  skipped: ['liuyao', 'bazi', 'ziwei', 'cezi'],   // 术数每步要排盘，封存检验里跳过；页面要说清楚，别让人以为漏了
+  best: best ? { model: best.model, trainHit: best.train.hitRate, holdoutHit: best.holdout.hitRate, holdoutRank: hoRank, pool: eligible.length } : null,
   gate: gateRes,
 };
 fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
@@ -124,7 +131,7 @@ console.log('\n方法            训练命中  封存命中  封存每笔');
 for (const m of models) {
   console.log(`${m.model.padEnd(10)} ${String(m.train.hitRate ?? '—').padStart(8)}% ${String(m.holdout.hitRate ?? '—').padStart(9)}% ${String(m.holdout.netPerBet ?? '—').padStart(9)}`);
 }
-if (best) console.log(`\n训练段最深得人心：${best.model}（训练 ${best.train.hitRate}%）→ 封存段 ${best.holdout.hitRate}%，在 ${models.length} 条里排第 ${hoRank}`);
+if (best) console.log(`\n训练段最深得人心：${best.model}（训练 ${best.train.hitRate}%、${eligible.length} 条够样本里选）→ 封存段 ${best.holdout.hitRate}%、排第 ${hoRank}`);
 for (const g of gateRes) {
   console.log(`门槛 ${g.model}：训练段选 ${Math.round(g.chosen * 100)}pt（净 ${g.trainNet}）→ 封存段净 ${g.holdoutNet}（不设门槛时 ${g.holdoutNetGate0}）`);
 }
