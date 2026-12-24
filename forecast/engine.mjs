@@ -142,7 +142,9 @@ export class Engine {
       return { ok: false, reason: `K 线不足（${rows.length}）` };
     }
     const weights = this.ensWeights(horizon);
-    const preds = predictAll(rows, { interval: horizon, weights, targetTs });
+    // 区间宽度按各模型自己的历史残差 80 分位来定（只看本期之前已结算的行，绝不看未来）
+    const residQ = this.residQuantiles(horizon, targetTs);
+    const preds = predictAll(rows, { interval: horizon, weights, targetTs, residQ });
     const made = preds.filter((p) => q.saveForecast(this.db, {
       horizon, targetTs, model: p.model, symbol: 'BTC',
       pctPred: p.pctPred, pUp: p.pUp, dirPred: p.dirPred,
@@ -152,6 +154,27 @@ export class Engine {
     q.logJob(this.db, 'predict', horizon, true,
       `target=${iso(targetTs)} ${rerun ? '补算' : '赛前'} 新增 ${made}/${preds.length}`);
     return { ok: true, made, rows: rows.length };
+  }
+
+  // 各模型历史 |预测−实际| 的 80 分位，作为 80% 区间的半宽。
+  // 门槛：该模型在本期之前至少 30 条已结算记录，否则返回空（模型自己退回 0.75×ATR）。
+  // 只数 sim=0 且真实结算过的行：模拟行是按同一套代码生成的，拿来当"自己的偏差"会循环论证。
+  residQuantiles(horizon, targetTs) {
+    const rows = this.db.prepare(`SELECT f.model, s.abs_err FROM scores s JOIN forecasts f ON f.id = s.forecast_id
+      WHERE f.horizon=? AND f.target_ts<? AND s.abs_err IS NOT NULL AND f.sim=0 AND s.suspicious=0
+      ORDER BY f.target_ts DESC LIMIT 4000`).all(horizon, targetTs);
+    const by = new Map();
+    for (const r of rows) {
+      if (!by.has(r.model)) by.set(r.model, []);
+      by.get(r.model).push(r.abs_err);
+    }
+    const out = {};
+    for (const [model, arr] of by) {
+      if (arr.length < 30) continue;
+      arr.sort((a, b) => a - b);
+      out[model] = arr[Math.min(arr.length - 1, Math.floor(0.8 * arr.length))];
+    }
+    return out;
   }
 
   // ens 的权重：近 60 条已结算 Brier 的"技能分"，再压到 [0.3, 1.7]。

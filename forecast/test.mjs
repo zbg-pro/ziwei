@@ -60,6 +60,15 @@ for (const p of out) {
 // 同输入同输出（币线不能随机抖动）
 ok(JSON.stringify(predictAll(rows, { interval: '1d' })) === JSON.stringify(predictAll(rows, { interval: '1d' })), '同输入同输出');
 {
+  // residQ：给了就用（宽度=2×q），极端值夹在 [0.2, 3]×ATR
+  const atrHalf = (() => { const o = predictAll(rows, { interval: '1h' }).find((p) => p.model === 'mom'); return (o.hi - o.lo) / 2; })();
+  const o1 = predictAll(rows, { interval: '1h', residQ: { mom: 1.1 } }).find((p) => p.model === 'mom');
+  ok(Math.abs((o1.hi - o1.lo) / 2 - 1.1) < 0.02, 'residQ 直接决定半宽', String((o1.hi - o1.lo) / 2));
+  const o2 = predictAll(rows, { interval: '1h', residQ: { mom: 999 } }).find((p) => p.model === 'mom');
+  // 默认输出半宽 = 0.75×ATR，所以上限 3×ATR = 4 × atrHalf
+  ok(Math.abs((o2.hi - o2.lo) / 2 - 4 * atrHalf) < 0.05, '残差离谱时半宽夹在 3×ATR', String((o2.hi - o2.lo) / 2));
+}
+{
   // 基线必须"永远表态"：抛硬币只赌方向、不报幅度；置零基线永远看平
   const outs = predictAll(rows, { interval: '1h' });
   const c = outs.find((o) => o.model === 'coin');
@@ -148,9 +157,35 @@ const target = c1h.at(-1).ts + 3600e3;             // 预测下一小时（窗�
 const r1 = await eng.predict('1h', target);
 ok(r1.ok && r1.made === MODELS.length, `预测落 ${MODELS.length} 条`, JSON.stringify(r1));
 ok((await eng.predict('1h', target)).made === 0, '同一目标重复预测不重复落库');
+// 区间宽度：没有历史残差时退回 0.75×ATR（halfFrom=atr）
+const mine0 = db.prepare('SELECT * FROM forecasts WHERE horizon=? AND target_ts=?').all('1h', target);
+ok(mine0.filter((f) => f.lo !== null).every((f) => JSON.parse(f.features).halfFrom === 'atr'), '无历史残差 → 区间退回 ATR 口径');
 const mine = db.prepare('SELECT * FROM forecasts WHERE horizon=? AND target_ts=?').all('1h', target);
 ok(mine.every((f) => f.rerun === 0), '窗口未开始 → 不标补跑');
 ok(mine.every((f) => f.hash && f.hash.length === 16), '每条都有冻结哈希');
+
+// 区间按"自己的历史残差 80 分位"定宽：造 40 条 abs_err=0.5 的历史，mom 的半宽应变成 0.5
+{
+  const histBase = target - 400 * 3600e3;
+  const insF = db.prepare(`INSERT INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim)
+    VALUES ('x','1h',?,'mom','BTC',0.3,0.55,'up',-0.2,0.8,'{}',?,0,0)`);
+  const insS = db.prepare(`INSERT INTO scores (forecast_id, actual_pct, dir_actual, hit_dir, abs_err, brier, suspicious) VALUES (?,0.1,'up',1,0.5,0.2,0)`);
+  for (let i = 0; i < 40; i++) {
+    const r = insF.run(histBase + i * 3600e3, `h${i}`);
+    insS.run(r.lastInsertRowid);
+  }
+  const t2 = c1h.at(-1).ts + 7200e3;
+  await eng.predict('1h', t2);
+  const row = db.prepare(`SELECT lo, hi, pct_pred, features FROM forecasts WHERE horizon='1h' AND target_ts=? AND model='mom'`).get(t2);
+  const f = JSON.parse(row.features);
+  ok(f.halfFrom === 'resid', '有 ≥30 条历史残差 → 区间改用残差分位', f.halfFrom);
+  ok(Math.abs((row.hi - row.lo) / 2 - 0.5) < 0.02, '半宽 = 历史 |残差| 的 80 分位（0.5）', String((row.hi - row.lo) / 2));
+  const other = db.prepare(`SELECT lo, hi, features FROM forecasts WHERE horizon='1h' AND target_ts=? AND model='logit'`).get(t2);
+  ok(JSON.parse(other.features).halfFrom === 'atr', '没有历史的模型仍用 ATR 口径', JSON.parse(other.features).halfFrom);
+  // 用完就清掉这 40 条假历史：否则后面结论测试会把它当成"最强模型"，把 380 门槛测成样本不足
+  db.exec(`DELETE FROM scores WHERE forecast_id IN (SELECT id FROM forecasts WHERE model='mom' AND hash LIKE 'h%');
+    DELETE FROM forecasts WHERE model='mom' AND hash LIKE 'h%';`);
+}
 
 // 补跑判定：目标窗口早就收盘了 → rerun=1
 const past = c1h.at(-1).ts - 48 * 3600e3;
@@ -407,5 +442,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 4 组 + 自相关 2 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 4 组 + 自相关 2 组 + 区间宽度 2 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);

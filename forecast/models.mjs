@@ -155,7 +155,10 @@ function seasonalBase(rows, i, interval) {
 
 // 主入口：rows 是已收线的 K 线（升序，末尾是最近一根），weights 为 ens 的三方权重
 // targetTs 给了才出术数组：起卦必须有目标时刻；回测/单测不传就只算统计组
-export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null, logitDrop = [] } = {}) {
+// residQ：各模型历史残差（|预测−实际|）的 80 分位，单位 %，由调用方按"只看本期之前"算好传进来。
+// 为什么不在模型里算：模型是纯函数，不该碰库；而区间宽度必须用"这个模型自己过去的偏差"，
+// 否则 ATR 一放大区间就虚宽，ATR 一缩小覆盖率就掉——之前固定的 0.75×ATR 实测覆盖只有 62~83%。
+export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null, logitDrop = [], residQ = null } = {}) {
   const atr = atrPct(rows) || 0.1;
   const i = rows.length - 1;
   const r1 = ret(rows, i, 1);
@@ -225,9 +228,10 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
 
   return MODELS.filter((m) => raw[m]).map((m) => {
     const v = raw[m];
-    // 区间宽度 0.75×ATR：实测 |涨跌|/ATR 的 80 分位是 0.73（268 个日线样本），
-    // 之前拍 1.3 让覆盖率虚高到 92%，等于把区间开成了废话
-    const half = 0.75 * atr;
+    // 区间宽度：优先用该模型自己历史残差的 80 分位（有 ≥30 条历史才用），
+    // 没历史就退回 0.75×ATR（旧口径）。两头都夹在 [0.2, 3]×ATR，防止个别极端残差把区间拉爆。
+    const q = residQ && Number.isFinite(residQ[m]) ? residQ[m] : null;
+    const half = q === null ? 0.75 * atr : clamp(q, 0.2 * atr, 3 * atr);
     // 方向必须按"展示出来的那个数"判：之前用未取整的 pct 判平/涨，却把取整后的 0.10 显示出来，
     // 于是会出现"预测 +0.10% 却标 flat"的自相矛盾。这里统一先取整再判方向。
     const hasPct = v.pct !== null && v.pct !== undefined;
@@ -242,11 +246,15 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
       dirPred: dir,
       lo: hasPct ? round(v.pct - half) : null,
       hi: hasPct ? round(v.pct + half) : null,
-      features: v.divine
-        ? { atr: round(atr), ...v.divine }
-        : v.seasonal
-          ? { atr: round(atr), ...v.seasonal, cold: v.cold || false }
-          : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false },
+      // halfFrom 落进 features：以后查"这个区间是按什么宽度给的"不用猜
+      features: {
+        ...(v.divine
+          ? { atr: round(atr), ...v.divine }
+          : v.seasonal
+            ? { atr: round(atr), ...v.seasonal, cold: v.cold || false }
+            : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false }),
+        ...(hasPct ? { half: round(half), halfFrom: q === null ? 'atr' : 'resid' } : {}),
+      },
     };
   });
 }
