@@ -190,6 +190,7 @@ public/forecast/
 | 2026-12-24 | D1 | `e08a10a` / tag `fc-d1-sancai` | 三才术数 v2：新增 `forecast/sancai.mjs`（天时=原六爻/八字/紫微/测字时间盘；地利=MA20 位置+5 根动量，ATR 归一；人和=期现溢价/多空比/资金费率 z 值，只用 `ts<targetTs` 快照）；三才权重 0.5/0.25/0.25，人和缺失时 0.6/0.4；`features.divine.sancai` 落三段明细与原始分量；新增单测 8 组；真实库 1h/1d 抽检明细正常，历史行未改写 |
 | 2026-12-24 | D2 | `0992e5e` / tag `fc-d2-eval` | 数据与评估升级：① `sources.mjs` 新增可达的 OKX 现货源（`1Dutc` 日线 UTC 对齐），默认作为第二校验源并写入 `scores.actual_okx` 与 `source_meta`；② 新增 `forecast/candle-backfill.mjs` + `tools/backfill-candles.mjs`（分页、幂等、空页跳过），实测回填 1h 365 天 8760 根、1d 730 天 730 根；③ 1h 保留期 90→400 天，内存载入 1h 2000 根/1d 500 根；④ 新增强基线 `persist`（跟上一根方向）进成绩单与 `baselines.mjs`（持续性/EWMA 波动率/区间基准），`features.ewmaVol` 落统计模型；⑤ 账本与净值图改「目标 K 线开盘进→收盘出」，额外扣往返滑点 0.05%，`scores.actual_open` 新字段记录（旧行回退 close-to-close 并标 `execFallbackN`/`execBasis`）；⑥ 校准接口补 Brier 分解（reliability/resolution/uncertainty/箱内方差与协方差，恒等式自检），页面文案同步成交口径；新增单测 22 组；真实库接口核对统计/校准字段正常，历史 `forecasts/scores` 未改写 |
 | 2026-12-24 | D3 | `e8925ca` / tag `fc-d3-lite` | 剥洋葱简洁版 `/forecast/lite`：新增 `public/forecast-lite.html` + `public/forecast-lite.js`，只复用现有 `/api/fc/verdict`、`/api/fc/stats`、`/api/fc/status`；L0 一句话结论（本期未收盘给当前押注分布 + 上一期结论小字）→ L1 三条依据（本期怎么押 / 核心组样本与净收益 / 数据跨度与上一期结算）→ L2 仅核心组+基线对照（术数与观察席折叠在 details）→ L3 推演过程（结论全文、全方法原始指标、本期逐条预测、口径与版本）+ 旧版 `/forecast` 入口；手机优先单列布局；`server.mjs` 新增路由；smoke 增 1 项共 12 项全过；Chrome headless DOM/移动端截图核对渲染正常；新增静态断言 7 组；旧页未改动 |
+| 2026-12-24 | 代码审查修复 | `0d53e95` / tag `fc-review-fix` | 独立审查 D2/D3 后修复：① OKX 回填改 `direction='desc'` 按 `after` 从新到旧回溯 + 页上限 100，补 250 根 mock 与 `truncated` 测试，实测 `1h 5 天 okx` 120 根无漏；② `persist` 统一按 K 线实体方向并让 `engine.stats` 直接调用 `persistDir`，补跳空样本测试；③ 旧行成交只认 `scores.actual_open`，缺失回退 `actual_pct`，不再隐式 JOIN 可变 `candles` 表，补 stats/series/gateSweep/verdict 四接口口径一致测试；④ 旧页成本档位/表头/摘要文案统一为「手续费 + 0.05% 滑点」，删掉"0.1% 零滑点/0.3% 含滑点"旧描述；⑤ `ewmaBand` 不支持 level 显式抛错、`ewmaVol` 补到所有统计特征、校准 ECE 改软标签口径、`verify.mjs` 同步 OKX/开盘、引擎回填后内存立即采纳更长历史；⑥ 简洁版静态断言补字段一致性，smoke 增「预测结论」共 13 项；回归/架构/smoke 全过 |
 | 下一步 | D4 | — | 术数预注册与对照：冻结三才权重与规则写入文档；页面/接口展示天时/地利/人和明细；与基线、时辰季节基线、随机 placebo 对照；未达 live 门槛前只展示实验记录、不事后调参 |
 
 ### B2 的 A/B 结论（为什么默认关闭）
@@ -248,15 +249,15 @@ public/forecast/
 
 **数据**
 - 第二现货源：OKX `BTC-USDT`（本机实测 Coinbase/Kraken/OKX/Bybit 可达，gate/bitfinex 不可达）；`refresh()` 默认抓 OKX 最近 30 根做价差校验，`FC_VERIFY=1` 才附带 gate/bitfinex；失败熔断 30 分钟。日线用 `bar=1Dutc` 保证 UTC 零点对齐。
-- 回填：`node tools/backfill-candles.mjs [1h|1d] [天数=365] [exchange=binance]`，按页区间请求 + `upsertCandles` 主键幂等；实测 1h 365 天 8760 根、1d 730 天 730 根。
-- 保留：1h 清理阈值 90 天 → `CANDLE_RETENTION_DAYS=400` 天；引擎内存从库载入 1h 最多 2000 根、1d 500 根（不增加网络请求）。
+- 回填：`node tools/backfill-candles.mjs [1h|1d] [天数=365] [exchange=binance]`，按页区间请求 + `upsertCandles` 主键幂等；binance 用 `asc`（startTime/endTime 正向分页），OKX 用 `desc`（`after` 向更早回溯、单页上限 100）；实测 binance 1h 365 天 8760 根、1d 730 天 730 根，OKX 1h 5 天 120 根无漏。
+- 保留：1h 清理阈值 90 天 → `CANDLE_RETENTION_DAYS=400` 天；引擎内存从库载入 1h 最多 2000 根、1d 500 根（不增加网络请求；回填后若库里历史更长立即采纳）。
 
 **强基线**
-- `persist`：上一根 K 线涨→押涨、跌→押跌，作为 baseline 行与 `alwaysUp/alwaysDown` 同批同口径计算，不落预测表、不计入 12 条正式方法。
-- `baselines.mjs`：`persistDir` / `ewmaVolPct(lambda=0.94,warmup=20)` / `ewmaBand(80% z=1.2816)`；统计模型 `features.ewmaVol` 落 EWMA 波动率。
+- `persist`：上一根 K 线实体涨（close ≥ open）→ 押涨、实体跌 → 押跌；引擎 `stats` 直接调用 `persistDir`；作为 baseline 行与 `alwaysUp/alwaysDown` 同批同口径计算，不落预测表、不计入 12 条正式方法。
+- `baselines.mjs`：`persistDir` / `ewmaVolPct(lambda=0.94,warmup=20)` / `ewmaBand(80% z=1.2816；仅支持 0.8/0.9/0.95，其它显式抛错)`；统计模型 `features.ewmaVol` 落 EWMA 波动率。
 
 **成交账本口径**
-- 每笔毛收益优先用目标 K 线「开盘价进 → 收盘价出」：`dirSign × (close/open − 1) × 100%`；缺开盘价的旧行回退 `actual_pct`（close-to-close）并在 stats 标 `execN / execFallbackN / execBasis`。
+- 每笔毛收益：新结算行用目标 K 线「开盘价进 → 收盘价出」：`dirSign × (close/open − 1) × 100%`，只读取 `scores.actual_open/actual_close`；缺 `actual_open` 的旧行回退 `actual_pct`（close-to-close），**不从可变的 `candles` 表补算**（避免历史统计随 K 线清理/重写变化），并在 stats 标 `execN / execFallbackN / execBasis`。
 - 额外扣往返滑点 `SLIPPAGE_PCT=0.05%`；三档手续费 0.1/0.2/0.3% 均叠加滑点；`scores.actual_open` 为新字段，历史行不改写。
 - 净值曲线（series）与门槛检验（gateSweep）、结论（verdict）统一同一口径。
 
@@ -286,4 +287,4 @@ public/forecast/
 - L1 三条依据：本期怎么押 / 核心组最近可判与扣成本净收益 / 数据跨度与上一期结算来源。
 - L2 横向对照：只显示核心组（动量、均值回归、统计组合）+ 基线（置零、抛硬币、全押涨跌、持续性、市场线等）；术数与观察席放进 `<details>` 折叠，不抢结论。
 - L3 推演过程：结论全文（本期+上一期）、各方法原始指标、本期逐条预测（赛前/补算）、周期/窗口/口径/版本；保留旧版 `/forecast` 入口。
-- 验证：`node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 12 项通过；Chrome headless 输出 DOM 与 390px 移动端截图核对渲染正常；提交 `e8925ca` / tag `fc-d3-lite`。
+- 验证：`node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 13 项通过（含「预测结论」）；Chrome headless 输出 DOM 与 390px 移动端截图核对渲染正常；提交 `e8925ca` / tag `fc-d3-lite`；审查修复见 `0d53e95` / tag `fc-review-fix`（补字段一致性断言、静态扫描覆盖 `forecast-lite.*`）。
