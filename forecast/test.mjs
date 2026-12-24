@@ -278,7 +278,20 @@ ok(/详情：http:\/\//.test(dig), '推送带详情链接');
 ok(!/logit|ens\b|mom5|meanrev|baseZhi/.test(dig), '推送里不出现模型英文名');
 ok(dig.split('\n').length <= 12, '一屏能读完（≤12 行）', String(dig.split('\n').length));
 
-// ⑩ 显著性：p 值方向对、BH 校正只会让门槛更严
+// ⑩ 当日波动（异动快报的原料）：当天没有 00:00 那根就返回 null，有就算得对
+// 挑一天没有其它数据的日子，免得被上面的假 K 线干扰
+const mvDay = Math.floor(Date.now() / 86400e3) * 86400e3 - 30 * 86400e3;
+ok(eng.dayMove(mvDay) === null, '那天一根 K 线都没有 → 返回 null，不推异动');
+upsertCandles(db, 'binance', 'BTCUSDT', '1h', [
+  { ts: mvDay, open: 100, high: 106, low: 99, close: 104, volume: 1 },
+  { ts: mvDay + 3600e3, open: 104, high: 111, low: 103, close: 110, volume: 1 },
+]);
+const mv = eng.dayMove(mvDay);
+ok(mv && Math.abs(mv.pct - 10) < 1e-9, 'dayMove 用当天开盘与当天最新收盘算涨跌', mv && String(mv.pct));
+upsertCandles(db, 'binance', 'BTCUSDT', '1h', [{ ts: mvDay + 86400e3, open: 500, high: 501, low: 499, close: 500, volume: 1 }]);
+ok(Math.abs(eng.dayMove(mvDay).pct - 10) < 1e-9, '第二天的 K 线不算进前一天');
+
+// ⑪ 显著性：p 值方向对、BH 校正只会让门槛更严
 ok(Math.abs(pAboveHalf(50, 100) - 0.5) < 1e-9, '50/100 命中 → p=0.5');
 ok(pAboveHalf(60, 100) < 0.03 && pAboveHalf(60, 100) > 0.01, '60/100 命中 → p≈0.023', String(pAboveHalf(60, 100)));
 ok(pAboveHalf(75, 100) < pAboveHalf(60, 100), '命中率越高 p 越小');
@@ -286,7 +299,7 @@ const qs = bhQ([{ model: 'a', p: 0.001 }, { model: 'b', p: 0.02 }, { model: 'c',
 ok(qs.get('a') >= 0.001 && qs.get('c') >= 0.6, 'BH：最小 p 被放大 m/1 倍，最大 p 基本不动', JSON.stringify([...qs]));
 ok(qs.get('a') <= qs.get('b') && qs.get('b') <= qs.get('c'), 'BH 的 q 值随 p 单调');
 
-// ⑪ 封存检验产物自洽（存在才验，没跑过不算失败）
+// ⑫ 封存检验产物自洽（存在才验，没跑过不算失败）
 const hoFile = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'holdout-1h.json');
 if (fs.existsSync(hoFile)) {
   const ho = JSON.parse(fs.readFileSync(hoFile, 'utf8'));
@@ -300,5 +313,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);

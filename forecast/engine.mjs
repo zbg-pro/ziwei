@@ -313,7 +313,7 @@ export class Engine {
       if (t + DAY <= now) await this.settle('1d', t);
     }
 
-    // 备份：每日 UTC 03:00 之后一次；推送：01:05 之后一次
+    // 备份：每日 UTC 03:00 之后一次；每日信：00:20 之后一次（日线 00:15 预测完）
     const today = iso(now).slice(0, 10);
     if (now >= day + 3 * HOUR) {
       const has = q.listBackups(this.db, this.backupsDir).some((b) => b.kind === 'auto' && iso(b.created_at).slice(0, 10) === today);
@@ -335,6 +335,28 @@ export class Engine {
         q.setSetting(this.db, 'alertStaleAt', String(now));
         await this.sendFeishu(`⚠️ BTC 行情停止更新\n最新 1h K 线：${iso(last).slice(0, 16).replace('T', ' ')}（UTC），已 ${fmtH(staleH)} 未更新\n进程活着但抓不到数据，多半是网络/交易所接口问题，可打开 /forecast 第 ⑥ 区看任务日志`, 'alert')
           .catch(() => {});
+      }
+    }
+
+    // 单日异动快报：当天涨跌超过门槛（默认 5%）推一条，一天最多一条。
+    // 为什么值得单独推：这种日子里 12 位考生很容易集体错或集体对，是"预测到底有没有用"最直观的一天。
+    // 为什么不每天推：日常波动没有信息量，推多了重要告警会被淹掉。
+    {
+      const mvKey = `moveAlert:${today}`;
+      const thr = Number(q.getSetting(this.db, 'moveAlertPct', '5')) || 5;
+      const mv = q.getSetting(this.db, mvKey, '') ? null : this.dayMove(day);
+      if (mv && Math.abs(mv.pct) >= thr) {
+        const tod = this.db.prepare(`SELECT dir_pred FROM forecasts WHERE horizon='1d' AND target_ts=? AND sim=0 AND rerun=0`).all(day);
+        const up = tod.filter((r) => r.dir_pred === 'up').length;
+        const down = tod.filter((r) => r.dir_pred === 'down').length;
+        const text = [
+          `⚡ BTC 今天波动大：${mv.pct > 0 ? '+' : ''}${mv.pct.toFixed(2)}%`,
+          `今天开 ${Math.round(mv.open)} → 现在 ${Math.round(mv.close)} 美元（UTC ${iso(mv.ts).slice(11, 16)}）`,
+          up || down ? `日线考生押的是：看涨 ${up} / 看跌 ${down}——这种日子最容易一起对、也最容易一起错` : '',
+          `详情：http://localhost:${process.env.PORT || 8787}/forecast`,
+        ].filter(Boolean).join('\n');
+        q.setSetting(this.db, mvKey, new Date().toISOString());
+        await this.sendFeishu(text, 'move').catch(() => {});
       }
     }
 
@@ -430,6 +452,15 @@ export class Engine {
       q.setSetting(this.db, 'pushState', JSON.stringify({ day: today, attempts: 0, lastAt: 0 }));
     }
     return { ok: res.ok, status: res.status };
+  }
+
+  // 当日涨跌：用 1h K 线拼出来（当天 00:00 的开盘 + 最新一根的收盘）。
+  // 之所以不用 1d K 线：当天的日线还没收线，交易所里那根还是半成品。
+  dayMove(day) {
+    const open = this.db.prepare(`SELECT open FROM candles WHERE exchange='binance' AND interval='1h' AND ts=?`).get(day)?.open;
+    const last = this.db.prepare(`SELECT ts, close FROM candles WHERE exchange='binance' AND interval='1h' AND ts>=? AND ts<? ORDER BY ts DESC LIMIT 1`).get(day, day + 86400e3);
+    if (!Number.isFinite(open) || !Number.isFinite(last?.close) || open <= 0) return null;
+    return { open, close: last.close, ts: last.ts, pct: (last.close / open - 1) * 100 };
   }
 
   // 每日推送：写给"懒得看页面的人"看，一屏内讲完三件事——

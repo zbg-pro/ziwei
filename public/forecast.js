@@ -1084,7 +1084,7 @@ async function renderPulse() {
       + `<p class="hint mutedsm" style="margin:6px 0 0">一行是一个时段：建仓机会来自"这个时段往哪走"，时段收线后才能对答案。小时线 11:00 那行＝11:00–12:00 这一小时，12:00 收线、12:05 结算，所以 11:20 看到"待结算"是正常的。</p>`
     : '<div class="muted">最近没有预测记录。</div>';
 
-  const nameCn = { fetch: '抓行情', predict: '预测', settle: '结算', backup: '备份', push: '推送', tick: '心跳', alert: '掉线告警' };
+  const nameCn = { fetch: '抓行情', predict: '预测', settle: '结算', backup: '备份', push: '每日信', verdict: '结论推送', move: '异动快报', tick: '心跳', alert: '掉线告警' };
   const jobs = (d.jobs || []).slice(0, 30).map((j) => [
     `<span class="mutedsm">${String(j.started_at).slice(5, 16).replace('T', ' ')}</span>`,
     nameCn[j.name] || j.name,
