@@ -24,6 +24,22 @@ export const NAMES = {
   alwaysUp: '全押上涨', alwaysDown: '全押下跌',
 };
 const DIVINE = new Set(['liuyao', 'bazi', 'ziwei', 'cezi']);
+
+// 队伍分层。为什么要分：
+//   动量、5日动量、均值回归、逻辑回归、统计组合 都是同一批 K 线算出来的，彼此高度相关。
+//   把它们并排成"12 位考生"，读者会误以为"多数派更可信"，其实只是同一个观点投了多票。
+// core  = 核心组，评强弱只在这一组里选（彼此尽量不重复：趋势 / 反转 / 概率模型）
+// watch = 观察席，同族重复，只记录不参评
+// divine= 术数实验组，单独看，不抢结论
+// baseline = 零信息对照
+export const TIER = {
+  naive0: 'baseline', coin: 'baseline', alwaysUp: 'baseline', alwaysDown: 'baseline',
+  mom: 'core', meanrev: 'core', ens: 'core',
+  mom5: 'watch', logit: 'watch', baseZhi: 'watch',
+  liuyao: 'divine', bazi: 'divine', ziwei: 'divine', cezi: 'divine',
+};
+export const tierOf = (m) => TIER[m] || 'watch';
+export const CORE = Object.keys(TIER).filter((m) => TIER[m] === 'core');
 const CAT = (m) => (DIVINE.has(m) ? '术数' : '统计');
 const nameOf = (m) => NAMES[m] || m;
 
@@ -219,12 +235,14 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
         ({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum })),
   };
 
-  const cands = w.models.filter((m) => m.dirN >= MIN_DIR_N && m.model !== 'naive0');
+  // 只从核心组里选最强：观察席与术数是别的组，硬塞进来会让结论被重复投的票带偏
+  const cands = w.models.filter((m) => m.dirN >= MIN_DIR_N && tierOf(m.model) === 'core');
   if (!cands.length) {
     lines.push(`强弱不下结论：窗口 ${w.windowDays} 天里，没有任何方法攒到 ${MIN_DIR_N} 个可判样本（最多 ${Math.max(0, ...w.models.map((m) => m.dirN))} 条）。`);
     return out('insufficient', '样本太少，不下强弱结论');
   }
   const best = [...cands].sort((a, b) => (b.ciLow ?? 0) - (a.ciLow ?? 0))[0];
+  lines.push(`评强弱只在核心组（${CORE.map(nameOf).join('、')}）里选：5日动量和逻辑回归跟动量/组合是同一批价的重算，四条术数另算一组，混在一起等于同一个观点投多票。`);
   const baseHit = dirActual === 'up' ? w.base.alwaysUp : w.base.alwaysDown;
   const spanOk = w.spanDays >= spanNeed;
   const nOk = best.dirN >= nNeed;

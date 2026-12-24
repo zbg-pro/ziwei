@@ -537,6 +537,11 @@ export class Engine {
         WHERE f.horizon='1d' AND f.sim=0 AND f.rerun=0 AND s.hit_dir IS NOT NULL`).get().n;
       L.push(`结论：日线才攒到 ${slots} 个已结算的"天"，要攒到 ${vd.N_ENOUGH} 个（一天算一个，得一年多）才敢下判断，现在只能算练手`);
     }
+    // 数据完整度：一句话回答"昨晚到底有没有在跑"，不用去翻页面
+    // 只数"已经收线"的小时：当前这一小时还没走完，缺它不算缺口
+    const hourEnd = Math.floor(now / HOUR) * HOUR;
+    const bars = this.db.prepare(`SELECT COUNT(*) n FROM candles WHERE exchange='binance' AND interval='1h' AND ts>=? AND ts<?`).get(hourEnd - 24 * HOUR, hourEnd).n;
+    L.push(bars >= 24 ? `数据：过去 24 小时抓到 ${bars}/24 根小时线，完整` : `数据：过去 24 小时只抓到 ${bars}/24 根小时线，有缺口（电脑睡眠/断网过），缺口的账已自动补算`);
     L.push(`详情：http://localhost:${process.env.PORT || 8787}/forecast`);
     return L.join('\n');
   }
@@ -685,6 +690,7 @@ export class Engine {
         netSum,
         netWinRate: rets.length ? round((netWin / rets.length) * 100, 1) : null,
         baseline: false,
+        tier: vd.tierOf(model),
       };
     });
 
@@ -716,7 +722,7 @@ export class Engine {
         mae: null, brier: null, logLoss: null, coverage: null, hitRateStrict: bn ? round((hit / bn) * 100, 1) : null,
         sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
         bets: bn, netPerBet: null, netSum: null, netWinRate: null,
-        baseline: true,
+        baseline: true, tier: 'baseline',
       });
     }
     // 版本分布：成绩好坏必须先分清"模型变强"还是"换了口径"，否则会把版本差异读成效果

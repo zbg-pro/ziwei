@@ -66,6 +66,8 @@
   /* 列多的表在窄屏横向滚：滚动条放在外层容器上（给 table 加 display:block 会让 thead/tbody 各自算列宽，表头就和数据错开了） */
   .tw { overflow-x: auto; }
   table.fc { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.fc tr.grp td { background: #f1f1ec; color: #3b3b34; font-weight: 600; font-size: 12px;
+    text-align: left !important; padding: 6px 8px; letter-spacing: .2px; }
   table.fc th, table.fc td { padding: 7px 7px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
   table.fc th:first-child, table.fc td:first-child { text-align: left; }
   table.fc th:nth-child(2), table.fc td:nth-child(2) { text-align: left; }

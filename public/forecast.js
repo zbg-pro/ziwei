@@ -99,7 +99,9 @@ const msg = (t) => { $('fcMsg').textContent = t; };
 // ---------- 表格骨架 ----------
 function table(rows, head) {
   return `<div class="tw"><table class="fc"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>`
-    + rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')
+    + rows.map((r) => (typeof r === 'string'
+      ? `<tr class="grp"><td colspan="${head.length}">${r}</td></tr>`
+      : `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)).join('')
     + '</tbody></table></div>';
 }
 
@@ -743,7 +745,7 @@ async function renderRank() {
   if (!list.length) { $('rankTable').innerHTML = '<div class="muted">该窗口/口径下没有已结算数据。切到「赛前＋事后补算」能看到更多历史。</div>'; return; }
   state.rankTop = list.filter((m) => !m.baseline).slice(0, 5).map((m) => m.model);
   const flag = { '样本不足': '<span class="badge warn">样本不足</span>', '偏少': '<span class="badge">样本偏少</span>', '正常': '' };
-  const rows = list.map((m, i) => {
+  const rowOf = (m, i) => {
     const meta = M[m.model] || { name: m.model, color: '#888', cat: 'stat' };
     const hr = m.hitRate;
     const barW = hr === null ? 0 : Math.max(2, Math.min(100, hr));
@@ -769,7 +771,21 @@ async function renderRank() {
           : `<span class="muted">${fmt(m.qValue, 3)}</span>`,
       flag[m.sample] || '',
     ];
-  });
+  };
+  // 分组显示：核心组才评强弱，观察席和术数只摆出来看，不和核心混排
+  const GROUPS = [
+    ['core', '核心策略 —— 评强弱只看这三条（趋势 / 反转 / 概率模型彼此不重复）'],
+    ['watch', '观察席 —— 同族重复的算法（跟核心用同一批价重算），只记录、不参评'],
+    ['divine', '术数实验组 —— 另一个体系，单独看，不抢结论'],
+    ['baseline', '零信息对照 —— 任何方法赢不过它们，就说明没本事'],
+  ];
+  const rows = [];
+  for (const [tier, title] of GROUPS) {
+    const g = list.filter((m) => (m.tier || 'watch') === tier);
+    if (!g.length) continue;
+    rows.push(`${title}`);
+    g.forEach((m, i) => rows.push(rowOf(m, i)));
+  }
   $('rankTable').innerHTML = table(rows, ['#', '方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q 值'), tp('sampleTag', '样本')]);
 
   // 样本量提示：让"命中率 57% 但只测了 40 次"这件事在页面上自己说出来
