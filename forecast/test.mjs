@@ -958,12 +958,19 @@ if (fs.existsSync(hoFile)) {
   const srv = fs.readFileSync(path.join(root, 'server.mjs'), 'utf8');
   const oldHtml = fs.readFileSync(path.join(root, 'public', 'forecast.html'), 'utf8');
   ok(/id="l0"/.test(liteHtml) && /id="l1"/.test(liteHtml) && /id="l2"/.test(liteHtml) && /id="l3"/.test(liteHtml), '简洁版四层结构 L0/L1/L2/L3 齐全');
-  ok(/href="\/forecast"/.test(liteHtml) && /旧版详情/.test(liteHtml), '简洁版保留旧版详情入口');
+  ok(/href="\/forecast(\?h=|\")/.test(liteHtml) && /旧版详情/.test(liteHtml), '简洁版保留旧版详情入口');
   ok(/forecast-lite\.js/.test(liteHtml) && /\/api\/fc\/verdict/.test(liteJs) && /\/api\/fc\/stats/.test(liteJs) && /\/api\/fc\/status/.test(liteJs), '简洁版只复用现有 /api/fc/* 接口');
   ok(/tier === 'divine'|tier !== 'core'/.test(liteJs) && /<details/.test(liteHtml), 'L2 术数实验组折叠展示');
   ok(liteJs.includes("scope=live"), '简洁版横向对照只取 live 赛前口径');
   ok(/url\.pathname === '\/forecast\/lite'/.test(srv) && /forecast-lite\.html/.test(srv), 'server 新增 /forecast/lite 路由');
   ok(/id="s1"/.test(oldHtml) && /成绩单/.test(oldHtml), '旧 /forecast 页面保持存在、未被替换');
+  const oldJs = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8');
+  ok(/href="\/forecast\/lite\?h=1d"/.test(oldHtml) && /class="lite-link"/.test(oldHtml), '旧页面挂出简洁版入口链接');
+  ok(/syncCrossLinks/.test(oldJs) && /forecast\/lite\?h=\$\{h\}/.test(oldJs) && /URLSearchParams\(location\.search\)\.get\('h'\) === '1h'/.test(oldJs),
+    '旧页面链接与周期双向同步（?h=1h 进小时面板）');
+  ok(/class="old to-old" href="\/forecast\?h=1d"/.test(liteHtml) && /a\.to-old/.test(liteJs) && /forecast\?h=\$\{horizon\}/.test(liteJs)
+    && /new URLSearchParams\(location\.search\)\.get\('h'\)/.test(liteJs),
+    '简洁版链接回旧页面并同步当前周期');
   ok(['cur.state', 'last.title', 'stats.dataSpanDays', 'stats.vers', 'm.tier', 'm.dirN', 'm.hitRate', 'm.netPerBet', 'dir_pred', 'p_up', 'pct_pred']
     .every((k) => liteJs.includes(k)), '简洁版取值字段与后端接口一致（含 tier/exec 口径/逐条预测字段）');
   ok(liteJs.includes('/api/fc/divine') && /id="l3divine"/.test(liteHtml) && liteJs.includes('sc.tian') && liteJs.includes('sc.di') && liteJs.includes('a.placebo'),
@@ -971,5 +978,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 8 组 + 术数预注册对照 10 组 + 四层架构 11 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组断言）');
 process.exit(bad ? 1 : 0);

@@ -63,7 +63,7 @@
         <button type="button" data-h="1d" aria-pressed="true">日线</button>
         <button type="button" data-h="1h" aria-pressed="false">小时线</button>
       </div>
-      <a class="old" href="/forecast">旧版详情 ↗</a>
+      <a class="old to-old" href="/forecast?h=1d" title="打开旧版完整看板（与当前周期同步）">旧版详情 ↗</a>
     </div>
   </header>
 
@@ -106,7 +106,7 @@
     </details>
   </section>
 
-  <footer>图表、历史曲线、运维与完整口径在 <a href="/forecast">旧版详情页</a>。本页只做同一套数据的轻量阅读入口。</footer>
+  <footer>图表、历史曲线、运维与完整口径在 <a class="to-old" href="/forecast?h=1d">旧版详情页</a>。本页只做同一套数据的轻量阅读入口。</footer>
 </div>
 <script type="module" src="/forecast-lite.js"></script>
 </body>

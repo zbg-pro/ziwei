@@ -1155,11 +1155,24 @@ if (tzBtn) {
   });
 }
 
+function syncCrossLinks() {
+  const h = state.horizon === '1h' ? '1h' : '1d';
+  document.querySelectorAll('a.lite-link').forEach((a) => { a.href = `/forecast/lite?h=${h}`; });
+  try {
+    const u = new URL(location.href);
+    if (u.searchParams.get('h') !== h) {
+      u.searchParams.set('h', h);
+      history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`);
+    }
+  } catch {}
+}
+
 [...document.querySelectorAll('.period-tabs [data-h]')].forEach((b) => b.addEventListener('click', async () => {
   state.horizon = b.dataset.h;
   state.window = state.horizon === '1h' ? 30 : 90;
   [...document.querySelectorAll('.period-tabs [data-h]')].forEach((x) => x.classList.toggle('on', x === b));
   buildWindowOptions();
+  syncCrossLinks();
   await reloadPeriod();
 }));
 
@@ -1212,11 +1225,12 @@ $('fcPush').addEventListener('click', async () => {
   catch (e) { $('fcHookMsg').textContent = `失败：${e.message}`; }
 });
 
-// #h=1h 直接进小时面板
-if (/h=1h/.test(location.hash)) {
+// 与简洁版互通：?h=1h 或 #h=1h 直接进小时面板；无参数默认日线，并把简洁版链接同步成当前周期
+if (new URLSearchParams(location.search).get('h') === '1h' || /h=1h/.test(location.hash)) {
   state.horizon = '1h'; state.window = 30;
   [...document.querySelectorAll('.period-tabs [data-h]')].forEach((x) => x.classList.toggle('on', x.dataset.h === '1h'));
 }
+syncCrossLinks();
 
 // 本期结论：日期 / 整点查询
 (function verdictOps() {

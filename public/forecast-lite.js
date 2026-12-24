@@ -18,6 +18,11 @@ const stamp = (ts, horizon) => {
 };
 
 const state = { horizon: '1d', timer: null };
+// 与旧版互通：?h=1h / #h=1h 进小时线；默认日线；链接与旧版双向同步周期
+{
+  const qh = new URLSearchParams(location.search).get('h');
+  if (qh === '1h' || /h=1h/.test(location.hash)) state.horizon = '1h';
+}
 
 async function api(path) {
   const res = await fetch(path, { signal: AbortSignal.timeout(15000) });
@@ -196,6 +201,14 @@ function renderL3(verdict, stats, status, divine) {
 async function load(horizon) {
   state.horizon = horizon;
   document.querySelectorAll('#hzSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.h === horizon)));
+  document.querySelectorAll('a.to-old').forEach((a) => { a.href = `/forecast?h=${horizon}`; });
+  try {
+    const u = new URL(location.href);
+    if (u.searchParams.get('h') !== horizon) {
+      u.searchParams.set('h', horizon);
+      history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`);
+    }
+  } catch {}
   const windowDays = horizon === '1d' ? 365 : 90;
   try {
     const [verdict, stats, status, divine] = await Promise.all([
