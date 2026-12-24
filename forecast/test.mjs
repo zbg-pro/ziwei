@@ -176,6 +176,72 @@ const p2 = await eng.pushDaily();            // 第二次：30 分钟退避，�
 ok(p1.ok === false, '首次推送失败如实返回（不抛异常）', String(p1.reason));
 ok(/退避|6 次/.test(String(p2.reason)), '失败后进入退避', String(p2.reason));
 
+// ========== 四、结论（verdict）==========
+console.log('▍结论');
+const vd = await import('./verdict.mjs');
+
+// ① 没有任何预测 → 数据缺失，且必须说清缺什么
+const vNo = vd.buildVerdict(db, '1h', anchor + 100 * 3600e3);
+ok(vNo.state === 'missing', '无预测 → state=missing', vNo.state);
+ok(vNo.lines.some((l) => /没有任何预测记录/.test(l)), '缺数据要说明原因');
+
+// ② 未收盘 → pending，且不落库（否则历史里会被"进行中"污染）
+const fut = anchor + 2 * 3600e3;
+await eng.predict('1h', fut);
+const vPending = vd.buildAndSave(db, '1h', fut);
+ok(vPending.state === 'pending', '未收盘 → pending', vPending.state);
+ok(vd.getVerdict(db, '1h', fut) === null, 'pending 不写入结论表');
+
+// ③ 只有补算记录 → 不出结论（补算不算成绩）
+const vRerun = vd.buildVerdict(db, '1h', past);
+ok(vRerun.state === 'missing' && /补算/.test(vRerun.lines.join('')), '只有补算 → missing 并说明', vRerun.state);
+
+// ④ 已收盘但没成绩（缺 K 线）→ 说明缺行情，不编输赢
+// 直接造一条"赛前预测"落在很久以前、但永远结算不到（那段行情已不在库里）
+const lostTarget = anchor - 500 * 3600e3;
+db.prepare(`INSERT OR IGNORE INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim,code_ver)
+  VALUES ('x','1h',?,'mom','BTC',1,0.6,'up',0,2,'{}','lost',0,0,'test')`).run(lostTarget);
+const vNoScore = vd.buildVerdict(db, '1h', lostTarget);
+ok(vNoScore.state === 'missing' && /K 线/.test(vNoScore.lines.join('')), '缺 K 线 → missing 并说明', vNoScore.state);
+
+// ⑤ 有成绩：当期对错属于"事实"，必须写出来；窗口不够则不给强弱结论
+const vTar = vd.buildVerdict(db, '1h', target);
+ok(vTar.state === 'insufficient', '样本不足 → insufficient', vTar.state);
+ok(/实际上涨/.test(vTar.lines[0]) && /猜对/.test(vTar.lines.join('')), '当期对错要如实写');
+ok(/不下结论/.test(vTar.lines.join('')), '样本不足必须明确写"不下结论"');
+ok(vTar.evidence.slot && vTar.evidence.slot.right + vTar.evidence.slot.wrong === vTar.evidence.slot.said, '证据里对错数自洽');
+
+// ⑥ 数据可疑（三源价差过大）→ 不算数
+const lostId = db.prepare(`SELECT id FROM forecasts WHERE target_ts=? AND model='mom'`).get(lostTarget).id;
+db.prepare(`INSERT OR REPLACE INTO scores (forecast_id, actual_pct, dir_actual, hit_dir, suspicious, spread_pct, brier, scored_at)
+  VALUES (?, 1, 'up', 1, 1, 0.9, 0.16, 'x')`).run(lostId);
+const vSus = vd.buildVerdict(db, '1h', lostTarget);
+ok(vSus.state === 'unreliable', '价差过大 → unreliable', vSus.state);
+
+// ⑦ 达标才给结论：造 400 条、跨 33 天、命中 60%、扣成本为正
+const seedTarget = anchor - 33 * 86400e3;
+const insF = db.prepare(`INSERT OR IGNORE INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim,code_ver)
+  VALUES ('x','1h',?,'meanrev','BTC',1,0.6,'up',0,2,'{}',?,0,0,'test')`);
+const insS = db.prepare(`INSERT OR IGNORE INTO scores (forecast_id, actual_pct, dir_actual, hit_dir, suspicious, brier, scored_at)
+  VALUES (?, ?, 'up', ?, 0, 0.16, 'x')`);
+for (let i = 0; i < 400; i++) {
+  const ts = seedTarget + i * 2 * 3600e3;          // 每 2 小时一条 → 400 条跨 33 天
+  const hit = i % 5 < 3 ? 1 : 0;                    // 60% 命中
+  insF.run(ts, `seed${i}`);
+  const id = db.prepare(`SELECT id FROM forecasts WHERE target_ts=? AND model='meanrev'`).get(ts).id;
+  insS.run(id, hit ? 1.5 : -0.5, hit);
+}
+const vOk = vd.buildVerdict(db, '1h', seedTarget + 399 * 2 * 3600e3);
+ok(vOk.state === 'ok', 'n≥380 且跨≥30 天 且 CI>50% → ok', vOk.state);
+ok(/均值回归/.test(vOk.title), '结论点出最强的方法', vOk.title);
+ok(vOk.evidence.window.spanDays >= 30, '跨天数进证据', String(vOk.evidence.window.spanDays));
+
+// ⑧ 存表读表：历史结论不因重算而变
+vd.saveVerdict(db, vOk);
+const back = vd.getVerdict(db, '1h', vOk.targetTs);
+ok(back && back.title === vOk.title && back.lines.length === vOk.lines.length, '结论可存取');
+ok(vd.listVerdicts(db, '1h', { limit: 10 }).length >= 1, '历史可列');
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 结论 18 组断言）');
 process.exit(bad ? 1 : 0);

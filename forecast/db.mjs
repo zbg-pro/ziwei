@@ -39,6 +39,13 @@ CREATE TABLE IF NOT EXISTS jobs (
   started_at TEXT, finished_at TEXT, ok INTEGER, note TEXT
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+-- 结论表：每个时段结算完存一条，供页面回看（历史结论不因后续重算而变）
+CREATE TABLE IF NOT EXISTS verdicts (
+  horizon TEXT NOT NULL, target_ts INTEGER NOT NULL,
+  state TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL,
+  evidence TEXT NOT NULL DEFAULT '{}', code_ver TEXT DEFAULT '', generated_at TEXT NOT NULL,
+  PRIMARY KEY (horizon, target_ts)
+);
 CREATE INDEX IF NOT EXISTS idx_candles ON candles(interval, ts);
 CREATE INDEX IF NOT EXISTS idx_forecasts ON forecasts(horizon, target_ts);
 `;

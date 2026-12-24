@@ -169,6 +169,29 @@
   table.gloss td.k { font-weight: 600; width: 150px; white-space: nowrap; }
   table.gloss td.w { color: var(--sub); }
 
+  /* 本期结论卡 */
+  .vd { border-left: 3px solid var(--accent); }
+  .vd-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 10px; }
+  .vd-head b { font-size: 17px; }
+  .vd-badge { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--sub); background: #faf7f1; white-space: nowrap; }
+  .vd-badge.ok { color: #1f5c23; border-color: #b9d7ba; background: #eef6ee; }
+  .vd-badge.warn { color: #8a5a12; border-color: #e6cfa6; background: #fdf6e9; }
+  .vd-badge.bad { color: #8e2420; border-color: #e3bcb9; background: #fbefee; }
+  .vd-time { margin-left: auto; font-size: 12px; color: var(--sub); }
+  .vd-lines { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.85; }
+  .vd-lines li { margin: 2px 0; }
+  .vd-lines li.lead { font-weight: 600; }
+  .vd-ops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; }
+  .vd-ops input, .vd-ops select, .vd-ops button { font: inherit; font-size: 13px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .vd-ops button { cursor: pointer; }
+  .vd-ops button:hover { color: var(--accent); border-color: var(--accent); }
+  .vd-ev { margin-top: 10px; font-size: 13px; }
+  .vd-ev summary { cursor: pointer; color: var(--sub); }
+  .vd-ev table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
+  .vd-ev th, .vd-ev td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+  .vd-ev th:first-child, .vd-ev td:first-child { text-align: left; }
+  .vd-ev th { color: var(--sub); font-weight: 500; background: #faf7f1; }
+
   @media (max-width: 980px) {
     .shell { flex-direction: column; gap: 10px; }
     .side { position: static; flex: none; width: 100%; max-height: none; }
@@ -190,6 +213,7 @@
     </div>
     <div class="grp">看板</div>
     <nav id="sideNav">
+      <a href="#verdict"><span class="no">★</span>本期结论</a>
       <a href="#s1"><span class="no">1</span>今天</a>
       <a href="#s2"><span class="no">2</span>谁更靠谱</a>
       <a href="#s3"><span class="no">3</span>能不能赚钱</a>
@@ -212,6 +236,31 @@
   </div>
   <p class="lead" id="leadLine">每天 / 每小时，用 <b>12 种方法</b>（统计模型 + 术数）预测 BTC 下一根 K 线的涨跌；收线后用真实涨跌结算，日积月累回答一个问题：<b>哪套方法真的比瞎猜强</b>。</p>
 
+
+  <!-- ============ ★ 本期结论 ============ -->
+  <div class="sec" id="verdict"><span class="n">★</span><h2>本期结论：程序算完给你的一句话</h2><small>只用已落库的数据算；缺数据就说缺什么，不硬编结论</small></div>
+
+  <div class="card vd">
+    <h2>本期结论 <small id="vdNote">每小时 / 每天收线后自动生成并存表</small></h2>
+    <div class="vd-head">
+      <span class="vd-badge" id="vdState">—</span>
+      <b id="vdTitle">加载中…</b>
+      <span class="vd-time" id="vdTime"></span>
+    </div>
+    <ul class="vd-lines" id="vdLines"></ul>
+    <div class="vd-ops">
+      <label for="vdDate">看历史：</label>
+      <input type="date" id="vdDate">
+      <select id="vdHour" title="按 UTC 整点选（小时线）"></select>
+      <button id="vdGo" type="button">查看这一期</button>
+      <button id="vdNow" type="button">回到当前</button>
+      <span class="muted" id="vdHint"></span>
+    </div>
+    <details class="vd-ev" id="vdEvWrap">
+      <summary>这句话是怎么算出来的（原始计数与门槛）</summary>
+      <div id="vdEvidence"></div>
+    </details>
+  </div>
 
   <!-- ============ ① 今天 ============ -->
   <div class="sec" id="s1"><span class="n">1</span><h2>今天：现在是什么判断，上一期错在哪</h2><small>先看结论，再看证据</small></div>

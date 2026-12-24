@@ -1,0 +1,354 @@
+// 结论（verdict）：把"12 条方法考试"的结果收成一段人话，存表，可回看。
+//
+// 三条铁律（用户要求）：
+//   1) 只说数据里有的东西。每个数字都能指出处（evidence 里存着原始计数）。
+//   2) 数据缺失就说明缺什么、为什么缺，然后**不出结论**（state=missing/unreliable）。
+//   3) 样本不足就不下判断（state=insufficient），写清还差多少条、按当前速度要多久。
+// 结论由模板 + 数字拼成，不调用任何模型自由发挥：同一份数据重算必然得到同一句话。
+
+import { MODELS } from './models.mjs';
+import { CODE_VER } from './version.mjs';
+import * as q from './db.mjs';
+
+const HOUR = 3600e3;
+const DAY = 86400e3;
+export const COST_PCT = 0.1;      // 与 engine 同一口径：一次往返成本（%）
+export const N_ENOUGH = 380;      // 判 55% vs 50%（95% 置信）所需可判样本
+export const SPAN_ENOUGH_DAYS = 30; // 双条件之二：结论必须跨过至少 30 天，防"17 天里 380 次"的自相关假象
+const MIN_DIR_N = 30;             // 连"偏少"的门槛都没过，连描述都不值得写强弱
+
+export const NAMES = {
+  naive0: '置零基线', coin: '抛硬币基线', mom: '动量·追1日', mom5: '动量·5日均',
+  meanrev: '均值回归', logit: '逻辑回归', ens: '统计组合', baseZhi: '时辰季节基线',
+  liuyao: '六爻·占财', bazi: '八字·看财', ziwei: '紫微·财帛宫', cezi: '测字·天干',
+  alwaysUp: '全押上涨', alwaysDown: '全押下跌',
+};
+const DIVINE = new Set(['liuyao', 'bazi', 'ziwei', 'cezi']);
+const CAT = (m) => (DIVINE.has(m) ? '术数' : '统计');
+const nameOf = (m) => NAMES[m] || m;
+
+const iso = (ts) => new Date(ts).toISOString();
+const stamp = (ts) => iso(ts).slice(0, 16).replace('T', ' ');
+const round = (n, d = 2) => (Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null);
+const pct = (v, d = 1) => (Number.isFinite(v) ? `${v > 0 ? '+' : ''}${round(v, d)}%` : '—');
+
+function wilson(k, n) {
+  if (!n) return [0, 0];
+  const z = 1.96;
+  const p = k / n;
+  const d = 1 + (z * z) / n;
+  const c = p + (z * z) / (2 * n);
+  const m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
+  return [(c - m) / d, (c + m) / d];
+}
+
+const durOf = (horizon) => (horizon === '1h' ? HOUR : DAY);
+// 时段怎么说才不歧义：K 线的 ts 是"开盘时间"，1h 的 ts 是这一小时的起点，1d 的 ts 是这一天 00:00
+const slotLabel = (horizon, ts) => (horizon === '1h'
+  ? `${stamp(ts)}–${iso(ts + HOUR).slice(11, 16)} UTC 这一小时`
+  : `${iso(ts).slice(0, 10)} UTC 这一天`);
+const winDaysOf = (horizon) => (horizon === '1h' ? 90 : 365);   // 1d 一天才 1 条，窗口必须放长
+
+// ---------- 当期（一个时段）的事实 ----------
+// 只看 sim=0：成绩单口径。rerun=1 的补算行不算成绩，但要在结论里说明"只有补算记录"。
+export function slotFacts(db, horizon, targetTs, now = Date.now()) {
+  const rows = db.prepare(`SELECT f.id, f.model, f.dir_pred, f.pct_pred, f.p_up, f.rerun, f.code_ver,
+      s.actual_pct, s.dir_actual, s.hit_dir, s.suspicious, s.spread_pct, s.scored_at
+    FROM forecasts f LEFT JOIN scores s ON s.forecast_id = f.id
+    WHERE f.horizon=? AND f.target_ts=? AND f.sim=0
+    ORDER BY f.id`).all(horizon, targetTs);
+
+  const live = rows.filter((r) => !r.rerun);
+  const rerunOnly = rows.length > 0 && live.length === 0;
+  const scored = live.filter((r) => r.dir_actual !== null && r.dir_actual !== undefined);
+  const closed = now >= targetTs + durOf(horizon);
+  return { rows, live, rerunOnly, scored, closed, targetTs, horizon };
+}
+
+// ---------- 窗口（多个时段累计）的事实 ----------
+// 与页面排行榜同一口径：scope=live（赛前预测）、剔除数据可疑、按方法各算自己的分母。
+export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver = 'all', now = Date.now() } = {}) {
+  const since = now - windowDays * DAY;
+  const want = ver === 'current' ? CODE_VER : ver;
+  const rows = db.prepare(`SELECT f.model, f.target_ts, f.dir_pred, f.rerun, f.sim, f.code_ver,
+      s.actual_pct, s.dir_actual, s.hit_dir, s.suspicious
+    FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+    WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
+    .filter((r) => !r.rerun && !r.sim && !r.suspicious && (want === 'all' || !want || r.code_ver === want));
+
+  const spanDays = rows.length
+    ? round((Math.max(...rows.map((r) => r.target_ts)) - Math.min(...rows.map((r) => r.target_ts))) / DAY, 1)
+    : 0;
+
+  const models = MODELS.map((model) => {
+    const xs = rows.filter((r) => r.model === model);
+    const n = xs.length;
+    const dirN = xs.filter((r) => r.hit_dir !== null).length;
+    const hit = xs.filter((r) => r.hit_dir === 1).length;
+    const ci = dirN ? wilson(hit, dirN) : null;
+    const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct)
+      && (r.dir_pred === 'up' || r.dir_pred === 'down'));
+    const rets = bets.map((r) => (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT);
+    return {
+      model, name: nameOf(model), cat: CAT(model), n, dirN, hit,
+      hitRate: dirN ? round((hit / dirN) * 100, 1) : null,
+      ciLow: ci ? round(ci[0] * 100, 1) : null,
+      ciHigh: ci ? round(ci[1] * 100, 1) : null,
+      abstainRate: n ? round(((n - dirN) / n) * 100, 1) : null,
+      bets: bets.length,
+      netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
+      netSum: rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null,
+    };
+  });
+
+  // 两条零信息基线：同一批已结算时段里"永远押涨/押跌"的中签率
+  const baseRows = rows.filter((r) => r.model === 'coin' && r.dir_actual && r.dir_actual !== 'flat');
+  const bn = baseRows.length;
+  const base = {
+    n: bn,
+    alwaysUp: bn ? round((baseRows.filter((r) => r.dir_actual === 'up').length / bn) * 100, 1) : null,
+    alwaysDown: bn ? round((baseRows.filter((r) => r.dir_actual === 'down').length / bn) * 100, 1) : null,
+  };
+  return { windowDays, since, spanDays, models, base, rows: rows.length, slots: new Set(rows.map((r) => r.target_ts)).size };
+}
+
+// ---------- 结论 ----------
+// 返回 { horizon, targetTs, state, title, lines[], evidence{}, generatedAt }
+// state: ok=有结论 / insufficient=样本不足不下结论 / pending=未收盘 / missing=数据缺失 / unreliable=数据可疑
+export function buildVerdict(db, horizon, targetTs, opts = {}) {
+  const now = opts.now || Date.now();
+  const spanNeed = opts.spanDays ?? SPAN_ENOUGH_DAYS;
+  const nNeed = opts.nEnough ?? N_ENOUGH;
+  const f = slotFacts(db, horizon, targetTs, now);
+  const unit = horizon === '1h' ? '小时' : '日';
+  const lines = [];
+  const evidence = { horizon, targetTs, slotEnd: targetTs, thresholds: { nEnough: nNeed, spanDays: spanNeed } };
+  const out = (state, title, extra = '') => ({
+    horizon, targetTs, state, title, lines, evidence: { ...evidence, ...(extra ? { note: extra } : {}) },
+    codeVer: CODE_VER, generatedAt: new Date().toISOString(),
+  });
+
+  // ① 没有预测行 —— 缺数据，说原因，不出结论
+  if (!f.rows.length) {
+    lines.push(`本期（${slotLabel(horizon, targetTs)}）在库里没有任何预测记录，因此没有可评估的对象。`);
+    lines.push(horizon === '1h'
+      ? '可能原因：该小时进程没跑（关机/休眠/断网），且已超出补算窗口（1 小时线回看 24 小时预览、48 小时补结算）。'
+      : '可能原因：当天进程没跑，且已超出补算窗口（日线回看 3 天预览、7 天补结算）。');
+    lines.push('处理：这一段留空，不补造数据、不推断输赢。');
+    return out('missing', '数据缺失，不出结论');
+  }
+
+  // ② 只有补算记录 —— 能看它赌了什么，但不能当成绩
+  if (f.rerunOnly) {
+    lines.push(`本期只有事后补算的预测（${f.rows.length} 条），补算用的是收盘后才有的数据，不能当成绩。`);
+    lines.push('处理：本期不结成绩、不出结论；需要看图请把口径切到"含补算"。');
+    return out('missing', '只有补算记录，不出结论');
+  }
+
+  // ③ 未收盘
+  if (!f.scored.length) {
+    if (!f.closed) {
+      const dirs = f.live.map((r) => r.dir_pred);
+      const up = dirs.filter((d) => d === 'up').length;
+      const down = dirs.filter((d) => d === 'down').length;
+      const flat = dirs.filter((d) => d === 'flat').length;
+      const abst = dirs.filter((d) => d === 'abstain' || !d).length;
+      lines.push(`本期（${slotLabel(horizon, targetTs)}）还没收盘，暂无真实涨跌可比。`);
+      lines.push(`当前 ${f.live.length} 条预测：看涨 ${up} / 看跌 ${down} / 看平 ${flat} / 弃权 ${abst}。`);
+      lines.push('到点后这里会自动换成"谁对谁错"的结论。');
+      evidence.pre = { up, down, flat, abstain: abst, total: f.live.length };
+      return out('pending', '未收盘，先看它赌了什么');
+    }
+    // 已收盘却没有成绩 = 结算没做成（缺 K 线）
+    lines.push(`本期（${slotLabel(horizon, targetTs)}）已经收盘，但库里没有结算成绩。`);
+    lines.push(`原因：缺少该${unit}的收盘 K 线（行情没抓回来），或三家交易所里主源 Binance 那一根缺失。`);
+    lines.push('处理：等行情补回后会自动重算；在补回之前不编造输赢。');
+    return out('missing', '已收盘但未结算，不出结论');
+  }
+
+  // ④ 数据可疑（三源价差过大）
+  const suspect = f.scored.find((r) => r.suspicious);
+  if (suspect) {
+    lines.push(`本期实际涨跌 ${pct(f.scored[0].actual_pct)}，但三家交易所收盘价最大价差 ${round(suspect.spread_pct, 2)}%，超过 0.5% 门槛。`);
+    lines.push('处理：本期标记"数据可疑"，不计入成绩、不出结论，避免拿脏数据误导判断。');
+    return out('unreliable', '数据可疑，本期不算数');
+  }
+
+  // ⑤ 当期谁对谁错（有成绩就能说，不需要 380 样本——这是"事实"不是"结论"）
+  const actual = f.scored[0].actual_pct;
+  const dirActual = f.scored[0].dir_actual;
+  const said = f.scored.filter((r) => r.hit_dir !== null);
+  const right = said.filter((r) => r.hit_dir === 1);
+  const wrong = said.filter((r) => r.hit_dir === 0);
+  const abst = f.scored.filter((r) => r.hit_dir === null);
+  const listOf = (arr) => arr.map((r) => nameOf(r.model)).join('、');
+  evidence.slot = {
+    actualPct: actual, dirActual,
+    said: said.length, right: right.length, wrong: wrong.length, abstain: abst.length,
+    rightModels: right.map((r) => r.model), wrongModels: wrong.map((r) => r.model),
+    abstainModels: abst.map((r) => r.model),
+  };
+
+  const dirWord = dirActual === 'up' ? '上涨' : dirActual === 'down' ? '下跌' : '几乎平盘';
+  lines.push(`本期（${slotLabel(horizon, targetTs)}）实际${dirWord} ${pct(actual)}（${dirActual}）。`);
+  if (!said.length) {
+    lines.push(`所有 ${f.scored.length} 条方法都弃权或判平，本期没有可比的方向对错。`);
+  } else if (dirActual === 'flat') {
+    lines.push(`实际是平盘：${said.length} 条给了方向的方法，按口径一律不计对错（判平不等于判对）。`);
+  } else {
+    lines.push(`${said.length} 条给了方向：猜对 ${right.length} 条（${listOf(right) || '无'}），猜错 ${wrong.length} 条（${listOf(wrong) || '无'}）。`);
+    if (abst.length) lines.push(`另有 ${abst.length} 条弃权/判平，不参与对错（${listOf(abst)}）。`);
+    const stat = said.filter((r) => !DIVINE.has(r.model));
+    const div = said.filter((r) => DIVINE.has(r.model));
+    if (stat.length && div.length) {
+      const sh = stat.filter((r) => r.hit_dir === 1).length;
+      const dh = div.filter((r) => r.hit_dir === 1).length;
+      lines.push(`分组：统计派 ${sh}/${stat.length} 对，术数派 ${dh}/${div.length} 对。`);
+      evidence.slot.byCat = { stat: { hit: sh, n: stat.length }, div: { hit: dh, n: div.length } };
+    }
+  }
+
+  // ⑥ 窗口强弱 —— 这才是"结论"，门槛不够就不下
+  const w = windowFacts(db, horizon, opts.windowDays || winDaysOf(horizon), { ver: opts.ver || 'all', now });
+  evidence.window = {
+    windowDays: w.windowDays, spanDays: w.spanDays, slots: w.slots, rows: w.rows,
+    base: w.base,
+    models: w.models.filter((m) => m.dirN > 0)
+      .sort((a, b) => (b.ciLow ?? -1) - (a.ciLow ?? -1))
+      .map(({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum }) =>
+        ({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum })),
+  };
+
+  const cands = w.models.filter((m) => m.dirN >= MIN_DIR_N && m.model !== 'naive0');
+  if (!cands.length) {
+    lines.push(`强弱不下结论：窗口 ${w.windowDays} 天里，没有任何方法攒到 ${MIN_DIR_N} 个可判样本（最多 ${Math.max(0, ...w.models.map((m) => m.dirN))} 条）。`);
+    return out('insufficient', '样本太少，不下强弱结论');
+  }
+  const best = [...cands].sort((a, b) => (b.ciLow ?? 0) - (a.ciLow ?? 0))[0];
+  const baseHit = dirActual === 'up' ? w.base.alwaysUp : w.base.alwaysDown;
+  const spanOk = w.spanDays >= spanNeed;
+  const nOk = best.dirN >= nNeed;
+  const ciOk = best.ciLow !== null && best.ciLow > 50;
+  const moneyOk = best.netPerBet !== null && best.netPerBet > 0;
+
+  lines.push(`窗口 ${w.windowDays} 天（实际跨 ${w.spanDays} 天，${w.slots} 个时段）里，最稳的一条是 ${best.name}：可判 ${best.dirN} 条、命中 ${best.hitRate}%、95%CI [${best.ciLow}, ${best.ciHigh}]。`);
+  // 基线排第一不是好消息：说明模型还没跑出超过"不做判断"的信息量
+  if (best.model === 'coin' || best.model === 'baseZhi') {
+    lines.push(`注意：${best.name} 本身是零信息基线，它排第一说明目前所有"真在做判断"的方法都还没稳定超过它。`);
+  }
+  if (w.base.n) lines.push(`同期零信息基线：全押上涨中 ${w.base.alwaysUp}%，全押下跌中 ${w.base.alwaysDown}%（共 ${w.base.n} 个有方向的时段）。`);
+
+  const lacks = [];
+  if (!nOk) lacks.push(`样本不够（${best.dirN}/${nNeed} 条，还差 ${nNeed - best.dirN} 条）`);
+  if (!spanOk) lacks.push(`跨度不够（${w.spanDays}/${spanNeed} 天）`);
+  if (!ciOk) lacks.push(`置信区间跨过 50%（下界 ${best.ciLow}%，说明现在还分不出它比抛硬币强）`);
+  if (nOk && spanOk && ciOk && !moneyOk) lacks.push(`扣成本后每笔 ${best.netPerBet}%（≤0，方向对也不赚钱）`);
+
+  if (!lacks.length) {
+    // 唯一真正"有结论"的情形：三条件全过
+    lines.push(`判断：${best.name} 在当前口径下站得住——命中率区间下界 ${best.ciLow}% 高于 50%，且扣 0.1% 成本后每笔仍有 ${best.netPerBet}%。`);
+    lines.push(`但它只是"统计上比抛硬币强"，不是保证下一期赢；真要用，建议按 ${best.name} 的方向小仓位验证，并继续记录。`);
+    return out('ok', `${best.name} 是当前最稳的一条`);
+  }
+
+  // 不够 —— 明确"不出结论"，并写清缺什么
+  lines.push(`**不下结论**：${lacks.join('；')}。`);
+  if (!nOk) {
+    const perDay = horizon === '1h' ? 24 : 1;
+    const rate = best.abstainRate === null ? 1 : 1 - best.abstainRate / 100;
+    const days = rate > 0 ? Math.ceil((nNeed - best.dirN) / (perDay * rate)) : null;
+    if (days) {
+      lines.push(`按它现在 ${best.abstainRate}% 的弃权率估算，约 ${days} 天（${horizon === '1h' ? '每小时' : '每天'} 1 期 × 表态率 ${round(rate * 100, 0)}%）能补到 ${nNeed} 条。`);
+      evidence.etaDays = days;
+    }
+  }
+  if (!spanOk) lines.push(`即便凑够条数，也要跨过 ${spanNeed} 天再判——同一波行情里的几百次不是彼此独立的证据。`);
+
+  // ⑦ 交易机会：单独一句话，且只有达标才敢说"有"
+  if (nOk && spanOk && ciOk && moneyOk) {
+    lines.push(`交易机会：${best.name} 同时满足"区间下界 >50% + 扣成本为正"，可以小仓位验证；这仍不是收益承诺。`);
+  } else {
+    const why = [];
+    if (!nOk || !spanOk) why.push('样本还没到判定线');
+    if (!ciOk) why.push('区间跨 50%，分不出本事和运气');
+    if (!moneyOk) why.push(`扣成本每笔 ${best.netPerBet === null ? '无数据' : `${best.netPerBet}%`}`);
+    lines.push(`交易机会：目前**没有**可下注的把握——${why.join('；')}。`);
+  }
+  return out('insufficient', '样本不足，只陈述不下判断');
+}
+
+// ---------- 存表 / 读表 ----------
+export function saveVerdict(db, v) {
+  db.prepare(`INSERT OR REPLACE INTO verdicts
+    (horizon, target_ts, state, title, text, evidence, code_ver, generated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(v.horizon, v.targetTs, v.state, v.title, v.lines.join('\n'), JSON.stringify(v.evidence), v.codeVer || '', v.generatedAt);
+  return v;
+}
+
+// pending 会随时间变（还没收盘 → 收盘后又换成结论），所以只在"已定局"时落库
+export const FINAL_STATES = new Set(['ok', 'insufficient', 'missing', 'unreliable']);
+export function buildAndSave(db, horizon, targetTs, opts = {}) {
+  const v = buildVerdict(db, horizon, targetTs, opts);
+  if (FINAL_STATES.has(v.state)) saveVerdict(db, v);
+  return v;
+}
+
+export function getVerdict(db, horizon, targetTs) {
+  const r = db.prepare('SELECT * FROM verdicts WHERE horizon=? AND target_ts=?').get(horizon, targetTs);
+  if (!r) return null;
+  return {
+    horizon: r.horizon, targetTs: r.target_ts, state: r.state, title: r.title,
+    lines: String(r.text || '').split('\n').filter(Boolean),
+    evidence: JSON.parse(r.evidence || '{}'),
+    codeVer: r.code_ver, generatedAt: r.generated_at,
+  };
+}
+
+// 历史列表：只给"有落库"的时段，供页面按日期翻
+export function listVerdicts(db, horizon, { sinceTs = 0, untilTs = Date.now(), limit = 60 } = {}) {
+  return db.prepare(`SELECT horizon, target_ts, state, title, generated_at FROM verdicts
+    WHERE horizon=? AND target_ts>=? AND target_ts<=? ORDER BY target_ts DESC LIMIT ?`)
+    .all(horizon, sinceTs, untilTs, Math.min(500, Math.max(1, limit)))
+    .map((r) => ({ horizon: r.horizon, targetTs: r.target_ts, state: r.state, title: r.title, generatedAt: r.generated_at }));
+}
+
+// 回填：把最近 N 天已结算但还没落结论的时段补上
+export function rebuildVerdicts(db, horizon, { days = 30, now = Date.now() } = {}) {
+  const since = now - days * DAY;
+  const slots = db.prepare(`SELECT DISTINCT f.target_ts FROM forecasts f JOIN scores s ON s.forecast_id=f.id
+    WHERE f.horizon=? AND f.target_ts>=? AND f.sim=0 AND f.rerun=0 ORDER BY f.target_ts`).all(horizon, since)
+    .map((r) => r.target_ts);
+  let n = 0;
+  for (const ts of slots) {
+    const v = buildVerdict(db, horizon, ts, { now });
+    if (FINAL_STATES.has(v.state)) { saveVerdict(db, v); n++; }
+  }
+  return { slots: slots.length, saved: n };
+}
+
+// ---------- CLI ----------
+// node forecast/verdict.mjs 1h                 → 最近一个已结算时段
+// node forecast/verdict.mjs 1h --ts 1766...    → 指定时段
+// node forecast/verdict.mjs 1h --rebuild 30    → 回填最近 30 天并打印条数
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const horizon = process.argv[2] === '1d' ? '1d' : '1h';
+  const dbFile = process.env.FC_DB || new URL('../data/forecast.db', import.meta.url).pathname;
+  const db = q.openDb(dbFile);
+  const arg = (k) => {
+    const i = process.argv.indexOf(k);
+    return i > 0 ? process.argv[i + 1] : null;
+  };
+  const rb = arg('--rebuild');
+  if (rb) {
+    const r = rebuildVerdicts(db, horizon, { days: Number(rb) || 30 });
+    console.log(`回填 ${horizon} 最近 ${rb} 天：${r.saved}/${r.slots} 个时段写入结论`);
+  } else {
+    const ts = Number(arg('--ts')) || db.prepare(`SELECT MAX(target_ts) t FROM scores s JOIN forecasts f ON f.id=s.forecast_id
+      WHERE f.horizon=? AND f.sim=0 AND f.rerun=0`).get(horizon).t;
+    const v = buildAndSave(db, horizon, ts);
+    console.log(`\n[${v.state}] ${v.title}  时段 ${stamp(v.targetTs)} UTC\n`);
+    for (const l of v.lines) console.log('  ' + l);
+    console.log(`\nevidence: ${JSON.stringify(v.evidence).slice(0, 400)}…`);
+  }
+}

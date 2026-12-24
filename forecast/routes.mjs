@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as q from './db.mjs';
+import * as vd from './verdict.mjs';
+import { CODE_VER } from './version.mjs';
 
 const json = (res, obj, code = 200) => {
   const body = JSON.stringify(obj);
@@ -123,6 +125,43 @@ export function createRoutes(ctx) {
       const h = horizonOf(url.searchParams.get('horizon'));
       const limit = Math.min(60, Number(url.searchParams.get('limit')) || 14);
       return json(res, e.pulse(h, limit));
+    }
+
+    // 结论：默认给"当前这一期"+"最近一期已结算"，也可以按 ts / date+hour 指定，或列历史
+    if (p === '/api/fc/verdict') {
+      const h = horizonOf(url.searchParams.get('horizon'));
+      const now = Date.now();
+      const slot = h === '1h' ? 3600e3 : 86400e3;
+      const cur = Math.floor(now / slot) * slot;
+
+      if (url.searchParams.get('list')) {
+        const days = Math.min(120, Number(url.searchParams.get('days')) || 7);
+        return json(res, { horizon: h, list: vd.listVerdicts(db, h, { sinceTs: now - days * 86400e3, limit: 200 }) });
+      }
+      const tsRaw = url.searchParams.get('ts');
+      const date = url.searchParams.get('date');
+      const hour = url.searchParams.get('hour');
+      let ts = null;
+      if (tsRaw) ts = Number(tsRaw);
+      else if (date) {
+        const base = Date.parse(`${date}T00:00:00Z`);
+        if (!Number.isFinite(base)) return json(res, { error: 'date 格式应为 YYYY-MM-DD' }, 400);
+        ts = base + (h === '1h' ? Math.max(0, Math.min(23, Number(hour) || 0)) * 3600e3 : 0);
+      }
+      if (ts) {
+        // 指定的时段：优先用已落库的（历史结论不因重算而变），没有就现算
+        const stored = vd.getVerdict(db, h, ts);
+        return json(res, { horizon: h, mode: 'slot', cur: stored || vd.buildAndSave(db, h, ts), codeVer: CODE_VER });
+      }
+      // 默认：当前期（可能未收盘）+ 最近一期已结算
+      const curV = vd.buildVerdict(db, h, cur);
+      if (vd.FINAL_STATES.has(curV.state)) vd.saveVerdict(db, curV);
+      const lastTs = db.prepare(`SELECT MAX(f.target_ts) t FROM forecasts f JOIN scores s ON s.forecast_id=f.id
+        WHERE f.horizon=? AND f.sim=0 AND f.rerun=0`).get(h).t;
+      let last = null;
+      if (lastTs) last = vd.getVerdict(db, h, lastTs) || vd.buildAndSave(db, h, lastTs);
+      const recent = vd.listVerdicts(db, h, { sinceTs: now - 7 * 86400e3, limit: 24 });
+      return json(res, { horizon: h, mode: 'latest', codeVer: CODE_VER, cur: curV, last, recent });
     }
 
     if (p === '/api/fc/stats') {

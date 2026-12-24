@@ -956,6 +956,108 @@ async function renderOps() {
 }
 
 // ============================================================
+//  ★ 本期结论：程序算完的一句话（模板+数字，不调用任何模型）
+// ============================================================
+const VD_LABEL = {
+  ok: '已达标 · 有结论', insufficient: '样本不足 · 不下判断', pending: '未收盘',
+  missing: '数据缺失 · 不出结论', unreliable: '数据可疑 · 本期不算数',
+};
+const VD_CLASS = { ok: 'ok', insufficient: 'warn', pending: '', missing: 'bad', unreliable: 'bad' };
+let vdSlot = null;   // 非空表示用户在看历史某一期，不再跟随"当前"
+
+function fillHourSelect() {
+  const sel = $('vdHour');
+  if (!sel) return;
+  sel.style.display = state.horizon === '1h' ? '' : 'none';
+  if (!sel.options.length) {
+    sel.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00 UTC</option>`).join('');
+  }
+}
+
+function vdEvidenceHtml(v) {
+  const ev = v.evidence || {};
+  const th = ev.thresholds || {};
+  const slot = ev.slot || ev.pre || null;
+  const w = ev.window || null;
+  const rows = [];
+  if (slot) {
+    rows.push(`<div class="muted" style="margin:8px 0">本期：${
+      ev.slot
+        ? `实际 ${ev.slot.actualPct > 0 ? '+' : ''}${ev.slot.actualPct}%（${ev.slot.dirActual}）· 表态 ${ev.slot.said} · 对 ${ev.slot.right} · 错 ${ev.slot.wrong} · 弃权/判平 ${ev.slot.abstain}`
+        : `预测 ${ev.pre.total} 条（看涨 ${ev.pre.up} / 看跌 ${ev.pre.down} / 看平 ${ev.pre.flat} / 弃权 ${ev.pre.abstain}），尚无真实答案`
+    }</div>`);
+  }
+  if (w) {
+    const ms = (w.models || []).slice(0, 8);
+    rows.push(`<div class="muted" style="margin:8px 0">窗口：近 ${w.windowDays} 天 · 实际跨 ${w.spanDays} 天 · ${w.slots} 个时段 · ${w.rows} 条结算；零信息基线 全押涨中 ${w.base.alwaysUp ?? '—'}% / 全押跌中 ${w.base.alwaysDown ?? '—'}%（${w.base.n} 个有方向时段）</div>`);
+    rows.push('<table><thead><tr><th>方法</th><th>类别</th><th>可判 n</th><th>命中%</th><th>95%CI 下界</th><th>扣成本/笔</th><th>累计%</th></tr></thead><tbody>'
+      + ms.map((m) => `<tr><td>${esc(m.name)}</td><td>${m.cat}</td><td>${m.dirN}</td><td>${m.hitRate ?? '—'}</td><td>${m.ciLow ?? '—'}</td><td>${m.netPerBet ?? '—'}</td><td>${m.netSum ?? '—'}</td></tr>`).join('')
+      + '</tbody></table>');
+  }
+  rows.push(`<div class="muted" style="margin-top:8px">判定门槛：可判 n ≥ ${th.nEnough ?? 380} 条 且 跨 ≥ ${th.spanDays ?? 30} 天；命中率的 95%CI 用 Wilson 区间算。${v.codeVer ? `代码版本 ${v.codeVer}。` : ''}生成于 ${v.generatedAt ? stampFull(v.generatedAt) : '—'}。</div>`);
+  return rows.join('');
+}
+
+function renderVerdict(v, hint) {
+  const badge = $('vdState');
+  if (!v) {
+    $('vdTitle').textContent = '取不到结论';
+    $('vdLines').innerHTML = '<li class="muted">接口没有返回内容，稍后再试。</li>';
+    badge.textContent = '—'; badge.className = 'vd-badge';
+    return;
+  }
+  vdSlot = v.targetTs || null;
+  badge.textContent = VD_LABEL[v.state] || v.state;
+  badge.className = `vd-badge ${VD_CLASS[v.state] || ''}`;
+  $('vdTitle').textContent = v.title || '';
+  const when = v.targetTs ? stampFull(v.targetTs) : '';
+  // targetTs 是 K 线的开盘时间：小时线要说"01:00–02:00 这一小时"，日线说"这一天"
+  const span = state.horizon === '1h'
+    ? `该小时 ${when.slice(11, 16)}–${String((Number(when.slice(11, 13)) + 1) % 24).padStart(2, '0')}:00 UTC`
+    : `该日 ${when.slice(0, 10)}（UTC）`;
+  $('vdTime').textContent = span;
+  $('vdLines').innerHTML = (v.lines || []).map((l) => {
+    // **不下结论** 这类加粗标记直接转成 <b>，其余转义
+    const html = esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    return `<li>${html}</li>`;
+  }).join('');
+  $('vdEvidence').innerHTML = vdEvidenceHtml(v);
+  const h = $('vdHint');
+  if (h) h.textContent = hint || '';
+}
+
+async function loadVerdict(query = '') {
+  fillHourSelect();
+  try {
+    const j = await api(`/api/fc/verdict?horizon=${state.horizon}${query}`);
+    if (query) {
+      // 指定了某一期：只显示它
+      renderVerdict(j.cur, '正在看历史某一期，点"回到当前"回到最近一期。');
+      return;
+    }
+    // 默认：主文显示最近一期已结算结论；当前这一期若还没收盘，用 hint 提示
+    const last = j.last || j.cur;
+    const cur = j.cur;
+    let hint = '';
+    if (cur && last && cur.targetTs !== last.targetTs) {
+      hint = cur.state === 'pending'
+        ? `当前这一期（${stampFull(cur.targetTs)} UTC 收盘）还在走：${(cur.evidence?.pre?.total) ?? 0} 条预测已下，到点后自动出结论。`
+        : `当前这一期：${cur.title}`;
+    }
+    renderVerdict(last, hint);
+  } catch (e) {
+    renderVerdict(null);
+    $('vdHint').textContent = `结论接口失败：${e.message}`;
+  }
+}
+
+const stampFull = (ts) => {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+};
+
+// ============================================================
 //  总加载
 // ============================================================
 async function loadAll() {
@@ -963,14 +1065,14 @@ async function loadAll() {
   await loadSeries();
   renderCharts();
   renderToday(st);
-  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate()]);
+  await Promise.all([renderRank(), renderDetail(), renderOps(), renderPulse(), renderGate(), loadVerdict()]);
 }
 
 // 只切换周期/窗口时重载图表和统计，不重建方法卡
 async function reloadPeriod() {
   await loadSeries();
   renderCharts();
-  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate()]);
+  await Promise.all([renderRank(), renderDetail(), renderPulse(), renderGate(), loadVerdict()]);
   const st = await api('/api/fc/status');
   renderToday(st);
 }
@@ -1048,6 +1150,25 @@ if (/h=1h/.test(location.hash)) {
   state.horizon = '1h'; state.window = 30;
   [...document.querySelectorAll('.period-tabs [data-h]')].forEach((x) => x.classList.toggle('on', x.dataset.h === '1h'));
 }
+
+// 本期结论：日期 / 整点查询
+(function verdictOps() {
+  const d = $('vdDate');
+  const h = $('vdHour');
+  if (!d) return;
+  d.value = new Date().toISOString().slice(0, 10);
+  h.value = String(new Date().getUTCHours());
+  $('vdGo').addEventListener('click', () => {
+    if (!d.value) { $('vdHint').textContent = '先选一个日期'; return; }
+    const q = `&date=${d.value}${state.horizon === '1h' ? `&hour=${h.value}` : ''}`;
+    loadVerdict(q);
+  });
+  $('vdNow').addEventListener('click', () => {
+    d.value = new Date().toISOString().slice(0, 10);
+    h.value = String(new Date().getUTCHours());
+    loadVerdict();
+  });
+})();
 
 // 图例选择持久化：刷新/重开页面还是上次那几条线
 try {

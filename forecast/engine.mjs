@@ -8,6 +8,7 @@ import { fetchCandles } from './sources.mjs';
 import { predictAll, MODELS } from './models.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
+import * as vd from './verdict.mjs';
 
 export const SYMBOLS = { binance: 'BTCUSDT', gate: 'BTC_USDT', bitfinex: 'BTCUSD' };
 const HOUR = 3600e3;
@@ -220,6 +221,8 @@ export class Engine {
       });
     }
     q.logJob(this.db, 'settle', horizon, true, `target=${iso(targetTs)} 结算 ${pending.length} 条 实际 ${round(actualPct)}%${suspicious ? ' 数据可疑' : ''}`);
+    // 结算完顺手写一条结论（模板+数字，不调用任何模型）。写失败不能影响结算本身。
+    try { vd.buildAndSave(this.db, horizon, targetTs); } catch (e) { q.logJob(this.db, 'verdict', horizon, false, e.message); }
     return { ok: true, scored: pending.length, actualPct, suspicious };
   }
 
