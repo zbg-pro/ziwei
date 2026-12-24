@@ -108,11 +108,25 @@ const add = (name, status, evidence, where, how) => rows.push({ name, status, ev
     'node tools/feature-ablation.mjs 1h 400');
 }
 
+// 8) 配对检验（加分项，不在主流 7 要素里，但比各算各的 CI 灵敏）
+{
+  const pw = await get('/api/fc/pairwise?horizon=1h&window=90');
+  const n = pw?.pairs?.length || 0;
+  const sig = (pw?.pairs || []).filter((x) => x.significant).length;
+  const same = (pw?.pairs || []).filter((x) => x.same).length;
+  add('配对检验（McNemar，加分项）',
+    n ? '✅' : '🟡',
+    n ? `${n} 组对比 · 共同时段最多 ${Math.max(...pw.pairs.map((x) => x.both))} 个 · 显著 ${sig} 组 · 完全一致 ${same} 组`
+      : '核心组还没攒到足够共同时段（各需 ≥30）',
+    '⑤ 两两对决',
+    'curl "$FC_BASE/api/fc/pairwise?horizon=1h&window=90"');
+}
+
 if (jsonOut) {
   console.log(JSON.stringify(rows, null, 2));
 } else {
   const pad = (s, n) => { const w = [...s].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? 2 : 1), 0); return s + ' '.repeat(Math.max(0, n - w)); };
-  console.log('\n评估口径自检 —— 7 项主流要素，做到哪一步（数据现取，不是写死的）\n');
+  console.log('\n评估口径自检 —— 主流 7 要素 + 1 加分项，做到哪一步（数据现取，不是写死的）\n');
   for (const r of rows) {
     console.log(`${r.status} ${pad(r.name, 26)} ${r.evidence}`);
     console.log(`   ↳ 页面：${r.where}   补跑：${r.how}\n`);
