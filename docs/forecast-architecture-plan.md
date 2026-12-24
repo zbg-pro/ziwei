@@ -189,7 +189,8 @@ public/forecast/
 | 2026-12-24 | C5 | `73fff52` / tag `fc-c5-modules` | 前端拆模块第一步：抽出 `public/forecast/core.js`（元数据/状态/格式化/接口/表格/提示）与 `public/forecast/views/rank.js`（成绩排行视图），入口改为 ES module；`server.mjs` 静态路由支持 `/forecast/**/*.js`；其余视图留待后续继续拆 |
 | 2026-12-24 | D1 | `e08a10a` / tag `fc-d1-sancai` | 三才术数 v2：新增 `forecast/sancai.mjs`（天时=原六爻/八字/紫微/测字时间盘；地利=MA20 位置+5 根动量，ATR 归一；人和=期现溢价/多空比/资金费率 z 值，只用 `ts<targetTs` 快照）；三才权重 0.5/0.25/0.25，人和缺失时 0.6/0.4；`features.divine.sancai` 落三段明细与原始分量；新增单测 8 组；真实库 1h/1d 抽检明细正常，历史行未改写 |
 | 2026-12-24 | D2 | `0992e5e` / tag `fc-d2-eval` | 数据与评估升级：① `sources.mjs` 新增可达的 OKX 现货源（`1Dutc` 日线 UTC 对齐），默认作为第二校验源并写入 `scores.actual_okx` 与 `source_meta`；② 新增 `forecast/candle-backfill.mjs` + `tools/backfill-candles.mjs`（分页、幂等、空页跳过），实测回填 1h 365 天 8760 根、1d 730 天 730 根；③ 1h 保留期 90→400 天，内存载入 1h 2000 根/1d 500 根；④ 新增强基线 `persist`（跟上一根方向）进成绩单与 `baselines.mjs`（持续性/EWMA 波动率/区间基准），`features.ewmaVol` 落统计模型；⑤ 账本与净值图改「目标 K 线开盘进→收盘出」，额外扣往返滑点 0.05%，`scores.actual_open` 新字段记录（旧行回退 close-to-close 并标 `execFallbackN`/`execBasis`）；⑥ 校准接口补 Brier 分解（reliability/resolution/uncertainty/箱内方差与协方差，恒等式自检），页面文案同步成交口径；新增单测 22 组；真实库接口核对统计/校准字段正常，历史 `forecasts/scores` 未改写 |
-| 下一步 | D3 | — | 新增 `/forecast/lite` 剥洋葱新页（旧 `/forecast` 不动）：L0 一句话结论 → L1 三条依据 → L2 核心组对照（术数收实验折叠）→ L3 推演过程 + 旧版入口；随后 D4 术数预注册与对照、D5 架构四层拆分 |
+| 2026-12-24 | D3 | `e8925ca` / tag `fc-d3-lite` | 剥洋葱简洁版 `/forecast/lite`：新增 `public/forecast-lite.html` + `public/forecast-lite.js`，只复用现有 `/api/fc/verdict`、`/api/fc/stats`、`/api/fc/status`；L0 一句话结论（本期未收盘给当前押注分布 + 上一期结论小字）→ L1 三条依据（本期怎么押 / 核心组样本与净收益 / 数据跨度与上一期结算）→ L2 仅核心组+基线对照（术数与观察席折叠在 details）→ L3 推演过程（结论全文、全方法原始指标、本期逐条预测、口径与版本）+ 旧版 `/forecast` 入口；手机优先单列布局；`server.mjs` 新增路由；smoke 增 1 项共 12 项全过；Chrome headless DOM/移动端截图核对渲染正常；新增静态断言 7 组；旧页未改动 |
+| 下一步 | D4 | — | 术数预注册与对照：冻结三才权重与规则写入文档；页面/接口展示天时/地利/人和明细；与基线、时辰季节基线、随机 placebo 对照；未达 live 门槛前只展示实验记录、不事后调参 |
 
 ### B2 的 A/B 结论（为什么默认关闭）
 
@@ -270,3 +271,19 @@ public/forecast/
 4. `execRawOf` 方向符号与非法输入返回 null；`costSweep` 叠加滑点。
 5. 引擎全流程：OKX 第二源进 `source_meta`、`actual_open/actual_okx` 落库、账本按开盘成交+滑点精确核对、`persist` 入成绩单、Brier 分解恒等式自洽。
 6. `node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 11 项通过；`./start.sh` 重启后接口核对正常；提交并打 tag `fc-d2-eval`。
+
+### D3 任务分解与验收（已落地）
+
+**Files**
+- Create: `public/forecast-lite.html`（四层结构 L0/L1/L2/L3 + 响应式 CSS，无外链资源）
+- Create: `public/forecast-lite.js`（复用 `/forecast/core.js` 方法元数据；只读 `/api/fc/verdict`、`/api/fc/stats?scope=live`、`/api/fc/status`）
+- Modify: `server.mjs`（`GET /forecast/lite` 与 `/forecast/lite.html` 路由）
+- Modify: `tools/smoke.mjs`（新增简洁版页面 smoke，共 12 项）
+- Test: `forecast/test.mjs`（「⑳ D3 剥洋葱新页」7 组静态断言）
+
+**验收**
+- L0 一句话结论：日线/小时线切换；本期未收盘时给"当前押注分布 + 上一期结论"；不伪造结论。
+- L1 三条依据：本期怎么押 / 核心组最近可判与扣成本净收益 / 数据跨度与上一期结算来源。
+- L2 横向对照：只显示核心组（动量、均值回归、统计组合）+ 基线（置零、抛硬币、全押涨跌、持续性、市场线等）；术数与观察席放进 `<details>` 折叠，不抢结论。
+- L3 推演过程：结论全文（本期+上一期）、各方法原始指标、本期逐条预测（赛前/补算）、周期/窗口/口径/版本；保留旧版 `/forecast` 入口。
+- 验证：`node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 12 项通过；Chrome headless 输出 DOM 与 390px 移动端截图核对渲染正常；提交 `e8925ca` / tag `fc-d3-lite`。
