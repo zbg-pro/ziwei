@@ -1042,19 +1042,43 @@ async function renderPulse() {
     }).join('')}</div>`
     + `<div class="mutedsm" style="margin-top:4px">左 = ${label(slots[0]?.ts || Date.now())}，右 = ${label(slots.at(-1)?.ts || Date.now())}；空格填灰/红说明那一段没落下预测。</div>`;
 
+  // 一行 = 一个"时段"（btc K 线本身）：时段从 ts 开始、到 ts+周期结束，结束那一刻才收线。
+  // 所以 11:00 那一行是 11:00–12:00 这一小时的预测，要等 12:00 收线、12:05 结算，11:20 时它本来就该是"待结算"。
+  const period = d.horizon === '1h' ? 3600e3 : 86400e3;
+  const leadMin = d.horizon === '1h' ? 5 : 10;
+  // 时刻跟着页面时区开关走，别一半本地一半 UTC
+  const hmOf = (ts) => {
+    const x = new Date(ts);
+    return state.tz === 'utc'
+      ? `${pad2(x.getUTCHours())}:${pad2(x.getUTCMinutes())}`
+      : `${pad2(x.getHours())}:${pad2(x.getMinutes())}`;
+  };
+  const dayOfTz = (ts) => {
+    const x = new Date(ts);
+    return state.tz === 'utc'
+      ? x.toISOString().slice(5, 10)
+      : `${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`;
+  };
   const rows = (d.targets || []).map((t) => {
     const kind = t.sim ? '<span class="badge sim">模拟</span>' : t.rerun ? '<span class="badge warn">补算</span>' : '<span class="badge">赛前</span>';
     const when = t.earlyMin > 0
       ? `<span class="mutedsm">提前 ${t.earlyMin} 分</span>`
       : `<span class="down">晚 ${-t.earlyMin} 分</span>`;
+    const endTs = t.ts + period;
     const settled = t.scored > 0 && t.scored === t.n
       ? `<span class="up">已结算</span>`
-      : t.scored > 0 ? `<span class="mutedsm">部分 ${t.scored}/${t.n}</span>` : '<span class="muted">待结算</span>';
+      : t.scored > 0
+        ? `<span class="mutedsm">部分 ${t.scored}/${t.n}</span>`
+        : `<span class="muted">待结算</span> <span class="mutedsm">约 ${d.horizon === '1h' ? hmOf(endTs + leadMin * 60e3) : `${dayOfTz(endTs).slice(5)} 之后`}</span>`;
     const actual = t.actual === null || t.actual === undefined ? '—' : `<span class="${cls(t.actual)}">${signed(t.actual)}</span>`;
-    return [stampOf(t.ts), kind, String(t.n), when, settled, actual, `<span class="mutedsm">${t.codeVer}</span>`];
+    const span1 = d.horizon === '1h'
+      ? `${dayOfTz(t.ts)} ${hmOf(t.ts)}<span class="mutedsm">–${hmOf(endTs)}</span>`
+      : stampOf(t.ts);
+    return [span1, kind, String(t.n), when, settled, actual, `<span class="mutedsm">${t.codeVer}</span>`];
   });
   $('pulseTargets').innerHTML = rows.length
-    ? table(rows, ['目标时段', '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
+    ? table(rows, [`时段（${state.tz === 'utc' ? 'UTC' : '本机时区'}）`, '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
+      + `<p class="hint mutedsm" style="margin:6px 0 0">一行是一个时段：建仓机会来自"这个时段往哪走"，时段收线后才能对答案。小时线 11:00 那行＝11:00–12:00 这一小时，12:00 收线、12:05 结算，所以 11:20 看到"待结算"是正常的。</p>`
     : '<div class="muted">最近没有预测记录。</div>';
 
   const nameCn = { fetch: '抓行情', predict: '预测', settle: '结算', backup: '备份', push: '推送', tick: '心跳', alert: '掉线告警' };
