@@ -130,8 +130,9 @@ export function createRoutes(ctx) {
 
     // 封存检验：同为离线工具产物
     if (p === '/api/fc/holdout') {
-      const file = path.join(path.dirname(ctx.dbFile), 'holdout.json');
-      if (!fs.existsSync(file)) return json(res, { ready: false, hint: '还没跑过封存检验：node tools/holdout-check.mjs 1h 600' });
+      const hz = url.searchParams.get('horizon') === '1d' ? '1d' : '1h';
+      const file = path.join(path.dirname(ctx.dbFile), `holdout-${hz}.json`);
+      if (!fs.existsSync(file)) return json(res, { ready: false, hint: `还没跑过 ${hz} 的封存检验：node tools/holdout-check.mjs ${hz} ${hz === '1h' ? 600 : 300}` });
       try {
         return json(res, { ready: true, ...JSON.parse(fs.readFileSync(file, 'utf8')) });
       } catch (err) {

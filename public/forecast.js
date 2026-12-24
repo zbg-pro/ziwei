@@ -786,7 +786,7 @@ async function renderHoldout() {
   const host = $('hoTable');
   if (!host) return;
   let d;
-  try { d = await api('/api/fc/holdout'); } catch (e) { host.innerHTML = `<div class="muted">读不到封存检验：${esc(e.message)}</div>`; return; }
+  try { d = await api(`/api/fc/holdout?horizon=${state.horizon}`); } catch (e) { host.innerHTML = `<div class="muted">读不到封存检验：${esc(e.message)}</div>`; return; }
   if (!d.ready) {
     host.innerHTML = `<div class="muted">还没跑过封存检验。命令行执行一次就有：<br><code>node tools/holdout-check.mjs ${state.horizon} ${state.horizon === '1h' ? 600 : 300}</code></div>`;
     $('hoNote').textContent = ''; $('hoFoot').textContent = '';

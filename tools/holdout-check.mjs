@@ -116,7 +116,8 @@ const payload = {
   gate: gateRes,
 };
 fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
-fs.writeFileSync(path.join(ROOT, 'data/holdout.json'), JSON.stringify(payload, null, 2));
+const outFile = path.join(ROOT, `data/holdout-${horizon}.json`);
+fs.writeFileSync(outFile, JSON.stringify(payload, null, 2));   // 按周期分开存，1h 和 1d 互不覆盖
 
 console.log(`\n分界：${payload.splitLabel} UTC（训练段 ${payload.fromLabel} → 分界；封存段 → ${payload.toLabel}）`);
 console.log('\n方法            训练命中  封存命中  封存每笔');
@@ -127,4 +128,4 @@ if (best) console.log(`\n训练段最深得人心：${best.model}（训练 ${bes
 for (const g of gateRes) {
   console.log(`门槛 ${g.model}：训练段选 ${Math.round(g.chosen * 100)}pt（净 ${g.trainNet}）→ 封存段净 ${g.holdoutNet}（不设门槛时 ${g.holdoutNetGate0}）`);
 }
-console.log('\n已写入 data/holdout.json，页面第 ⑤ 节可看。');
+console.log(`\n已写入 data/holdout-${horizon}.json，页面第 ⑤ 节可看。`);

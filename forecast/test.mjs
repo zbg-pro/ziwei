@@ -279,7 +279,7 @@ ok(qs.get('a') >= 0.001 && qs.get('c') >= 0.6, 'BH：最小 p 被放大 m/1 倍�
 ok(qs.get('a') <= qs.get('b') && qs.get('b') <= qs.get('c'), 'BH 的 q 值随 p 单调');
 
 // ⑩ 封存检验产物自洽（存在才验，没跑过不算失败）
-const hoFile = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'holdout.json');
+const hoFile = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', `holdout-${'1h'}.json`);
 if (fs.existsSync(hoFile)) {
   const ho = JSON.parse(fs.readFileSync(hoFile, 'utf8'));
   ok(ho.ready === true && ho.splitTs > 0, '封存检验有分界点');
