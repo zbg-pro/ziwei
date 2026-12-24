@@ -5,6 +5,7 @@ const BASE = process.env.BASE || 'http://localhost:8787';
 const cases = [
   { name: '首页', method: 'GET', path: '/', expect: ['紫微'] },
   { name: '预测台页面', method: 'GET', path: '/forecast', expect: ['BTC 预测', '成绩单'] },
+  { name: '预测台简洁版', method: 'GET', path: '/forecast/lite', expect: ['BTC 预测', '一句话结论', '推演过程'] },
   { name: '排盘', method: 'POST', path: '/api/chart',
     body: { date: '1998-03-12', time: '14:30', gender: 'male', lon: 113.4 },
     expect: ['palaces', 'bazi', 'reading'] },

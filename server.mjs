@@ -1823,6 +1823,10 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && (url.pathname === '/forecast' || url.pathname === '/forecast.html')) {
     return send(res, 200, fs.readFileSync(path.join(PUBLIC, 'forecast.html'), 'utf8'), 'text/html; charset=utf-8');
   }
+  // D3：剥洋葱简洁版（旧 /forecast 保留为专家详情页）
+  if (req.method === 'GET' && (url.pathname === '/forecast/lite' || url.pathname === '/forecast/lite.html')) {
+    return send(res, 200, fs.readFileSync(path.join(PUBLIC, 'forecast-lite.html'), 'utf8'), 'text/html; charset=utf-8');
+  }
   if (req.method === 'POST' && url.pathname === '/api/chart') {
     let raw = '';
     req.on('data', (c) => (raw += c));
