@@ -63,13 +63,13 @@
   .chip .dot { width: 8px; height: 8px; border-radius: 50%; }
 
   /* 表格 */
-  table.fc { width: 100%; border-collapse: collapse; font-size: 13px; }
-  /* 列多的表在窄屏可以横向滚，别硬挤成一团 */
-  table.fc { display: block; overflow-x: auto; }
-  table.fc thead, table.fc tbody { display: table; width: 100%; border-collapse: collapse; }
-  table.fc th, table.fc td { padding: 8px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  /* 列多的表在窄屏横向滚：滚动条放在外层容器上（给 table 加 display:block 会让 thead/tbody 各自算列宽，表头就和数据错开了） */
+  .tw { overflow-x: auto; }
+  table.fc { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.fc th, table.fc td { padding: 7px 7px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
   table.fc th:first-child, table.fc td:first-child { text-align: left; }
   table.fc th:nth-child(2), table.fc td:nth-child(2) { text-align: left; }
+  table.fc th:first-child, table.fc td:first-child { width: 34px; }
   table.fc th { color: var(--sub); font-weight: 500; font-size: 12px; }
   table.fc td.tl { text-align: left; }
   .up { color: var(--lu); } .down { color: var(--ji); } .flat { color: var(--sub); }
@@ -92,7 +92,7 @@
   .method .read b { color: var(--accent); font-weight: 600; }
 
   /* 成绩排行条 */
-  .rank-bar { height: 7px; border-radius: 4px; background: #eee5d5; overflow: hidden; min-width: 70px; display: inline-block; vertical-align: middle; }
+  .rank-bar { height: 6px; border-radius: 4px; background: #eee5d5; overflow: hidden; min-width: 52px; max-width: 52px; display: inline-block; vertical-align: middle; }
   .rank-bar i { display: block; height: 100%; background: var(--accent); }
 
   /* 折叠区 */
