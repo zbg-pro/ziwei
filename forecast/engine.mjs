@@ -13,6 +13,7 @@ import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
 import * as vd from './verdict.mjs';
 import { erfc, pAboveHalf, mcnemar, bhQ, wilson, bootCI } from './statmath.mjs';
+import { persistDir } from './baselines.mjs';
 
 // 对外仍然从 engine 导出，测试和工具不用改 import 路径
 export { erfc, pAboveHalf, mcnemar, bhQ, wilson };
@@ -101,7 +102,8 @@ export class Engine {
       const fresh = q.getCandles(this.db, 'binance', SYMBOLS.binance, interval, loadLimit);
       const lastMem = this.candles[interval].at(-1)?.ts || 0;
       const lastDb = fresh.at(-1)?.ts || 0;
-      if (fresh.length && lastDb > lastMem) this.candles[interval] = fresh;
+      // 库里更新或库里历史更长（比如刚跑完回填）都采用库里版本，让 2000 根历史立即生效
+      if (fresh.length && (lastDb > lastMem || fresh.length > this.candles[interval].length)) this.candles[interval] = fresh;
       else if (!this.candles[interval].length) this.candles[interval] = fresh;
     }
 
@@ -814,10 +816,10 @@ export class Engine {
     const keep = (r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
       && (want === 'all' || !want || r.code_ver === want);
     const rows = this.db.prepare(`SELECT f.model, f.target_ts, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim, f.code_ver,
-      s.actual_pct, s.actual_close, s.actual_open, s.dir_actual, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious,
-      COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close
+      s.actual_pct, s.actual_close, s.actual_open,
+      s.actual_open AS entry_open, s.actual_close AS exit_close,
+      s.dir_actual, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
-      LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
       WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
       .filter((r) => keep(r) && (!excludeSuspicious || !r.suspicious));
     const simCount = rows.filter((r) => r.sim).length;
@@ -853,8 +855,9 @@ export class Engine {
           return -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
         });
       const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct) && (r.dir_pred === 'up' || r.dir_pred === 'down'));
-      // 逐笔"毛收益"：D2 起优先按目标 K 线「开盘进 → 收盘出」算（真实可成交口径），
-      // 旧行缺开盘价时回退 close-to-close（actual_pct），并统计有多少笔用了新口径。
+      // 逐笔"毛收益"：D2 起新结算行按目标 K 线「开盘进 → 收盘出」算（真实可成交口径），
+      // 旧行没有 actual_open 时回退 close-to-close（actual_pct）——不从可变的 candles 表补算，
+      // 避免历史统计随 K 线表清理/重写而变；并统计有多少笔用了新口径。
       const rawBets = bets.map((r) => {
         const ex = execRawOf(r.dir_pred, r.entry_open, r.exit_close);
         return {
@@ -952,10 +955,9 @@ export class Engine {
     // 两条"零信息"基线：算出同一批时段里，永远押涨 / 永远押跌 各能中多少
     // 基线必须和上面同一口径（同一 scope），否则会出现"基线 163 个时段、模型只有 41 个"的错位
     const base = this.db.prepare(`SELECT f.target_ts, s.dir_actual, s.actual_pct, s.actual_close, s.actual_open,
-        COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close,
+        s.actual_open AS entry_open, s.actual_close AS exit_close,
         f.rerun, f.sim, f.code_ver
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
-      LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
       WHERE f.horizon=? AND f.target_ts>=? AND f.model='coin' GROUP BY f.target_ts`).all(horizon, since)
       .filter((r) => keep(r) && r.dir_actual && r.dir_actual !== 'flat');
     const bn = base.length;
@@ -966,8 +968,8 @@ export class Engine {
       .map((c) => [Number(c.ts), c]));
     const persistSlots = base.map((r) => {
       const prev = candleMap.get(Number(r.target_ts) - stepMs);
-      if (!prev || !Number.isFinite(prev.open) || !Number.isFinite(prev.close) || prev.open <= 0) return null;
-      return { ...r, pick: prev.close >= prev.open ? 'up' : 'down' };
+      const dir = prev ? persistDir([prev]) : null;
+      return dir ? { ...r, pick: dir } : null;
     }).filter(Boolean);
     const pushBase = (model, slots, pickOf) => {
       const n = slots.length;
@@ -1079,9 +1081,15 @@ export class Engine {
       let ece = 0;
       const out = bins.map((b) => {
         const freq = b.n ? b.up / b.n : null;
+        const yAvg = b.n ? b.ySum / b.n : null;   // 软标签（平盘=0.5），与 Brier 分解同一口径算 ECE
         const pAvg = b.n ? b.pSum / b.n : null;
-        if (b.n) ece += (b.n / N) * Math.abs((freq ?? 0) - (pAvg ?? 0.5));
-        return { lo: b.lo, hi: b.hi, n: b.n, pAvg: pAvg === null ? null : round(pAvg, 3), freqUp: freq === null ? null : round(freq * 100, 1) };
+        if (b.n) ece += (b.n / N) * Math.abs((yAvg ?? 0.5) - (pAvg ?? 0.5));
+        return {
+          lo: b.lo, hi: b.hi, n: b.n,
+          pAvg: pAvg === null ? null : round(pAvg, 3),
+          freqUp: freq === null ? null : round(freq * 100, 1),
+          yAvg: yAvg === null ? null : round(yAvg * 100, 1),
+        };
       });
       // Brier 分解（Murphy）：BS = 可靠性 − 分辨率 + 不确定性 + 箱内 p 方差 − 2×箱内协方差
       // 二元/软标签（平盘记 y=0.5）都适用；逐项能回答"概率差是因为偏得离谱（reliability 高）还是没区分度（resolution 低）"。
@@ -1127,9 +1135,8 @@ export class Engine {
     const want = ver === 'current' ? CODE_VER : ver;
     const rows = this.db.prepare(`SELECT f.model, f.p_up, f.dir_pred, f.rerun, f.sim, f.code_ver,
       s.actual_pct, s.actual_close, s.hit_dir, s.suspicious,
-      COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close
+      s.actual_open AS entry_open, s.actual_close AS exit_close
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
-      LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
       WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
       .filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
         && (want === 'all' || !want || r.code_ver === want) && !r.suspicious);
@@ -1162,9 +1169,8 @@ export class Engine {
     const want = ver === 'current' ? CODE_VER : ver;
     const rows = this.db.prepare(`SELECT f.target_ts, f.pct_pred, f.lo, f.hi, f.dir_pred, f.code_ver,
       s.actual_pct, s.actual_close, s.hit_dir, s.suspicious, f.sim, f.rerun,
-      COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close
+      s.actual_open AS entry_open, s.actual_close AS exit_close
       FROM forecasts f JOIN scores s ON s.forecast_id=f.id
-      LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
       WHERE f.horizon=? AND f.model=? AND f.target_ts>=? ORDER BY f.target_ts`).all(horizon, model, since);
     const use = rows.filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
       && (want === 'all' || !want || r.code_ver === want));

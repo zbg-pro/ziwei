@@ -6,13 +6,13 @@
 
 const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
 
-// 持续性方向：上一根的涨跌方向（close 相对前一根 close；只有一根时用 close vs open）
+// 持续性方向：上一根 K 线的实体方向（close >= open → up，否则 down）。
+// 与引擎 stats 的 persist 基线共用本函数（code review 修正：原先引擎用实体、本函数用 close-to-close，跳空时会相反）。
 export function persistDir(rows) {
   if (!rows || rows.length < 1) return null;
   const last = rows[rows.length - 1];
-  const base = rows.length >= 2 ? rows[rows.length - 2].close : last.open;
-  if (!Number.isFinite(last.close) || !Number.isFinite(base) || base <= 0) return null;
-  return last.close >= base ? 'up' : 'down';
+  if (!Number.isFinite(last.close) || !Number.isFinite(last.open) || last.open <= 0) return null;
+  return last.close >= last.open ? 'up' : 'down';
 }
 
 // EWMA 波动率（%）：对百分比收益的平方做指数加权，lambda 越大越平滑（RiskMetrics 常用 0.94）
@@ -34,10 +34,11 @@ export function ewmaVolPct(rows, { lambda = 0.94, warmup = 20 } = {}) {
 }
 
 // EWMA 波动率区间基准：以当前波动率给一个对称区间（默认正态 80% → z=1.2816）
+const Z_BY_LEVEL = { 0.8: 1.2815515655446004, 0.9: 1.6448536269514722, 0.95: 1.959963984540054 };
 export function ewmaBand(rows, { level = 0.8, lambda = 0.94, warmup = 20 } = {}) {
+  if (!(level in Z_BY_LEVEL)) throw new Error(`ewmaBand 只支持 0.8/0.9/0.95，收到 ${level}`);
   const vol = ewmaVolPct(rows, { lambda, warmup });
   if (vol === null) return null;
-  const z = level === 0.8 ? 1.2815515655446004 : 1;
-  const half = z * vol;
+  const half = Z_BY_LEVEL[level] * vol;
   return { vol, half, lo: -half, hi: half };
 }

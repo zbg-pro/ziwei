@@ -331,6 +331,8 @@ const cm = cal.models.find((m) => m.model === 'ens');
 ok(cm && cm.bins.reduce((a, b) => a + b.n, 0) === cm.n, '各箱样本数合计＝该模型总数');
 ok(cm.ece !== null && cm.ece >= 0 && cm.ece <= 100, 'ECE 是 0–100 的百分数', String(cm.ece));
 ok(cal.models.every((m) => m.bins.every((b) => b.n === 0 || (b.freqUp >= 0 && b.freqUp <= 100))), '箱内上涨频率合法');
+ok(cm && cm.brier !== null && cm.decompCheck !== null && Math.abs(cm.decompCheck - cm.brier) < 0.0002,
+  'Brier 分解在含平盘软标签 y=0.5 时仍自洽', `${cm?.decompCheck} vs ${cm?.brier}`);
 
 // ========== 四、结论（verdict）==========
 console.log('▍结论');
@@ -704,6 +706,27 @@ if (fs.existsSync(hoFile)) {
       fetchPage: async () => { calls++; return []; }, upsert: async () => {},
     });
     ok(r3.pages === 2 && calls === 2 && r3.rows === 0, '回填空页也按页边界前进，不会死循环', JSON.stringify(r3));
+    // OKX 语义：after=end 返回 ts<end 的最近 100 根、降序；250 根要分 3 页全部拿回，不能跳空
+    const okxAll = Array.from({ length: 250 }, (_, i) => ({ ts: s0 + i * step, open: 100 + i, high: 101 + i, low: 99 + i, close: 100 + i, volume: 1 }));
+    const okxStore = new Map();
+    const okxCalls = [];
+    const okxFetch = async ({ limit, end }) => {
+      okxCalls.push([limit, end]);
+      return okxAll.filter((r) => r.ts < end).slice(-limit).reverse();   // 最新在前、最多 limit 根
+    };
+    const rOkx = await backfillCandles({
+      interval: '1h', start: s0, end: s0 + 250 * step, pageSize: 100, direction: 'desc',
+      fetchPage: okxFetch, upsert: async (rows) => { for (const r of rows) okxStore.set(r.ts, r); },
+    });
+    ok(rOkx.pages === 3 && rOkx.rows === 250 && okxStore.size === 250 && !rOkx.truncated, 'OKX 降序回溯回填：250 根分 3 页无漏', JSON.stringify({ ...rOkx, rows: rOkx.rows }));
+    ok(okxAll.every((r) => okxStore.has(r.ts)), 'OKX 回填覆盖区间内每一根（无静默跳空）');
+    ok(okxCalls[0][0] === 100 && okxCalls[0][1] === s0 + 250 * step, 'OKX 每页按上限 100、从 end 向更早翻页', JSON.stringify(okxCalls[0]));
+    const okxStore2 = new Map();
+    const rOkxTrunc = await backfillCandles({
+      interval: '1h', start: s0, end: s0 + 250 * step, pageSize: 100, direction: 'desc', maxPages: 2,
+      fetchPage: okxFetch, upsert: async (rows) => { for (const r of rows) okxStore2.set(r.ts, r); },
+    });
+    ok(rOkxTrunc.truncated === true && rOkxTrunc.rows === 200, '回填达到 maxPages 必须标 truncated 而不是假装完成', JSON.stringify(rOkxTrunc));
   }
 
   // ③ 强基线：持续性方向 + EWMA 波动率/区间基准
@@ -711,7 +734,12 @@ if (fs.existsSync(hoFile)) {
     const up = Array.from({ length: 40 }, (_, i) => ({ ts: i, open: 100, high: 101 + i, low: 99, close: 100 + i * 0.5, volume: 1 }));
     const dn = up.map((r, i) => ({ ...r, open: 200, close: 200 - i * 0.5 }));
     ok(persistDir(up) === 'up' && persistDir(dn) === 'down', '持续性基线：上一根涨→up、跌→down');
+    ok(persistDir([{ open: 100, close: 101 }]) === 'up' && persistDir([{ open: 100, close: 99 }]) === 'down',
+      '持续性按 K 线实体方向（close vs open），与引擎 stats 同一函数');
     ok(persistDir([]) === null && ewmaVolPct(up.slice(0, 5)) === null, '样本不足的基线返回 null 不硬猜');
+    let ewmaBad = false;
+    try { ewmaBand(calm, { level: 0.7 }); } catch { ewmaBad = true; }
+    ok(ewmaBad, 'ewmaBand 不支持的置信水平显式抛错（不静默用错 z 值）');
     const calm = Array.from({ length: 80 }, (_, i) => ({ ts: i, open: 100, high: 100.1, low: 99.9, close: 100 * (1 + (i % 2 ? 0.0005 : -0.0005)), volume: 1 }));
     const shock = calm.map((r) => ({ ...r }));
     for (let i = 70; i < 80; i++) shock[i] = { ...shock[i], close: shock[i].close * (1 + (i % 2 ? 0.03 : -0.03)) };
@@ -751,6 +779,12 @@ if (fs.existsSync(hoFile)) {
     const close2 = prev2 * 1.015;
     d2Rows.push({ ts: d2Target, open: open2, high: close2 * 1.001, low: open2 * 0.999, close: close2, volume: 10 });
     d2Eng.candles['1h'] = d2Rows;
+    // 造一个跳空样本：上一根实体是涨（open=100 close=101），但相对再前一根收盘 110 是跌。
+    // 旧错误实现（close-to-close）会把 persist 判成 down；统一实体口径后必须是 up。
+    upsertCandles(d2, 'binance', 'BTCUSDT', '1h', [
+      { ts: d2Target - 2 * 3600e3, open: 110, high: 111, low: 109, close: 110, volume: 10 },
+      { ts: d2Target - 3600e3, open: 100, high: 102, low: 99, close: 101, volume: 10 },
+    ]);
     const okxClose = close2 * 1.001;
     upsertCandles(d2, 'okx', 'BTC-USDT', '1h', [{ ts: d2Target, open: open2, high: close2, low: open2, close: okxClose, volume: 10 }]);
     await d2Eng.settle('1h', d2Target);
@@ -768,13 +802,41 @@ if (fs.existsSync(hoFile)) {
       '账本标记使用开盘成交口径并公开滑点', JSON.stringify(momD2 && { execN: momD2.execN, basis: momD2.execBasis }));
     ok(momD2 && Math.abs(momD2.netPerBet - Math.round((expRaw - 0.1 - SLIPPAGE_PCT) * 1000) / 1000) < 1e-6,
       '账本净收益 = 开盘→收盘方向收益 − 成本 − 滑点', `${momD2?.netPerBet} vs ${expRaw}`);
-    ok(stD2.models.some((m) => m.model === 'persist' && m.dirN === 1), '持续性基线进入成绩单（与全押涨跌同批）');
+    const persistD2 = stD2.models.find((m) => m.model === 'persist');
+    ok(persistD2 && persistD2.dirN === 1 && persistD2.hit === 1, '持续性基线进入成绩单且按实体方向命中跳空样本', JSON.stringify(persistD2 && { dirN: persistD2.dirN, hit: persistD2.hit }));
     const calD2 = d2Eng.calibration('1h', 90, { scope: 'live' });
     const cmD2 = calD2.models.find((m) => m.model === 'ens');
     ok(cmD2 && cmD2.brier !== null && cmD2.reliability !== null && cmD2.resolution !== null && cmD2.uncertainty !== null,
       '校准结果带 Brier 分解字段');
     ok(cmD2 && Math.abs(cmD2.decompCheck - cmD2.brier) < 0.0002, 'Brier 分解恒等式自洽（含箱内方差/协方差项）', `${cmD2?.decompCheck} vs ${cmD2?.brier}`);
     d2.close();
+  }
+
+  // ⑥ 旧行缺 actual_open：回退 close-to-close（不从可变 candles 表补算），四接口扣费+滑点一致
+  {
+    const oldFile = path.join(tmp, 'd2old.db');
+    const od = openDb(oldFile);
+    const oe = new Engine(od, oldFile, bkDir);
+    const ts = Math.floor(Date.now() / 3600e3) * 3600e3 - 3600e3;
+    const fid = od.prepare(`INSERT INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim,code_ver)
+      VALUES ('x','1h',?,'meanrev','BTC',0.5,0.6,'up',0,1,'{}','oldrow',0,0,'test')`).run(ts).lastInsertRowid;
+    od.prepare(`INSERT INTO scores (forecast_id, actual_pct, actual_close, actual_open, dir_actual, hit_dir, abs_err, brier, suspicious, scored_at)
+      VALUES (?, 1.0, 105, NULL, 'up', 1, 0.5, 0.16, 0, 'x')`).run(fid);
+    // 故意放一根不同开盘价 95 的 K 线：旧行不能被隐式 JOIN 改口径
+    upsertCandles(od, 'binance', 'BTCUSDT', '1h', [{ ts, open: 95, high: 106, low: 94, close: 105, volume: 1 }]);
+    const mr = oe.stats('1h', 90, { scope: 'live' }).models.find((m) => m.model === 'meanrev');
+    ok(mr && mr.bets === 1 && mr.execN === 0 && mr.execFallbackN === 1 && mr.execBasis === 'close-fallback',
+      '旧行 actual_open=NULL → 回退 close-to-close 并如实标 execBasis', JSON.stringify(mr && { execN: mr.execN, basis: mr.execBasis }));
+    ok(mr && Math.abs(mr.netPerBet - 0.85) < 1e-6, '旧行账本净收益 = actual_pct − 0.1% − 0.05%', String(mr?.netPerBet));
+    const ser = oe.series('1h', 90, 'meanrev', { scope: 'live' });
+    ok(ser.length === 1 && Math.abs(ser[0].rawBet - 0.95) < 1e-6 && Math.abs(ser[0].bet - 0.85) < 1e-6,
+      '净值曲线与 stats 同口径（旧行回退 + 滑点）', JSON.stringify(ser[0]));
+    const gate = oe.gateSweep('1h', 90, { scope: 'live' }).models.find((m) => m.model === 'meanrev');
+    ok(gate && Math.abs(gate.cells[0].netPerBet - 0.85) < 1e-6, '门槛检验与 stats 同口径', String(gate && gate.cells[0].netPerBet));
+    const vdm = await import('./verdict.mjs');
+    const wmr = vdm.windowFacts(od, '1h', 90).models.find((m) => m.model === 'meanrev');
+    ok(wmr && Math.abs(wmr.netPerBet - 0.85) < 1e-6, '结论窗口统计与 stats 同口径', String(wmr && wmr.netPerBet));
+    od.close();
   }
 }
 
@@ -792,6 +854,8 @@ if (fs.existsSync(hoFile)) {
   ok(liteJs.includes("scope=live"), '简洁版横向对照只取 live 赛前口径');
   ok(/url\.pathname === '\/forecast\/lite'/.test(srv) && /forecast-lite\.html/.test(srv), 'server 新增 /forecast/lite 路由');
   ok(/id="s1"/.test(oldHtml) && /成绩单/.test(oldHtml), '旧 /forecast 页面保持存在、未被替换');
+  ok(['cur.state', 'last.title', 'stats.dataSpanDays', 'stats.vers', 'm.tier', 'm.dirN', 'm.hitRate', 'm.netPerBet', 'dir_pred', 'p_up', 'pct_pred']
+    .every((k) => liteJs.includes(k)), '简洁版取值字段与后端接口一致（含 tier/exec 口径/逐条预测字段）');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

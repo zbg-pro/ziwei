@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, upsertCandles } from '../forecast/db.mjs';
 import { fetchCandles } from '../forecast/sources.mjs';
-import { backfillCandles, INTERVAL_MS } from '../forecast/candle-backfill.mjs';
+import { backfillCandles, INTERVAL_MS, EXCHANGE_PAGE_LIMIT } from '../forecast/candle-backfill.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DB_FILE = process.env.FC_DB || path.join(ROOT, 'data', 'forecast.db');
@@ -27,11 +27,18 @@ const db = openDb(DB_FILE);
 const before = db.prepare(`SELECT COUNT(*) n, MIN(ts) a, MAX(ts) b FROM candles
   WHERE exchange=? AND symbol=? AND interval=?`).get(exchange, SYMBOLS[exchange], interval);
 
+// OKX 的 history-candles 是倒序回溯（after=更早）且单页上限 100；
+// binance 支持 startTime/endTime 正向分页。
+const direction = exchange === 'okx' ? 'desc' : 'asc';
 const res = await backfillCandles({
   interval,
   start,
   end,
-  fetchPage: ({ limit, start: s, end: e }) => fetchCandles(exchange, interval, { limit, start: s, end: e }),
+  direction,
+  pageSize: EXCHANGE_PAGE_LIMIT[exchange] || undefined,
+  fetchPage: ({ limit, start: s, end: e }) => (exchange === 'okx'
+    ? fetchCandles(exchange, interval, { limit, end: e })
+    : fetchCandles(exchange, interval, { limit, start: s, end: e })),
   upsert: (rows) => upsertCandles(db, exchange, SYMBOLS[exchange], interval, rows),
 });
 

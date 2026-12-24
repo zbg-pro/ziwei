@@ -60,7 +60,8 @@ for (const file of walk(HERE)) {
 }
 
 // ---------- 规则 2：预测台前端（入口 + public/forecast/** 拆出的模块）----------
-const frontendFiles = ['forecast.js', 'forecast.html'].map((name) => path.join(ROOT, 'public', name));
+const frontendFiles = ['forecast.js', 'forecast.html', 'forecast-lite.js', 'forecast-lite.html']
+  .map((name) => path.join(ROOT, 'public', name));
 const frontendDir = path.join(ROOT, 'public', 'forecast');
 if (fs.existsSync(frontendDir)) frontendFiles.push(...walk(frontendDir));
 for (const file of frontendFiles) {

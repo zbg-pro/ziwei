@@ -345,6 +345,7 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
     // 三态原样传递：abstain 就是弃权（不猜），别硬掰成 flat 冒充"看平"
     // 没有幅度（术数）就直接用模型给的三态，不能拿 null 去判方向（null 会被判成 flat）
     const dir = !hasPct ? v.dir : v.dir === 'abstain' ? 'abstain' : v.dir === 'flat' ? 'flat' : dirOf(pctR);
+    const volField = ewmaVol === null ? {} : { ewmaVol: round(ewmaVol) };
     return {
       model: m,
       pctPred: pctR,
@@ -359,8 +360,8 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
           : v.marketDetail
             ? { atr: round(atr), ...v.marketDetail }
           : v.seasonal
-            ? { atr: round(atr), ...v.seasonal, cold: v.cold || false }
-            : { atr: round(atr), ...(ewmaVol === null ? {} : { ewmaVol: round(ewmaVol) }), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false, ...(v.mktFeat ? { mktFeat: true } : {}) }),
+            ? { atr: round(atr), ...v.seasonal, cold: v.cold || false, ...volField }
+            : { atr: round(atr), ...volField, r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false, ...(v.mktFeat ? { mktFeat: true } : {}) }),
         ...(hasPct ? { half: round(half), halfFrom: q === null ? 'atr' : 'resid' } : {}),
       },
     };

@@ -327,14 +327,14 @@ function renderCharts() {
   }
 }
 
-// 成本口径切换：0.1 乐观 / 0.2 真实 taker / 0.3 含滑点。改一下三张图和账本一起重算
+// 成本口径切换：0.1 乐观 / 0.2 真实 taker / 0.3 保守；三档都额外扣 0.05% 往返滑点
 function renderCostChips() {
   const host = $('eqCostChips');
   if (!host) return;
   const opts = [
-    [0.1, '0.1% 乐观', '只算手续费，假设零滑点，是最宽松的一档'],
-    [0.2, '0.2% 真实 taker', '现货吃单双边的手续费量级，判断"能不能真做"主要看这一档'],
-    [0.3, '0.3% 含滑点', '再加点差与滑点，最保守的一档'],
+    [0.1, '手续费 0.1%（乐观）', '仅往返手续费 0.1% + 0.05% 往返滑点，是最宽松的一档'],
+    [0.2, '手续费 0.2%（taker）', '现货吃单双边手续费量级 + 0.05% 往返滑点，判断"能不能真做"主要看这一档'],
+    [0.3, '手续费 0.3%（保守）', '更高成本压力测试 + 0.05% 往返滑点，最保守的一档'],
   ];
   host.innerHTML = opts.map(([v, t, tip]) => `<button class="chip${Math.abs(state.cost - v) < 1e-9 ? ' on' : ''}" data-cost="${v}" title="${tip}">${t}</button>`).join('');
   host.querySelectorAll('button[data-cost]').forEach((b) => b.addEventListener('click', () => {
@@ -376,10 +376,10 @@ function renderLedger() {
       m.netWinRate === null ? '—' : `${fmt(m.netWinRate, 0)}%`,
     ];
   });
-  host.innerHTML = table(rows, ['方法', '下注笔数', '累计@0.1%', '累计@0.2%', '累计@0.3%', '最大回撤', '最长连亏', '盈亏比', '扣费后胜率']);
+  host.innerHTML = table(rows, ['方法', '下注笔数', '累计@费0.1%+滑', '累计@费0.2%+滑', '累计@费0.3%+滑', '最大回撤', '最长连亏', '盈亏比', '扣费后胜率']);
   const pos = list.filter((m) => m.netSum !== null && m.netSum > 0).length;
   const posReal = list.filter((m) => m.netSum02 !== null && m.netSum02 !== undefined && m.netSum02 > 0).length;
-  $('ldgNote').textContent = `${list.length} 条有下注（含抛硬币等对照） · 扣 0.1% 后 ${pos} 条为正，扣真实 0.2% 后 ${posReal} 条为正`;
+  $('ldgNote').textContent = `${list.length} 条有下注（含抛硬币等对照） · 手续费 0.1%+滑点 0.05% 后 ${pos} 条为正，手续费 0.2%+滑点 0.05% 后 ${posReal} 条为正`;
 
   // 一句话结论：全部由当前数据算出来；数据不够就直说不够，不硬编一句好听的话。
   // "正经方法"＝baseline 之外（抛硬币/全押涨跌/naive 这些不含信息量，不能算本事）。
@@ -397,16 +397,16 @@ function renderLedger() {
   if (!real.length || nMax === 0) {
     parts.push('这个窗口里正经方法一笔都没下注，账本暂时算不出结论。');
   } else if (big.length) {
-    parts.push(`真实成本 0.2% 下，<b>${big.length} 条</b>方法扣费后仍为正：${big.slice(0, 3).map((m) => `${nm(m.model)} ${m.netSum02 > 0 ? '+' : ''}${fmt(m.netSum02, 1)}%（${m.bets} 笔）`).join('、')}。`);
+    parts.push(`手续费 0.2%+滑点 0.05% 下，<b>${big.length} 条</b>方法扣费后仍为正：${big.slice(0, 3).map((m) => `${nm(m.model)} ${m.netSum02 > 0 ? '+' : ''}${fmt(m.netSum02, 1)}%（${m.bets} 笔）`).join('、')}。`);
   } else if (up.length) {
     // 有正的，但每一条都笔数太少 → 只能说"看着像赚，其实是运气"
-    parts.push(`真实成本 0.2% 下，${real.length} 条正经方法里只有 ${up.length} 条勉强为正：`
+    parts.push(`手续费 0.2%+滑点 0.05% 下，${real.length} 条正经方法里只有 ${up.length} 条勉强为正：`
       + `${up.slice(0, 2).map((m) => `${nm(m.model)} +${fmt(m.netSum02, 2)}%（${m.bets} 笔）`).join('、')}，`
       + (real.length > up.length
         ? `笔数这么少属于运气；其余 <b>${real.length - up.length} 条</b>扣费后都是亏的（最差 ${nm(worst.model)} ${fmt(worst.netSum02, 1)}%）。`
         : '笔数这么少属于运气。'));
   } else {
-    parts.push(`真实成本 0.2% 下，<b>${real.length} 条正经方法全部为负</b>（最好的 ${nm(best.model)} 也亏 ${fmt(best.netSum02, 1)}%，${best.bets} 笔）。`);
+    parts.push(`手续费 0.2%+滑点 0.05% 下，<b>${real.length} 条正经方法全部为负</b>（最好的 ${nm(best.model)} 也亏 ${fmt(best.netSum02, 1)}%，${best.bets} 笔）。`);
   }
   if (up.length && !big.length) {
     parts.push('也就是说：<b>目前没有任何一条方法证明自己能在真实手续费后赚钱</b>。');
@@ -509,7 +509,7 @@ function drawEquity(hostId, series, selected) {
   };
   const ranked = ids.map((id) => ({ id, v: last(id) })).filter((r) => r.v !== null).sort((a, b) => b.v - a.v);
   const best = ranked[0]; const worst = ranked[ranked.length - 1];
-  $('eqNote').textContent = `扣 ${state.cost}% 往返成本 · ${ids.length} 条方法`;
+  $('eqNote').textContent = `扣手续费 ${state.cost}% + 滑点 0.05% · ${ids.length} 条方法`;
   $('eqFoot').textContent = ranked.length
     ? `这段区间扣成本后：最好 ${(M[best.id] || {}).name || best.id} ${best.v > 0 ? '+' : ''}${fmt(best.v, 2)}%，最差 ${(M[worst.id] || {}).name || worst.id} ${worst.v > 0 ? '+' : ''}${fmt(worst.v, 2)}%；`
       + `${ranked.filter((r) => r.v > 0).length} / ${ranked.length} 条在 0 线以上。`

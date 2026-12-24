@@ -97,9 +97,8 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
   const want = ver === 'current' ? CODE_VER : ver;
   const rows = db.prepare(`SELECT f.model, f.target_ts, f.dir_pred, f.rerun, f.sim, f.code_ver,
       s.actual_pct, s.actual_close, s.dir_actual, s.hit_dir, s.suspicious,
-      COALESCE(s.actual_open, c.open) AS entry_open, COALESCE(s.actual_close, c.close) AS exit_close
+      s.actual_open AS entry_open, s.actual_close AS exit_close
     FROM forecasts f JOIN scores s ON s.forecast_id = f.id
-    LEFT JOIN candles c ON c.exchange='binance' AND c.symbol='BTCUSDT' AND c.interval=f.horizon AND c.ts=f.target_ts
     WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
     .filter((r) => !r.rerun && !r.sim && !r.suspicious && (want === 'all' || !want || r.code_ver === want));
 

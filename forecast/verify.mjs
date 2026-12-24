@@ -22,7 +22,8 @@ if (!Number.isFinite(target)) {
 
 const DB = openDb(dbFile);
 const rows = DB.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.dir_pred, f.lo, f.hi, f.rerun, f.sim,
-  s.actual_pct, s.actual_close, s.actual_gate, s.actual_bfx, s.spread_pct, s.dir_actual, s.hit_dir,
+  s.actual_pct, s.actual_close, s.actual_gate, s.actual_bfx, s.actual_okx, s.actual_open,
+  s.spread_pct, s.dir_actual, s.hit_dir,
   s.abs_err, s.brier, s.in_interval, s.suspicious
   FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
   WHERE f.horizon=? AND f.target_ts=? ORDER BY f.id`).all(horizon, target);
@@ -44,9 +45,10 @@ const actual = (close.close / prev.close - 1) * 100;
 const dirActual = actual >= 0.1 ? 'up' : actual <= -0.1 ? 'down' : 'flat';
 const gate = getClose(DB, 'gate', 'BTC_USDT', horizon, target);
 const bfx = getClose(DB, 'bitfinex', 'BTCUSD', horizon, target);
-const spread = [close.close, gate, bfx].filter((x) => Number.isFinite(x)).length > 1
-  ? ((Math.max(...[close.close, gate, bfx].filter((x) => Number.isFinite(x)))
-    - Math.min(...[close.close, gate, bfx].filter((x) => Number.isFinite(x))) ) / close.close) * 100
+const okx = getClose(DB, 'okx', 'BTC-USDT', horizon, target);
+const prices = [close.close, gate, bfx, okx].filter((x) => Number.isFinite(x));
+const spread = prices.length > 1
+  ? ((Math.max(...prices) - Math.min(...prices)) / close.close) * 100
   : null;
 
 let bad = 0;
@@ -54,7 +56,7 @@ const r3 = (n) => Math.round(n * 1000) / 1000;
 const isNum = (v) => v !== null && v !== undefined && Number.isFinite(v);
 
 console.log(`目标 ${horizon} ${new Date(target).toISOString()}  前收 ${prev.close}  收盘 ${close.close}`);
-console.log(`重算实际：${r3(actual)}%  方向 ${dirActual}  gate ${gate ?? '—'}  bitfinex ${bfx ?? '—'}  价差 ${isNum(spread) ? r3(spread) + '%' : '—（只有一家）'}\n`);
+console.log(`重算实际：${r3(actual)}%  方向 ${dirActual}  open ${r3(close.open)}  gate ${gate ?? '—'}  bitfinex ${bfx ?? '—'}  okx ${okx ?? '—'}  价差 ${isNum(spread) ? r3(spread) + '%' : '—（只有一家）'}\n`);
 
 console.log('模型      预测%    概率    方向      实际%   命中  误差%   Brier   区间');
 for (const r of rows) {
