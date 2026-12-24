@@ -773,6 +773,9 @@ export class Engine {
         abstain: n - dirN,                                        // 弃权（含平盘）
         abstainRate: n ? round(((n - dirN) / n) * 100, 1) : null,
         hitRate: rate === null ? null : round(rate * 100, 1),
+        // 反指命中率：把方向反过来用能中多少。只用来发现"方向映射写反了"这种情况，
+        // 样本少时这个数同样没意义，所以页面只在 dirN≥10 且命中率低时才提示。
+        invHitRate: rate === null ? null : round(((dirN - hit) / dirN) * 100, 1),
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
         ciLowBoot: bci ? round(bci[0] * 100, 1) : null,

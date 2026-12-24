@@ -99,7 +99,40 @@ export function createRoutes(ctx) {
         },
         pending: { '1h': pending1h, '1d': pending1d },
         overdue: { '1h': overdue1h, '1d': overdue1d },
-        candles: candles.map((c) => ({ ...c, last: Number(c.last), ageMin: Math.round((now - Number(c.last)) / 60e3) })),
+        // 时效按"这根线什么时候收线"算：ts 是开盘时间，1h 的 ts=06:00 那根到 07:00 才算收线。
+        // 原来直接 now - ts 会把"正常的最新一根"算成 88 分钟前，看着像断流。
+        candles: candles.map((c) => {
+          const period = c.interval === '1h' ? 3600e3 : 86400e3;
+          const closeAt = Number(c.last) + period;
+          return {
+            ...c,
+            last: Number(c.last),
+            ageMin: Math.round((now - Number(c.last)) / 60e3),
+            lagMin: Math.round((now - closeAt) / 60e3),   // ≤0 = 正常（最新一根还没到/刚到收线）
+          };
+        }),
+        // 多源健康：主源之外若都停更，交叉校验形同虚设，页面要明说"单源运行"
+        sources: (() => {
+          const byEx = new Map();
+          for (const c of candles) {
+            if (c.interval !== '1h') continue;
+            const period = 3600e3;
+            const lag = Math.round((now - (Number(c.last) + period)) / 60e3);
+            byEx.set(c.exchange, lag);
+          }
+          const primary = byEx.has('binance') ? byEx.get('binance') : null;
+          const others = [...byEx.entries()].filter(([ex]) => ex !== 'binance')
+            .map(([exchange, lagMin]) => ({ exchange, lagMin, stale: lagMin > 180 }));
+          const staleCount = others.filter((o) => o.stale).length;
+          return {
+            primary, others,
+            singleSource: others.length === 0 || staleCount === others.length,
+            note: others.length === 0 ? '没有第二数据源'
+              : staleCount === others.length ? `主源 binance 正常；${others.map((o) => o.exchange).join('、')} 停更，目前是单源运行，交叉校验暂不可用`
+                : staleCount ? `部分备源停更（${others.filter((o) => o.stale).map((o) => o.exchange).join('、')}）`
+                  : '三源都在更新，交叉校验可用',
+          };
+        })(),
         jobs24: jobs,
         due: {
           hourSettle: new Date(hour + 65 * 60e3).toISOString(),   // 下一个整点 +05 分

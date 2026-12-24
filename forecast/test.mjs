@@ -433,6 +433,7 @@ ok(mcnemar(4, 3).p > 0.5, '4 比 3（样本很小）不该显著', String(mcnema
   ok(m.edge === -10, '超同批基线：60% vs 70% → −10pt', String(m.edge));
   ok(m.probN === 40 && m.brier === 0.16, '概率评分只算表态行（不被弃权稀释）', `${m.probN}/${m.brier}`);
   ok(m.bias === 0.24, '幅度偏差：只挑涨的时段下注，平均高估 0.24', String(m.bias));
+  ok(m.invHitRate === 40, '反指命中率 = 1 − 命中率（24/40 → 40%）', String(m.invHitRate));
 }
 
 // ⑮ 封存检验产物自洽（存在才验，没跑过不算失败）
@@ -449,5 +450,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 4 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);

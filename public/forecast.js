@@ -772,7 +772,7 @@ async function renderRank() {
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
       (hr === null || (state.horizon === '1d' && m.dirN < 30))
         ? `<span class="badge warn">样本不足</span> <span class="mutedsm">${m.dirN}/120 天</span>`
-        : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm" title="95% 置信区间跨过 50%，也就是还分不清是不是瞎猜">±</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}`,
+        : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm" title="95% 置信区间跨过 50%，也就是还分不清是不是瞎猜">±</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}${(m.dirN >= 10 && hr !== null && hr <= 40 && m.invHitRate !== null) ? ` <span class="mutedsm" title="把它的方向反过来用，能中 ${m.invHitRate}%。样本只有 ${m.dirN} 次，先当'可能写反了'的线索，别当策略">↺ 反指 ${m.invHitRate}%</span>` : ''}`,
       m.edge === null || m.edge === undefined ? '<span class="mutedsm">—</span>'
         : `<span class="${m.edge > 0 ? 'up' : 'down'}">${m.edge > 0 ? '+' : ''}${fmt(m.edge, 1)}pt</span>`,
       // 交易视角：每笔期望收益 + 累计。命中率高但每笔期望为负 → 这套规则赚不到钱
@@ -1097,13 +1097,22 @@ async function renderPulse() {
   const utcHour = (ms) => (ms ? `${new Date(ms).toISOString().slice(5, 16).replace('T', ' ')} UTC` : '—');
   // ageMin 是从 K 线"开盘时间"算的，日线看着会很吓人（一根 24 小时），
   // 所以这里只说"已收到哪一根"，只有明显落后才报红。
-  const staleH = (c) => c.interval === '1h' ? c.ageMin > 180 : c.ageMin > 2 * 1440;
+  // lagMin 是"距离本该收线的时间过了多久"，≤0 表示最新一根还在正常范围
+  // 1h 正常时 lag 在 0~60 分之间跳；1d 正常时最长能到 24 小时，所以阈值必须分开
+  const staleH = (c) => (Number.isFinite(c.lagMin)
+    ? c.lagMin > (c.interval === '1h' ? 120 : 26 * 60)
+    : (c.interval === '1h' ? c.ageMin > 240 : c.ageMin > 2 * 1440));
   const cnd = (h.candles || []).filter((c) => c.exchange === 'binance').map((c) => (c.interval === '1d'
     ? `1d 已收到 ${utcDay(c.last)} 这根`
     : `1h 已收到 ${utcHour(c.last)} 这根`) + (staleH(c) ? ' <span class="down">（落后）</span>' : '')).join(' · ');
   $('pulseHealth').innerHTML = `<b>调度心跳：</b>${tick} · 已运行 ${Math.round(h.uptime / 60)} 分 · 待结算 1h ${h.pending['1h']} / 1d ${h.pending['1d']}`
     + (h.overdue['1h'] || h.overdue['1d'] ? ` · <span class="down">到期未结 1h ${h.overdue['1h']} / 1d ${h.overdue['1d']}</span>` : ' · 无积压')
     + `<br><b>行情（binance 主源）：</b>${cnd || '—'}`
+    + (h.sources
+      ? `<br><b>数据源：</b>${h.sources.singleSource
+        ? `<span class="warn">${h.sources.note}（结算只用主源收盘价；分歧检测暂不可用）</span>`
+        : h.sources.note}`
+      : '')
     + `<br><b>掉线告警：</b>${
       (h.jobs24 || []).some((j) => j.name === 'alert')
         ? '最近 24 小时触发过（见下方日志）'
