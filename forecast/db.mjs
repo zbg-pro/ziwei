@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS scores (
   actual_gate REAL, actual_bfx REAL, spread_pct REAL,
   dir_actual TEXT, hit_dir INTEGER,
   abs_err REAL, brier REAL, in_interval INTEGER,
-  suspicious INTEGER DEFAULT 0, scored_at TEXT
+  suspicious INTEGER DEFAULT 0, scored_at TEXT,
+  source_exchange TEXT, source_close_ts INTEGER, source_meta TEXT
 );
 CREATE TABLE IF NOT EXISTS backups (
   id INTEGER PRIMARY KEY AUTOINCREMENT, file TEXT, bytes INTEGER, created_at TEXT, kind TEXT
@@ -71,6 +72,10 @@ export function openDb(file) {
     db.exec("UPDATE forecasts SET code_ver='legacy' WHERE code_ver IS NULL");
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_fc_ver ON forecasts(horizon, code_ver)');
+  // B4 结算来源声明：新增字段只增不减，旧行保持 NULL（读取时按 legacy 声明展示，不改写历史）
+  for (const col of ['source_exchange TEXT', 'source_close_ts INTEGER', 'source_meta TEXT']) {
+    try { db.exec(`ALTER TABLE scores ADD COLUMN ${col}`); } catch {}
+  }
   return db;
 }
 
@@ -98,6 +103,12 @@ export function getClose(db, exchange, symbol, interval, ts) {
   const r = db.prepare('SELECT close FROM candles WHERE exchange=? AND symbol=? AND interval=? AND ts=?')
     .get(exchange, symbol, interval, ts);
   return r ? r.close : null;
+}
+
+// 结算来源声明要带抓取时间：同一根 K 线的 close + fetched_at
+export function getCandleRow(db, exchange, symbol, interval, ts) {
+  return db.prepare('SELECT close, fetched_at FROM candles WHERE exchange=? AND symbol=? AND interval=? AND ts=?')
+    .get(exchange, symbol, interval, ts) || null;
 }
 
 // ---------- 市场结构 ----------
@@ -151,11 +162,14 @@ export function pendingTargets(db, horizon, sinceTs, untilTs = null) {
 export function saveScore(db, forecastId, s) {
   db.prepare(`INSERT OR IGNORE INTO scores
     (forecast_id, actual_pct, actual_close, actual_gate, actual_bfx, spread_pct,
-     dir_actual, hit_dir, abs_err, brier, in_interval, suspicious, scored_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+     dir_actual, hit_dir, abs_err, brier, in_interval, suspicious, scored_at,
+     source_exchange, source_close_ts, source_meta)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(forecastId, s.actualPct, s.actualClose, s.actualGate, s.actualBfx, s.spreadPct,
       s.dirActual, s.hitDir, s.absErr, s.brier, s.inInterval, s.suspicious ? 1 : 0,
-      new Date().toISOString());
+      s.scoredAt || new Date().toISOString(),
+      s.sourceExchange || null, s.sourceCloseTs ?? null,
+      s.sourceMeta ? JSON.stringify(s.sourceMeta) : null);
 }
 
 // 某模型最近 N 条已结算记录的 Brier / 命中，用于组合权重和成绩单

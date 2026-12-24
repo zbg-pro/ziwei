@@ -9,6 +9,7 @@
 import { MODELS, BENCH_MODELS } from './models.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
+import { settlementOf, settlementLine } from './settlement.mjs';
 import { pAboveHalf, bhQ, wilson, bootCI } from './statmath.mjs';
 
 const HOUR = 3600e3;
@@ -75,7 +76,8 @@ const winDaysOf = (horizon) => (horizon === '1h' ? 90 : 365);   // 1d 一天才 
 // 只看 sim=0：成绩单口径。rerun=1 的补算行不算成绩，但要在结论里说明"只有补算记录"。
 export function slotFacts(db, horizon, targetTs, now = Date.now()) {
   const rows = db.prepare(`SELECT f.id, f.model, f.dir_pred, f.pct_pred, f.p_up, f.rerun, f.code_ver,
-      s.actual_pct, s.dir_actual, s.hit_dir, s.suspicious, s.spread_pct, s.scored_at
+      s.actual_pct, s.actual_close, s.actual_gate, s.actual_bfx, s.dir_actual, s.hit_dir,
+      s.suspicious, s.spread_pct, s.scored_at, s.source_exchange, s.source_close_ts, s.source_meta
     FROM forecasts f LEFT JOIN scores s ON s.forecast_id = f.id
     WHERE f.horizon=? AND f.target_ts=? AND f.sim=0
     ORDER BY f.id`).all(horizon, targetTs);
@@ -211,7 +213,10 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
   // ④ 数据可疑（三源价差过大）
   const suspect = f.scored.find((r) => r.suspicious);
   if (suspect) {
+    const sm = settlementOf(suspect, { horizon, targetTs });
+    if (sm) evidence.settlement = sm;
     lines.push(`本期实际涨跌 ${pct(f.scored[0].actual_pct)}，但三家交易所收盘价最大价差 ${round(suspect.spread_pct, 2)}%，超过 0.5% 门槛。`);
+    if (sm) lines.push(settlementLine(sm));
     lines.push('处理：本期标记"数据可疑"，不计入成绩、不出结论，避免拿脏数据误导判断。');
     return out('unreliable', '数据可疑，本期不算数');
   }
@@ -230,9 +235,12 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
     rightModels: right.map((r) => r.model), wrongModels: wrong.map((r) => r.model),
     abstainModels: abst.map((r) => r.model),
   };
+  const sm = settlementOf(f.scored[0], { horizon, targetTs });
+  if (sm) evidence.settlement = sm;
 
   const dirWord = dirActual === 'up' ? '上涨' : dirActual === 'down' ? '下跌' : '几乎平盘';
   lines.push(`本期（${slotLabel(horizon, targetTs)}）实际${dirWord} ${pct(actual)}（${dirActual}）。`);
+  if (sm) lines.push(settlementLine(sm));
   if (!said.length) {
     lines.push(`所有 ${f.scored.length} 条方法都弃权或判平，本期没有可比的方向对错。`);
   } else if (dirActual === 'flat') {

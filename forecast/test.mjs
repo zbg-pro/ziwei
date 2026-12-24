@@ -399,6 +399,7 @@ ok(vd.listVerdicts(db, '1h', { limit: 10 }).length >= 1, '历史可列');
 const dig = eng.digestText();
 ok(dig.startsWith('【BTC 日线'), '推送标题写清周期与日期', dig.split('\n')[0]);
 ok(/结论：/.test(dig) && /120/.test(dig), '样本不够时必须说差多少（日线门槛 120 天），不能只写"暂无结论"');
+ok(/结算来源：/.test(dig), '推送写明结算来源声明（B4）');
 ok(/详情：http:\/\//.test(dig), '推送带详情链接');
 ok(!/logit|ens\b|mom5|meanrev|baseZhi/.test(dig), '推送里不出现模型英文名');
 ok(dig.split('\n').length <= 12, '一屏能读完（≤12 行）', String(dig.split('\n').length));
@@ -523,6 +524,71 @@ if (fs.existsSync(hoFile)) {
   ok(ho.gate.every((g) => g.chosen >= 0 && Number.isFinite(g.holdoutNet)), '门槛检验数值齐全');
 }
 
+// ⑯ 结算来源声明（B4）：主源/时点/分歧处理必须落库，并出现在结论与推送里
+{
+  const b4File = path.join(tmp, 'b4.db');
+  const b4 = openDb(b4File);
+  const b4Eng = new Engine(b4, b4File, bkDir);
+  const b4Anchor = Math.floor(Date.now() / 3600e3) * 3600e3;
+  const b4Rows = fakeCandles(80, b4Anchor - 80 * 3600e3, 3600e3, 100);
+  upsertCandles(b4, 'binance', 'BTCUSDT', '1h', b4Rows);
+  b4Eng.candles['1h'] = b4Rows;
+  b4Eng.candles['1d'] = fakeCandles(80, 1_700_000_000_000, 86400e3, 100);
+  b4Eng.lastFetch = Date.now();
+
+  // ① 只有主源：必须明示单源运行，不能假装做过交叉校验
+  const b4t1 = b4Rows.at(-1).ts + 3600e3;
+  await b4Eng.predict('1h', b4t1);
+  const b4prev1 = b4Rows.at(-1).close;
+  const b4close1 = b4prev1 * 1.01;
+  b4Rows.push({ ts: b4t1, open: b4prev1, high: b4close1, low: b4prev1, close: b4close1, volume: 10 });
+  b4Eng.candles['1h'] = b4Rows;
+  await b4Eng.settle('1h', b4t1);
+  const b4r1 = b4.prepare(`SELECT f.model, s.* FROM scores s JOIN forecasts f ON f.id=s.forecast_id WHERE f.target_ts=?`).get(b4t1);
+  const b4m1 = b4r1 && b4r1.source_meta ? JSON.parse(b4r1.source_meta) : null;
+  ok(b4r1 && b4r1.source_exchange === 'binance', '结算记录写入主源 binance', String(b4r1 && b4r1.source_exchange));
+  ok(b4r1 && b4r1.source_close_ts === b4t1 + 3600e3, '结算记录写入目标 K 线收线时点', String(b4r1 && b4r1.source_close_ts));
+  ok(b4m1 && b4m1.singleSource === true && b4m1.decision === 'used', '只有主源 → 声明单源运行、正常结算', JSON.stringify(b4m1 && { s: b4m1.singleSource, d: b4m1.decision }));
+  ok(b4m1 && b4m1.thresholdPct === 0.5 && /0\.5%/.test(b4m1.rule || ''), '声明带分歧门槛 0.5% 与处理规则', b4m1 && b4m1.rule);
+  ok(b4m1 && b4m1.scoredAt && b4m1.closeTs === b4t1 + 3600e3, '声明带收线时点与结算写入时点', JSON.stringify(b4m1 && { closeTs: b4m1.closeTs, scoredAt: b4m1.scoredAt }));
+  const b4v1 = vd.buildVerdict(b4, '1h', b4t1);
+  ok(b4v1.lines.some((l) => /结算来源/.test(l) && /binance/i.test(l) && /单源/.test(l)), '结论正文写明结算来源与单源状态', b4v1.lines.find((l) => /结算来源/.test(l)));
+  ok(b4v1.evidence.settlement?.singleSource === true, '结论证据带 settlement 声明');
+
+  // ② 三家同根在库、价差 ≤0.5%：列出来源清单并通过交叉校验
+  const b4t2 = b4t1 + 3600e3;
+  await b4Eng.predict('1h', b4t2);
+  const b4prev2 = b4Rows.at(-1).close;
+  const b4close2 = b4prev2 * 1.02;
+  b4Rows.push({ ts: b4t2, open: b4prev2, high: b4close2, low: b4prev2, close: b4close2, volume: 10 });
+  b4Eng.candles['1h'] = b4Rows;
+  upsertCandles(b4, 'gate', 'BTC_USDT', '1h', [{ ts: b4t2, open: b4prev2, high: b4close2, low: b4prev2, close: b4close2 * 1.002, volume: 10 }]);
+  upsertCandles(b4, 'bitfinex', 'BTCUSD', '1h', [{ ts: b4t2, open: b4prev2, high: b4close2, low: b4prev2, close: b4close2 * 0.998, volume: 10 }]);
+  await b4Eng.settle('1h', b4t2);
+  const b4r2 = b4.prepare(`SELECT s.* FROM scores s JOIN forecasts f ON f.id=s.forecast_id WHERE f.target_ts=? LIMIT 1`).get(b4t2);
+  const b4m2 = b4r2 && b4r2.source_meta ? JSON.parse(b4r2.source_meta) : null;
+  ok(b4m2 && b4m2.singleSource === false && b4m2.sources?.length === 3, '三家都有报价 → 非单源且来源清单含 3 家', JSON.stringify(b4m2 && { single: b4m2.singleSource, n: b4m2.sources?.length }));
+  ok(b4m2 && b4m2.spreadPct > 0 && b4m2.spreadPct <= 0.5 && b4m2.decision === 'used' && b4r2.suspicious === 0, '价差 ≤0.5% → 交叉校验通过、不标可疑', JSON.stringify(b4m2 && { spread: b4m2.spreadPct, d: b4m2.decision }));
+  const b4v2 = vd.buildVerdict(b4, '1h', b4t2);
+  ok(b4v2.lines.some((l) => /结算来源/.test(l) && /gate/.test(l) && /bitfinex/.test(l)), '结论正文列出校验源', b4v2.lines.find((l) => /结算来源/.test(l)));
+
+  // ③ 有第二源且价差 >0.5%：标数据可疑、不计成绩，结论照样写明来源与分歧处理
+  const b4t3 = b4t2 + 3600e3;
+  await b4Eng.predict('1h', b4t3);
+  const b4prev3 = b4Rows.at(-1).close;
+  const b4close3 = b4prev3 * 1.01;
+  b4Rows.push({ ts: b4t3, open: b4prev3, high: b4close3, low: b4prev3, close: b4close3, volume: 10 });
+  b4Eng.candles['1h'] = b4Rows;
+  upsertCandles(b4, 'gate', 'BTC_USDT', '1h', [{ ts: b4t3, open: b4prev3, high: b4close3, low: b4prev3, close: b4close3 * 1.01, volume: 10 }]);
+  await b4Eng.settle('1h', b4t3);
+  const b4r3 = b4.prepare(`SELECT s.* FROM scores s JOIN forecasts f ON f.id=s.forecast_id WHERE f.target_ts=? LIMIT 1`).get(b4t3);
+  const b4m3 = b4r3 && b4r3.source_meta ? JSON.parse(b4r3.source_meta) : null;
+  ok(b4r3 && b4r3.suspicious === 1 && b4m3?.decision === 'suspicious', '价差 >0.5% → 标数据可疑', JSON.stringify(b4m3 && { spread: b4m3.spreadPct, d: b4m3.decision }));
+  ok(b4m3 && /0\.5%/.test(b4m3.rule || ''), '可疑期声明仍写明分歧处理规则');
+  const b4v3 = vd.buildVerdict(b4, '1h', b4t3);
+  ok(b4v3.state === 'unreliable' && b4v3.lines.some((l) => /结算来源/.test(l) && /0\.5%|可疑/.test(l)), '可疑期结论正文写明来源与分歧处理', b4v3.lines.join(' | '));
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组断言）');
 process.exit(bad ? 1 : 0);

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as q from './db.mjs';
 import * as vd from './verdict.mjs';
+import { SETTLE_PRIMARY, SETTLE_RULE, SETTLE_SPREAD_MAX_PCT, settlementOf } from './settlement.mjs';
 import { CODE_VER } from './version.mjs';
 
 const json = (res, obj, code = 200) => {
@@ -37,15 +38,23 @@ export function createRoutes(ctx) {
     if (p === '/api/fc/status') {
       const day = Math.floor(Date.now() / 86400e3) * 86400e3;
       const today = db.prepare(`SELECT * FROM forecasts WHERE horizon='1d' AND target_ts=? AND sim=0 ORDER BY id`).all(day);
-      const yesterday = db.prepare(`SELECT f.model, f.dir_pred, f.pct_pred, f.p_up, s.actual_pct, s.hit_dir, s.abs_err, s.brier,
-        s.in_interval, s.spread_pct, s.suspicious FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
+      const yesterday = db.prepare(`SELECT f.model, f.dir_pred, f.pct_pred, f.p_up, s.actual_pct, s.actual_close,
+        s.actual_gate, s.actual_bfx, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.spread_pct, s.suspicious,
+        s.scored_at, s.source_exchange, s.source_close_ts, s.source_meta
+        FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
         WHERE f.horizon='1d' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(day - 86400e3);
       const hour = Math.floor(Date.now() / 3600e3) * 3600e3;
       // 本小时（正在走的那根）和下一小时都取，页面优先显示本小时
       const hourCur = q.getForecasts(db, '1h', hour);
       const hourNext = q.getForecasts(db, '1h', hour + 3600e3);
-      const hourLast = db.prepare(`SELECT f.model, f.pct_pred, s.actual_pct, s.hit_dir FROM forecasts f
-        LEFT JOIN scores s ON s.forecast_id=f.id WHERE f.horizon='1h' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(hour - 3600e3);
+      const hourLast = db.prepare(`SELECT f.model, f.pct_pred, s.actual_pct, s.actual_close, s.actual_gate, s.actual_bfx,
+        s.hit_dir, s.spread_pct, s.suspicious, s.scored_at, s.source_exchange, s.source_close_ts, s.source_meta
+        FROM forecasts f LEFT JOIN scores s ON s.forecast_id=f.id
+        WHERE f.horizon='1h' AND f.target_ts=? AND f.sim=0 ORDER BY f.id`).all(hour - 3600e3);
+      const settlementForRows = (rows, h, ts) => {
+        const r = rows.find((x) => x.actual_pct !== null && x.actual_pct !== undefined) || rows[0];
+        return r ? settlementOf(r, { horizon: h, targetTs: ts }) : null;
+      };
       // 实时价与在途涨跌：取主源最近两根 1h / 1d K 线（引擎每 10 分钟刷新一次）
       const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
       const hh = db.prepare(`SELECT ts,close FROM candles WHERE exchange='binance' AND symbol='BTCUSDT' AND interval='1h' ORDER BY ts DESC LIMIT 2`).all();
@@ -64,9 +73,11 @@ export function createRoutes(ctx) {
         todayTarget: day,
         today: today.map((f) => ({ model: f.model, pct: f.pct_pred, pUp: f.p_up, lo: f.lo, hi: f.hi, dir: f.dir_pred, rerun: !!f.rerun })),
         yesterday,
+        yesterdaySettlement: settlementForRows(yesterday, '1d', day - 86400e3),
         hourCur,
         hourNext,
         hourLast,
+        hourLastSettlement: settlementForRows(hourLast, '1h', hour - 3600e3),
         webhook: !!q.getSetting(db, 'feishuWebhook', '').trim(),
         lastPush: q.getSetting(db, 'lastPush', ''),
         backups: q.listBackups(db, ctx.backupsDir).length,
@@ -143,6 +154,18 @@ export function createRoutes(ctx) {
             ts: m.ts,
             ageMin: Math.round((now - m.ts) / 60e3),
             basisPct: m.basis, fundingPct: m.funding, lsr: m.lsr, oi: m.oi,
+          };
+        })(),
+        // 结算来源声明（B4）：规则 + 最近一条已结算记录的完整声明
+        settlement: (() => {
+          const lastRow = db.prepare(`SELECT f.horizon, f.target_ts, s.* FROM scores s
+            JOIN forecasts f ON f.id=s.forecast_id
+            WHERE s.actual_pct IS NOT NULL ORDER BY s.scored_at DESC, f.target_ts DESC LIMIT 1`).get();
+          return {
+            primary: SETTLE_PRIMARY,
+            thresholdPct: SETTLE_SPREAD_MAX_PCT,
+            rule: SETTLE_RULE,
+            last: lastRow ? settlementOf(lastRow, { horizon: lastRow.horizon, targetTs: lastRow.target_ts }) : null,
           };
         })(),
         jobs24: jobs,

@@ -735,6 +735,33 @@ function attachEquityHover(host, pts, ids, series, geo) {
 }
 
 // 今日预测 + 概览
+// B4 结算来源声明：页面与推送共用同一套话术（主源/时点/分歧处理）
+function fmtUtcTs(v) {
+  if (v === null || v === undefined) return '—';
+  const ms = typeof v === 'number' ? v : Date.parse(v);
+  if (!Number.isFinite(ms)) return '—';
+  return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+function settlementLineHtml(meta, fallbackRule) {
+  if (!meta) {
+    return `<b>结算来源：</b>主源 binance 收盘价（本期尚无已结算记录）· 规则：${esc(fallbackRule || '有第二源时最大价差 > 0.5% 标数据可疑、不计成绩。')}`;
+  }
+  const checks = (meta.sources || []).filter((s) => s.role === 'check').map((s) => s.exchange);
+  const spread = meta.spreadPct === null || meta.spreadPct === undefined
+    ? '无第二源可算价差'
+    : `最大价差 ${meta.spreadPct}%`;
+  const decision = meta.decision === 'suspicious'
+    ? `<span class="down">价差 > ${meta.thresholdPct}%，标数据可疑、不计成绩</span>`
+    : meta.singleSource
+      ? `<span class="warn">单源运行，未做交叉校验</span>`
+      : `<span class="up">价差 ≤ ${meta.thresholdPct}%，交叉校验通过</span>`;
+  const legacy = meta.legacy ? ' <span class="muted">（B4 前的历史记录未单独登记来源，按当时已有的收盘价列还原）</span>' : '';
+  return `<b>结算来源：</b>主源 <b>${esc(meta.primary)}</b> 收盘价 · 目标收线 ${fmtUtcTs(meta.closeTs)} · 结算写入 ${fmtUtcTs(meta.scoredAt)} · `
+    + `${checks.length ? `校验源 ${esc(checks.join('、'))}` : '无第二源'} · ${spread} · ${decision}`
+    + `<br><span class="mutedsm">分歧处理：${esc(meta.rule || fallbackRule || '')}${legacy}</span>`;
+}
+
 function renderToday(st) {
   const d = state.horizon;
   const isH = d === '1h';
@@ -837,6 +864,11 @@ function renderToday(st) {
       ];
     });
     $('prevTable').innerHTML = table(rowsHtml, ['方法', '预测', '实际', '方向', '幅度误差', '']);
+  }
+  const settleEl = $('settleNote');
+  if (settleEl) {
+    const meta = isH ? st.hourLastSettlement : st.yesterdaySettlement;
+    settleEl.innerHTML = settlementLineHtml(meta);
   }
 }
 
@@ -1242,6 +1274,12 @@ async function renderPulse() {
         ? `<span class="warn">${h.sources.note}（结算只用主源收盘价；分歧检测暂不可用）</span>`
         : h.sources.note}`
       : '')
+    + (h.settlement
+      ? `<br><b>结算口径：</b>${esc(h.settlement.rule)}`
+        + (h.settlement.last
+          ? `<br><span class="mutedsm">最近一条：${settlementLineHtml(h.settlement.last)}</span>`
+          : '')
+      : '')
     + (h.market && h.market.present
       ? `<br><b>市场结构（对照线用）：</b>期现溢价 ${signed(h.market.basisPct, 3)} · 资金费率 ${signed(h.market.fundingPct, 4)} · 散户多空比 ${fmt(h.market.lsr, 2)} · 快照 ${Math.round(h.market.ageMin / 60)} 小时前`
         + `<span class="mutedsm">（这些量只在"市场线"里用来判方向；不是期权隐含概率，页面下方词典有说明）</span>`
@@ -1408,6 +1446,11 @@ function vdEvidenceHtml(v) {
         ? `实际 ${ev.slot.actualPct > 0 ? '+' : ''}${ev.slot.actualPct}%（${ev.slot.dirActual}）· 表态 ${ev.slot.said} · 对 ${ev.slot.right} · 错 ${ev.slot.wrong} · 弃权/判平 ${ev.slot.abstain}`
         : `预测 ${ev.pre.total} 条（看涨 ${ev.pre.up} / 看跌 ${ev.pre.down} / 看平 ${ev.pre.flat} / 弃权 ${ev.pre.abstain}），尚无真实答案`
     }</div>`);
+  }
+  if (ev.settlement) {
+    const sm = ev.settlement;
+    const srcs = (sm.sources || []).map((s) => `${esc(s.exchange)}（${s.role === 'primary' ? '主源' : '校验'}）${s.close}`).join('、') || '—';
+    rows.push(`<div class="muted" style="margin:8px 0">${settlementLineHtml(sm)}<br>声明来源：${srcs}</div>`);
   }
   if (w) {
     const ms = (w.models || []).slice(0, 8);

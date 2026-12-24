@@ -8,6 +8,7 @@ import { fetchCandles } from './sources.mjs';
 import { predictAll, MODELS, BENCH_MODELS } from './models.mjs';
 import { fetchMarketSnap } from './market.mjs';
 import { ledgerOf, costSweep, COST_OPT_PCT, COST_EXEC_PCT } from './ledger.mjs';
+import { buildSettlement, settlementOf, settlementLine } from './settlement.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
 import * as vd from './verdict.mjs';
@@ -277,12 +278,24 @@ export class Engine {
     }
     const actualPct = (close.close / prev.close - 1) * 100;
     const dirActual = actualPct >= 0.1 ? 'up' : actualPct <= -0.1 ? 'down' : 'flat';
-    const g = q.getClose(this.db, 'gate', SYMBOLS.gate, horizon, targetTs);
-    const b = q.getClose(this.db, 'bitfinex', SYMBOLS.bitfinex, horizon, targetTs);
-    const closes = [close.close, g, b].filter((x) => Number.isFinite(x));
-    // 三家收盘价的最大相对偏差，> 0.5% 记"数据可疑"，不进主成绩单
-    const spreadPct = closes.length > 1 ? ((Math.max(...closes) - Math.min(...closes)) / close.close) * 100 : null;
-    const suspicious = spreadPct !== null && spreadPct > 0.5;
+    const rowOf = (ex, sym) => q.getCandleRow(this.db, ex, sym, horizon, targetTs);
+    const gRow = rowOf('gate', SYMBOLS.gate);
+    const bRow = rowOf('bitfinex', SYMBOLS.bitfinex);
+    const pRow = rowOf('binance', SYMBOLS.binance);
+    const g = gRow?.close ?? null;
+    const b = bRow?.close ?? null;
+    const scoredAt = new Date().toISOString();
+    // B4：主源/时点/分歧处理统一生成一份声明，随每条 scores 落库
+    const settlement = buildSettlement({
+      horizon, targetTs, scoredAt,
+      primary: { exchange: 'binance', close: close.close, fetchedAt: pRow?.fetched_at || null },
+      checks: [
+        { exchange: 'gate', close: g, fetchedAt: gRow?.fetched_at || null },
+        { exchange: 'bitfinex', close: b, fetchedAt: bRow?.fetched_at || null },
+      ],
+    });
+    const spreadPct = settlement.spreadPct;
+    const suspicious = settlement.suspicious;
 
     for (const f of pending) {
       // abstain（弃权）和平盘一样，不参与方向对错
@@ -292,19 +305,23 @@ export class Engine {
       const hasBand = Number.isFinite(f.lo) && Number.isFinite(f.hi);
       q.saveScore(this.db, f.id, {
         actualPct: round(actualPct), actualClose: close.close,
-        actualGate: g, actualBfx: b, spreadPct: round(spreadPct),
+        actualGate: g, actualBfx: b, spreadPct,
         dirActual, hitDir,
         absErr: hasPct ? round(Math.abs(f.pct_pred - actualPct)) : null,
         // 平盘日按 0.5 记，不当成跌
         brier: round((f.p_up - (dirActual === 'up' ? 1 : dirActual === 'down' ? 0 : 0.5)) ** 2, 4),
         inInterval: hasBand ? (f.lo <= actualPct && actualPct <= f.hi ? 1 : 0) : null,
         suspicious,
+        scoredAt,
+        sourceExchange: settlement.primary,
+        sourceCloseTs: settlement.closeTs,
+        sourceMeta: settlement,
       });
     }
-    q.logJob(this.db, 'settle', horizon, true, `target=${iso(targetTs)} 结算 ${pending.length} 条 实际 ${round(actualPct)}%${suspicious ? ' 数据可疑' : ''}`);
+    q.logJob(this.db, 'settle', horizon, true, `target=${iso(targetTs)} 结算 ${pending.length} 条 实际 ${round(actualPct)}%${suspicious ? ' 数据可疑' : ''}；${settlementLine(settlement)}`);
     // 结算完顺手写一条结论（模板+数字，不调用任何模型）。写失败不能影响结算本身。
     try { vd.buildAndSave(this.db, horizon, targetTs); } catch (e) { q.logJob(this.db, 'verdict', horizon, false, e.message); }
-    return { ok: true, scored: pending.length, actualPct, suspicious };
+    return { ok: true, scored: pending.length, actualPct, suspicious, settlement };
   }
 
   // ---------- 备份 ----------
@@ -553,7 +570,8 @@ export class Engine {
     const yTs = dayStart(now) - DAY;
     const tTs = dayStart(now);
     const load = (ts) => this.db.prepare(`SELECT f.model, f.pct_pred, f.dir_pred,
-        s.actual_pct, s.actual_close, s.hit_dir, s.suspicious
+        s.actual_pct, s.actual_close, s.actual_gate, s.actual_bfx, s.hit_dir, s.suspicious,
+        s.spread_pct, s.scored_at, s.source_exchange, s.source_close_ts, s.source_meta
       FROM forecasts f LEFT JOIN scores s ON s.forecast_id = f.id
       WHERE f.horizon='1d' AND f.target_ts=? AND f.sim=0 AND f.rerun=0 ORDER BY f.id`).all(ts);
 
@@ -597,16 +615,21 @@ export class Engine {
     } else {
       L.push(`昨天（${dLabel(yTs)}）还没结算出来，等行情补回后会自动算`);
     }
-
+    // B4 结算来源声明：推送里也要写清主源、时点和分歧处理，不能只在页面上有
+    const rawY = load(yTs);
+    const settleRow = rawY.find((r) => Number.isFinite(r.actual_pct));
+    if (settleRow) {
+      const sm = settlementOf(settleRow, { horizon: '1d', targetTs: yTs });
+      L.push(settlementLine(sm, { short: true }));
+    } else {
+      L.push('结算来源：主源 binance 收盘价；昨日尚未结算（有第二源时最大价差 > 0.5% 标数据可疑、不计成绩）。');
+    }
     if (tod.length) {
-      L.push('');
       L.push(`今天 ${dLabel(tTs)} 开考：看涨 ${nUp} / 看跌 ${nDown} / 不下注 ${nFlat}`);
       if (avg !== null) L.push(`· 平均预期 ${pc(avg, 1)}${bold ? `；最敢下注 ${name(bold.model)} ${pc(bold.pct_pred, 1)}` : ''}`);
     }
-
     // 结论：能下就下，不能下就直说差多少，别用"暂无结论"糊过去
     const v = vd.getVerdict(this.db, '1d', yTs);
-    L.push('');
     if (v && v.state === 'ok') {
       const best = v.evidence?.window?.models?.[0];
       L.push(best
