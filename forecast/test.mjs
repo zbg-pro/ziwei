@@ -8,6 +8,7 @@ import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, 
 import { Engine, pAboveHalf, bhQ, mcnemar } from './engine.mjs';
 import { tierOf, CORE } from './verdict.mjs';
 import { ledgerOf, costSweep } from './ledger.mjs';
+import { diScore, renScore, sancaiScore } from './sancai.mjs';
 
 // 单测一律不联网：市场快照走不通时引擎会自己去抓，这里先关掉，
 // 需要测市场线时在那一块临时打开、并换成假抓取函数。
@@ -627,6 +628,45 @@ if (fs.existsSync(hoFile)) {
   ok(/export async function renderRank/.test(rank) && /from '\.\.\/core\.js'/.test(rank), 'views/rank.js 导出 renderRank 并从 core 取依赖');
 }
 
+// ⑱ D1 三才术数：天时 + 地利 + 人和
+{
+  const mk = (slope) => Array.from({ length: 40 }, (_, i) => {
+    const c = 100 + slope * i;
+    return { ts: 1_700_000_000_000 + i * 3600e3, open: c, high: c * 1.005, low: c * 0.995, close: c, volume: 100 };
+  });
+  const up = diScore(mk(0.5));
+  const down = diScore(mk(-0.5));
+  ok(up.score > 0.2 && down.score < -0.2, '地利：上升趋势偏多、下跌趋势偏空', `${up.score}/${down.score}`);
+  ok(/20均线/.test(up.detail) && /5根均/.test(up.detail), '地利带位置与动量说明');
+
+  const hist = Array.from({ length: 16 }, (_, i) => ({
+    ts: 1_700_000_000_000 + i * 3600e3,
+    basis: 0.01 + (i % 3) * 0.01,
+    funding: 0.01 + (i % 3) * 0.002,
+    lsr: 1 + (i % 2) * 0.2,
+  }));
+  const target = hist[hist.length - 1].ts + 3600e3;
+  hist[hist.length - 1] = { ts: target - 3600e3, basis: 0.2, funding: 0.05, lsr: 3.2 };
+  const ren = renScore(hist, target);
+  ok(ren.available && ren.score < 0, '人和：溢价高但多空比/资金费率拥挤时反向偏空', JSON.stringify(ren));
+  const renFuture = renScore([...hist, { ts: target + 3600e3, basis: -5, funding: -5, lsr: -5 }], target);
+  ok(renFuture.score === ren.score, '人和：只用目标时刻之前的快照，不看未来');
+  const renNone = renScore([], target);
+  ok(!renNone.available && renNone.score === 0 && /不足/.test(renNone.detail), '人和：快照不足按中性并明示');
+
+  const s1 = sancaiScore('liuyao', target, { rows, market: { hist } });
+  ok(/天时/.test(s1.detail) && /地利/.test(s1.detail) && /人和/.test(s1.detail), '三才合参：明细含天时/地利/人和');
+  ok(s1.sancai.renAvailable && s1.sancai.weights.tian + s1.sancai.weights.di + s1.sancai.weights.ren === 1, '三才权重和为 1');
+  const s2 = sancaiScore('liuyao', target, { rows, market: null });
+  ok(!s2.sancai.renAvailable && s2.sancai.weights.ren === 0 && s2.sancai.weights.tian === 0.6, '人和缺失时降权、只按天时地利');
+  ok(JSON.stringify(s1) === JSON.stringify(sancaiScore('liuyao', target, { rows, market: { hist } })), '三才同输入同输出');
+
+  const pS = predictAll(rows, { interval: '1h', targetTs: target, market: { snap: { ok: false }, hist } })
+    .find((p) => p.model === 'liuyao');
+  ok(pS && pS.features && pS.features.sancai && /人和/.test(pS.features.detail), '预测落盘特征带三才明细');
+  ok(pS.pUp >= 0.35 && pS.pUp <= 0.65 && pS.pctPred === null, '三才预测仍守概率夹紧与不给幅度');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组断言）');
 process.exit(bad ? 1 : 0);

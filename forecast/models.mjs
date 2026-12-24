@@ -4,7 +4,8 @@
 // 所有函数都是纯函数：给同一份输入永远同一份输出，不碰数据库、不联网。
 // 统一映射（文档第三节）：p_up = 0.5 + 0.05*score（术数组用）；统计组直接出概率。
 
-import { divineScore, DIVINE_MODELS } from './divine.mjs';
+import { DIVINE_MODELS } from './divine.mjs';
+import { sancaiScore } from './sancai.mjs';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mean = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
@@ -303,21 +304,23 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
     for (const kind of DIVINE_MODELS) {
       let sc = 0;
       let detail = '';
+      let sancai = null;
       try {
-        const d = divineScore(kind, targetTs);
+        // D1：术数统一走「天时 + 地利 + 人和」三才合参；
+        // 地利只用 rows（目标时段前已收线 K 线），人和只用 market.hist 里 ts < targetTs 的快照。
+        const d = sancaiScore(kind, targetTs, { rows, market });
         sc = d.score;
         detail = d.detail;
+        sancai = d.sancai;
       } catch (e) {
         detail = `起卦失败：${e.message}`;
       }
       // 三态：|score| ≥ 0.35 才表态，中间明确弃权。
-      // 之前用 pct=(p-0.5)*2*ATR 判方向，而 |p-0.5| ≤ 0.05，于是要 ATR>1% 才可能越过 ±0.1% 门限，
-      // 术数被悄悄筛成"只在大波动时段说话"。现在方向只看 score，幅度不再假装能给。
       // 概率斜率跟着表态阈值走：|score|=0.35 对应 p≈0.55，score=1 对应 0.65，
       // 这样"给了方向"就至少偏离抛硬币 5 个百分点，Brier 才不是白送分
       const p = clamp(0.5 + 0.15 * sc, 0.35, 0.65);
       const dir = sc >= 0.35 ? 'up' : sc <= -0.35 ? 'down' : 'abstain';
-      raw[kind] = { p, pct: null, dir, divine: { score: round(sc), detail } };
+      raw[kind] = { p, pct: null, dir, divine: { score: round(sc), detail, ...(sancai ? { sancai } : {}) } };
     }
   }
 
