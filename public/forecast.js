@@ -48,10 +48,17 @@ const BASELINES = [
   { id: 'alwaysDown', name: '全押下跌', cat: 'base', color: '#a98682',
     how: '每个时段都押跌，不做任何判断。', read: '零信息基线：赢不过它等于没本事。' },
 ];
-const M = Object.fromEntries([...METHODS, ...BASELINES].map((m) => [m.id, m]));
-const CAT_LABEL = { base: '基线', stat: '统计', div: '术数' };
+// 市场线（B1）只进"今日/本小时明细"和名字颜色表，不进折线图的 ALL_IDS：
+// 它没有幅度预测（pct 恒为空），画进"预测 vs 实际"图只会是一条空线，反而让人以为它弃权了。
+const MARKET = {
+  id: 'mkt', name: '市场线', cat: 'mkt', color: '#b45309',
+  how: '用币安永续的期现溢价（标记价÷指数−1）与散户多空比，按最近 48 小时的分位判方向：溢价高=看涨，多空比高=看跌，两者矛盾时就弃权。',
+  read: '对照尺，不是自家预测。连"市场自己的看法"都跑不赢的方法，别急着下注。注意它不是期权隐含概率——Deribit/Polymarket 在本机不可达，这是代理线。',
+};
+const M = Object.fromEntries([...METHODS, ...BASELINES, MARKET].map((m) => [m.id, m]));
+const CAT_LABEL = { base: '基线', stat: '统计', div: '术数', mkt: '市场' };
 // 线型按类别固定：即使色弱/黑白打印，也能靠"虚线=基线、实线=统计、点线=术数"分辨
-const DASH = { base: '5 3', stat: '', div: '2 3' };
+const DASH = { base: '5 3', stat: '', div: '2 3', mkt: '6 2' };
 const dashOf = (id) => DASH[(M[id] || {}).cat] || '';
 const ALL_IDS = METHODS.map((m) => m.id);
 
@@ -670,7 +677,7 @@ function renderToday(st) {
     $('todayTable').innerHTML = `<div class="muted">还没有${isH ? '本小时' : '今日'}预测。${isH ? '每小时 :05 自动生成' : '每日 UTC 01:00 自动生成'}，也可点「立即预测」。</div>`;
   } else {
     const map = new Map(preds.map((p) => [p.model, p]));
-    const rowsHtml = METHODS.filter((m) => map.has(m.id)).map((m) => {
+    const rowsHtml = [...METHODS, MARKET].filter((m) => map.has(m.id)).map((m) => {
       const r0 = (rows.find((x) => x.model === m.id)) || {};
       const dir = map.get(m.id).dir;
       const pct = isH ? r0.pct_pred : r0.pct;
@@ -1113,6 +1120,10 @@ async function renderPulse() {
         ? `<span class="warn">${h.sources.note}（结算只用主源收盘价；分歧检测暂不可用）</span>`
         : h.sources.note}`
       : '')
+    + (h.market && h.market.present
+      ? `<br><b>市场结构（对照线用）：</b>期现溢价 ${signed(h.market.basisPct, 3)} · 资金费率 ${signed(h.market.fundingPct, 4)} · 散户多空比 ${fmt(h.market.lsr, 2)} · 快照 ${Math.round(h.market.ageMin / 60)} 小时前`
+        + `<span class="mutedsm">（这些量只在"市场线"里用来判方向；不是期权隐含概率，页面下方词典有说明）</span>`
+      : `<br><b>市场结构：</b><span class="mutedsm">${(h.market && h.market.note) || '暂无快照'}——下一次预测会自动抓取</span>`)
     + `<br><b>掉线告警：</b>${
       (h.jobs24 || []).some((j) => j.name === 'alert')
         ? '最近 24 小时触发过（见下方日志）'

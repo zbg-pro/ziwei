@@ -16,6 +16,45 @@ const sd = (a) => {
 export const STAT_MODELS = ['naive0', 'coin', 'mom', 'mom5', 'meanrev', 'logit', 'ens', 'baseZhi'];
 // ens 只合统计组：术数组要单独露脸，拌进去就分不清"统计派 vs 占卜派"谁对了
 export const MODELS = [...STAT_MODELS, ...DIVINE_MODELS];
+// 市场线（B1）不在这 12 条里：它靠外部快照，可能是"这小时没取到"，
+// 如果混进 MODELS，任何"条数必须等于 12"的地方（单测、walkforward、回测）都要跟着改。
+// 单独一支，谁要算成绩单谁把它并进来（ALL_MODELS）。
+export const BENCH_MODELS = ['mkt'];
+export const ALL_MODELS = [...MODELS, ...BENCH_MODELS];
+
+// 市场线：把"市场结构"翻成方向。
+// 两个假设，写在这里而不是藏在代码里，方便被证伪：
+//   1) 期现溢价高（合约比现货贵）→ 多头愿意付钱持仓 → 看涨
+//   2) 散户多空比高 → 多头太挤 → 容易反向 → 看跌
+// 两者用历史分位（z）标准化后等权相减；|z 合成| 太小就弃权，不为凑数而表态。
+// 返回 pct=null：市场线不报幅度（我们没有期权曲面，编一个幅度是自欺）。
+export function marketP(hist, snap) {
+  const hs = (hist || []).filter((h) => Number.isFinite(h.basis) && Number.isFinite(h.lsr) && h.ts < snap.ts);
+  const n = hs.length;
+  if (n < 12) {
+    return { p: 0.5, pct: null, dir: 'abstain', marketDetail: { status: 'cold', n } };
+  }
+  const zb = (v, key) => {
+    const arr = hs.map((h) => h[key]);
+    const m = mean(arr);
+    const s = sd(arr) || 1e-9;
+    return clamp((v - m) / s, -3, 3);
+  };
+  const zB = zb(snap.basis, 'basis');
+  const zL = zb(snap.lsr, 'lsr');
+  const score = 0.7 * zB - 0.7 * zL;
+  const p = clamp(0.5 + 0.05 * score, 0.35, 0.65);
+  // 和术数同一套"够不够格表态"的哲学：偏离 5 个点以上才算给了方向
+  const dir = p - 0.5 >= 0.05 ? 'up' : 0.5 - p >= 0.05 ? 'down' : 'abstain';
+  return {
+    p, pct: null, dir,
+    marketDetail: {
+      status: 'ok', n,
+      basisPct: round(snap.basis), fundingPct: round(snap.funding), lsr: round(snap.lsr, 2),
+      zBasis: round(zB), zLsr: round(zL), score: round(score),
+    },
+  };
+}
 
 // 单根 K 线的振幅（百分比），ATR 的原料
 const rangePct = (r) => ((r.high - r.low) / r.close) * 100;
@@ -158,7 +197,7 @@ function seasonalBase(rows, i, interval) {
 // residQ：各模型历史残差（|预测−实际|）的 80 分位，单位 %，由调用方按"只看本期之前"算好传进来。
 // 为什么不在模型里算：模型是纯函数，不该碰库；而区间宽度必须用"这个模型自己过去的偏差"，
 // 否则 ATR 一放大区间就虚宽，ATR 一缩小覆盖率就掉——之前固定的 0.75×ATR 实测覆盖只有 62~83%。
-export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null, logitDrop = [], residQ = null } = {}) {
+export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 1, meanrev: 1 }, targetTs = null, logitDrop = [], residQ = null, market = null } = {}) {
   const atr = atrPct(rows) || 0.1;
   const i = rows.length - 1;
   const r1 = ret(rows, i, 1);
@@ -226,7 +265,13 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
     }
   }
 
-  return MODELS.filter((m) => raw[m]).map((m) => {
+  // 市场线：只有调用方真的拿到了快照才出场。拿不到就干脆不出现，
+  // 而不是插一条"看平"——那会让对照表的分母混进废票。
+  if (market && market.snap && market.snap.ok) {
+    raw.mkt = marketP(market.hist, market.snap);
+  }
+
+  return ALL_MODELS.filter((m) => raw[m]).map((m) => {
     const v = raw[m];
     // 区间宽度：优先用该模型自己历史残差的 80 分位（有 ≥30 条历史才用），
     // 没历史就退回 0.75×ATR（旧口径）。两头都夹在 [0.2, 3]×ATR，防止个别极端残差把区间拉爆。
@@ -250,6 +295,8 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
       features: {
         ...(v.divine
           ? { atr: round(atr), ...v.divine }
+          : v.marketDetail
+            ? { atr: round(atr), ...v.marketDetail }
           : v.seasonal
             ? { atr: round(atr), ...v.seasonal, cold: v.cold || false }
             : { atr: round(atr), r1: round(r1), r5: round(r5), z: round(z), cold: v.cold || false }),

@@ -3,10 +3,14 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS } from './models.mjs';
+import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS, marketP } from './models.mjs';
 import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
 import { Engine, pAboveHalf, bhQ, mcnemar } from './engine.mjs';
 import { tierOf, CORE } from './verdict.mjs';
+
+// 单测一律不联网：市场快照走不通时引擎会自己去抓，这里先关掉，
+// 需要测市场线时在那一块临时打开、并换成假抓取函数。
+process.env.FC_NO_MARKET = '1';
 
 let bad = 0;
 const ok = (cond, name, extra = '') => {
@@ -163,6 +167,53 @@ ok(mine0.filter((f) => f.lo !== null).every((f) => JSON.parse(f.features).halfFr
 const mine = db.prepare('SELECT * FROM forecasts WHERE horizon=? AND target_ts=?').all('1h', target);
 ok(mine.every((f) => f.rerun === 0), '窗口未开始 → 不标补跑');
 ok(mine.every((f) => f.hash && f.hash.length === 16), '每条都有冻结哈希');
+
+// ---------- 市场线（B1）：纯函数口径 ----------
+{
+  // 造 20 条历史：basis 在 0~0.04% 之间来回，lsr 在 2.00~2.12 之间来回
+  const mh = Array.from({ length: 20 }, (_, i) => ({ ts: anchor - (20 - i) * 3600e3, basis: (i % 5) * 0.01, lsr: 2 + 0.02 * (i % 7) }));
+  const hiB = marketP(mh, { ts: anchor, basis: 0.05, lsr: 2.06, funding: 0.01 });
+  const hiL = marketP(mh, { ts: anchor, basis: 0.02, lsr: 2.4, funding: 0.01 });
+  ok(hiB.dir === 'up', '期现溢价偏高（多头愿付溢价）→ 看涨', JSON.stringify(hiB.marketDetail));
+  ok(hiL.dir === 'down', '散户多空比偏挤 → 看跌', JSON.stringify(hiL.marketDetail));
+  ok(hiB.pct === null && hiB.marketDetail.status === 'ok', '市场线不报幅度（没有期权曲面就别编）');
+  const cold = marketP(mh.slice(0, 5), { ts: anchor, basis: 9, lsr: 9 });
+  ok(cold.dir === 'abstain' && cold.p === 0.5 && cold.marketDetail.status === 'cold', '历史不足 12 条 → 弃权，不拿极端值硬猜');
+  const withMkt = predictAll(rows, {
+    interval: '1h', market: { snap: { ok: true, ts: anchor, basis: 0.05, lsr: 2.06, funding: 0.01 }, hist: mh },
+  });
+  ok(withMkt.some((p) => p.model === 'mkt' && p.pctPred === null && p.lo === null), '市场线出场时无幅度、无区间');
+  ok(!predictAll(rows, { interval: '1h' }).some((p) => p.model === 'mkt'), '没有快照就不出场（不插废票）');
+}
+
+// ---------- 市场线（B1）：引擎侧抓取/落库/入表 ----------
+{
+  const mEng = new Engine(db, dbFile, bkDir);
+  mEng.candles['1h'] = c1h;
+  mEng.candles['1d'] = eng.candles['1d'];
+  mEng.lastFetch = Date.now();
+  // 换成假抓取：绝不联网
+  // 两个信号同向（溢价转负=看跌、多空比 2.4 偏挤=看跌）才够格表态；
+  // 若两信号对冲，合成值会贴近 0 → 弃权，这也是设计意图：别在自相矛盾时硬猜
+  mEng.marketFetch = async () => ({ ok: true, ts: anchor, basis: -0.01, funding: 0.01, lsr: 2.4, oi: 100, mark: 100, index: 100.01 });
+  for (let i = 20; i >= 1; i--) {
+    db.prepare('INSERT OR REPLACE INTO market_snap (ts,basis,funding,lsr,oi,mark,idx,fetched_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(anchor - i * 3600e3, (i % 5) * 0.01, 0.01, 2 + 0.02 * (i % 7), 100, 100, 100, 'x');
+  }
+  delete process.env.FC_NO_MARKET;          // 只在本块打开（抓取已被替换）
+  const t2 = target + 3600e3;
+  const r2 = await mEng.predict('1h', t2);
+  process.env.FC_NO_MARKET = '1';
+  const mk = db.prepare("SELECT * FROM forecasts WHERE horizon='1h' AND target_ts=? AND model='mkt'").get(t2);
+  ok(r2.ok && !!mk, '快照可用时市场线入账', JSON.stringify(r2));
+  ok(mk && mk.dir_pred === 'down' && mk.p_up < 0.5, '两个市场信号同向偏空 → 落库看跌', mk && `${mk.dir_pred} ${mk.p_up}`);
+  ok(JSON.parse(mk.features).halfFrom === undefined, '市场线不写区间宽度（它没有区间）');
+  ok(db.prepare('SELECT COUNT(*) n FROM market_snap').get().n === 21, '快照按 ts 幂等入表（20 条历史 + 本次 1 条）');
+  // 清理：这两期会进 90 天统计窗口，留着会改变后续"最强模型/样本量"测试的结果
+  db.prepare('DELETE FROM scores WHERE forecast_id IN (SELECT id FROM forecasts WHERE target_ts=?)').run(t2);
+  db.prepare('DELETE FROM forecasts WHERE target_ts=?').run(t2);
+  db.prepare('DELETE FROM market_snap').run();
+}
 
 // 区间按"自己的历史残差 80 分位"定宽：造 40 条 abs_err=0.5 的历史，mom 的半宽应变成 0.5
 {
@@ -450,5 +501,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组断言）');
 process.exit(bad ? 1 : 0);

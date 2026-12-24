@@ -6,7 +6,7 @@
 //   3) 样本不足就不下判断（state=insufficient），写清还差多少条、按当前速度要多久。
 // 结论由模板 + 数字拼成，不调用任何模型自由发挥：同一份数据重算必然得到同一句话。
 
-import { MODELS } from './models.mjs';
+import { MODELS, BENCH_MODELS } from './models.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
 import { pAboveHalf, bhQ, wilson, bootCI } from './statmath.mjs';
@@ -32,9 +32,11 @@ export const NAMES = {
   naive0: '置零基线', coin: '抛硬币基线', mom: '动量·追1日', mom5: '动量·5日均',
   meanrev: '均值回归', logit: '逻辑回归', ens: '统计组合', baseZhi: '时辰季节基线',
   liuyao: '六爻·占财', bazi: '八字·看财', ziwei: '紫微·财帛宫', cezi: '测字·天干',
+  mkt: '市场线（期现+多空比）',
   alwaysUp: '全押上涨', alwaysDown: '全押下跌',
 };
 const DIVINE = new Set(['liuyao', 'bazi', 'ziwei', 'cezi']);
+const MARKET = new Set(['mkt']);
 
 // 队伍分层。为什么要分：
 //   动量、5日动量、均值回归、逻辑回归、统计组合 都是同一批 K 线算出来的，彼此高度相关。
@@ -48,10 +50,13 @@ export const TIER = {
   mom: 'core', meanrev: 'core', ens: 'core',
   mom5: 'watch', logit: 'watch', baseZhi: 'watch',
   liuyao: 'divine', bazi: 'divine', ziwei: 'divine', cezi: 'divine',
+  // 市场线是对照尺（"市场自己怎么看"），不参与核心组评选：
+  // 它要是进了 core，结论就可能变成"比市场强"这种听着厉害、实则两个都不准的话
+  mkt: 'baseline',
 };
 export const tierOf = (m) => TIER[m] || 'watch';
 export const CORE = Object.keys(TIER).filter((m) => TIER[m] === 'core');
-const CAT = (m) => (DIVINE.has(m) ? '术数' : '统计');
+const CAT = (m) => (DIVINE.has(m) ? '术数' : MARKET.has(m) ? '市场' : '统计');
 const nameOf = (m) => NAMES[m] || m;
 
 const iso = (ts) => new Date(ts).toISOString();
@@ -97,7 +102,8 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
     ? round((Math.max(...rows.map((r) => r.target_ts)) - Math.min(...rows.map((r) => r.target_ts))) / DAY, 1)
     : 0;
 
-  const models = MODELS.map((model) => {
+  const modelList = [...MODELS, ...BENCH_MODELS.filter((m) => rows.some((r) => r.model === m))];
+  const models = modelList.map((model) => {
     const xs = rows.filter((r) => r.model === model);
     const n = xs.length;
     const dirN = xs.filter((r) => r.hit_dir !== null).length;

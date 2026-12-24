@@ -133,6 +133,18 @@ export function createRoutes(ctx) {
                   : '三源都在更新，交叉校验可用',
           };
         })(),
+        // 市场结构（B1）：最新一条快照。页面用它显示"市场自己怎么看"，
+        // 也让读者能判断市场线这期是"有数据但弃权"还是"根本没取到"。
+        market: (() => {
+          const m = q.lastMarketSnap(db);
+          if (!m) return { present: false, note: '还没有市场快照（下一次预测时会抓一次）' };
+          return {
+            present: true,
+            ts: m.ts,
+            ageMin: Math.round((now - m.ts) / 60e3),
+            basisPct: m.basis, fundingPct: m.funding, lsr: m.lsr, oi: m.oi,
+          };
+        })(),
         jobs24: jobs,
         due: {
           hourSettle: new Date(hour + 65 * 60e3).toISOString(),   // 下一个整点 +05 分

@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fetchCandles } from './sources.mjs';
-import { predictAll, MODELS } from './models.mjs';
+import { predictAll, MODELS, BENCH_MODELS } from './models.mjs';
+import { fetchMarketSnap } from './market.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
 import * as vd from './verdict.mjs';
@@ -44,6 +45,9 @@ export class Engine {
     this.lastFetch = 0;
     this.lastTick = null;
     this.exDownUntil = {};   // 校验源熔断：被墙的域名不再每个 tick 去撞，省得连带拖死主源
+    // 市场快照抓取函数做成可替换的：单测里塞一个假快照，绝不联网。
+    this.marketFetch = fetchMarketSnap;
+    this.mktCache = null;
   }
 
   // ---------- 数据 ----------
@@ -144,7 +148,9 @@ export class Engine {
     const weights = this.ensWeights(horizon);
     // 区间宽度按各模型自己的历史残差 80 分位来定（只看本期之前已结算的行，绝不看未来）
     const residQ = this.residQuantiles(horizon, targetTs);
-    const preds = predictAll(rows, { interval: horizon, weights, targetTs, residQ });
+    // 市场线（B1）：拿不到就返回 null，predictAll 里就不出这一条，不插废票
+    const market = await this.marketContext(horizon, targetTs);
+    const preds = predictAll(rows, { interval: horizon, weights, targetTs, residQ, market });
     const made = preds.filter((p) => q.saveForecast(this.db, {
       horizon, targetTs, model: p.model, symbol: 'BTC',
       pctPred: p.pctPred, pUp: p.pUp, dirPred: p.dirPred,
@@ -152,8 +158,34 @@ export class Engine {
     })).length;
     // 日志里写清这一批是赛前还是补算：补算的账不能和赛前的账混着看
     q.logJob(this.db, 'predict', horizon, true,
-      `target=${iso(targetTs)} ${rerun ? '补算' : '赛前'} 新增 ${made}/${preds.length}`);
+      `target=${iso(targetTs)} ${rerun ? '补算' : '赛前'} 新增 ${made}/${preds.length}`
+      + (market ? `（含市场线，快照 ${iso(market.snap.ts)}）` : '（无市场快照，本次不含市场线）'));
     return { ok: true, made, rows: rows.length };
+  }
+
+  // 市场快照：同一个 10 分钟窗口内只抓一次（1h 的预测和 1d 的预测共用一份）。
+  // 抓不到不算错误、不影响任何其它模型，只记一条任务日志——市场线是"对照线"，
+  // 它的缺席不该拖垮整台实验。
+  async marketContext(horizon, targetTs) {
+    if (process.env.FC_NO_MARKET === '1') return null;
+    let snap = this.mktCache;
+    if (!snap || Date.now() - snap.at > 10 * 60e3) {
+      const s = await this.marketFetch();
+      snap = { ...s, at: Date.now() };
+      this.mktCache = snap;
+      if (s.ok) {
+        q.upsertMarketSnap(this.db, s);
+      } else {
+        const key = 'mktFailLog';
+        const last = q.getSetting(this.db, key, '');
+        if (!last || Date.now() - Date.parse(last) > 30 * 60e3) {
+          q.logJob(this.db, 'market', horizon, false, `市场快照抓取失败：${s.err}`);
+          q.setSetting(this.db, key, new Date().toISOString());
+        }
+      }
+    }
+    if (!snap.ok) return null;
+    return { snap, hist: q.recentMarketSnaps(this.db, targetTs, 48) };
   }
 
   // 各模型历史 |预测−实际| 的 80 分位，作为 80% 区间的半宽。
@@ -737,7 +769,10 @@ export class Engine {
       .filter((r) => keep(r) && (!excludeSuspicious || !r.suspicious));
     const simCount = rows.filter((r) => r.sim).length;
 
-    const list = MODELS.map((model) => {
+    // 市场线（mkt）只有在库里真有它的账时才出场：它的缺席是"这期没取到快照"，
+    // 不是"考了 0 分"，不该在排行表里占一行 0。
+    const modelList = [...MODELS, ...BENCH_MODELS.filter((m) => rows.some((r) => r.model === m))];
+    const list = modelList.map((model) => {
       const xs = rows.filter((r) => r.model === model);
       const n = xs.length;
       const dirN = xs.filter((r) => r.hit_dir !== null).length;   // 给出方向的次数（分母）

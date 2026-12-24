@@ -86,6 +86,7 @@
   .cat.stat { border-color: #cdd9e5; color: #37628c; background: #f1f6fb; }
   .cat.base { border-color: #d9d2c2; color: #7a7167; background: #f6f2ea; }
   .cat.div { border-color: #d9c7e2; color: #7d4a8c; background: #f8f2fb; }
+  .cat.mkt { border-color: #e5d3bd; color: #8a5a1f; background: #fbf5ea; }
   .badge { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 11px; border: 1px solid var(--line); color: var(--sub); }
   .warn { color: #9a6b00; }
   .badge.warn { border-color: #e5c07b; color: #9a6b00; background: #fff8e6; }
@@ -540,6 +541,8 @@
         <tr><td class="k">平盘</td><td>|实际涨跌| 小于阈值，视为没有方向</td><td class="w">判“平”不等于判对，只是不进分母。整列灰白的热力图列 = 该时段没有预测（多为停机）。</td></tr>
         <tr><td class="k">覆盖% / 逐时段覆盖条</td><td>近 24 小时（或 14 天）里，准时赛前预测的时段占比</td><td class="w">绿色＝赛前就落库、黄色＝收盘后补算、红色＝无记录。这是<b>健康度</b>，不是成绩；连续红格＝服务停过。</td></tr>
         <tr><td class="k">赛前 / 补算 / 模拟</td><td>按“落库时刻”判定：窗口开始前落库＝赛前；窗口收盘后＝补算；回填/回测＝模拟</td><td class="w">只有<b>赛前</b>能当成绩。补算用来补图、模拟用来试规则，混在一起比就是作弊。</td></tr>
+        <tr><td class="k">市场线（期现+多空比）</td><td>用币安永续的三个市场结构量翻成方向：期现溢价（标记价÷现货指数−1）、资金费率、散户账户多空比。三者先按"该时刻之前 48 小时的历史"标准化成 z 分数，再用 <b>0.7×z(溢价) − 0.7×z(多空比)</b> 合成</td><td class="w">两个假设写在明面上：<b>期现溢价高 = 多头愿意付钱持仓 = 看涨</b>；<b>散户多空比高 = 多头太挤 = 容易反转 = 看跌</b>。合成值太小就弃权（不为凑数表态）。<br><b>它不是真实期权隐含概率</b>：Deribit 期权 / Polymarket 盘口在本机实测都不可达（连接直接被阻断），所以这是"市场结构的代理线"，只当照妖镜用——任何方法连"市场自己的看法"都跑不赢，就别急着下注。等那天接得上真盘口，换掉这一层即可。</td></tr>
+        <tr><td class="k">期现溢价 / 资金费率 / 多空比</td><td>溢价＝永续标记价÷现货指数−1（%）；资金费率＝当期多空互相付的钱（%）；多空比＝多头账户数÷空头账户数</td><td class="w">溢价为正说明合约比现货贵、多头愿意付溢价持仓；资金费率为正说明多头在付钱给空头（多头拥挤）；多空比 2.4 就是 2.4 个多头账户对 1 个空头账户。这三个量都好用，但都是<b>反身性</b>指标：极端值往往意味着反转，而不是继续。</td></tr>
         <tr><td class="k">滚动回测命中率（步数）</td><td>拿历史 K 线把规则重放一遍，每步只用当时能看到的数据；步数＝重放出的下注次数</td><td class="w">它证明不了今天好用，只能提前看“规则有没有信号”。和 live 成绩<b>不能混看</b>。</td></tr>
       </tbody>
     </table>

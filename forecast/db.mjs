@@ -46,6 +46,12 @@ CREATE TABLE IF NOT EXISTS verdicts (
   evidence TEXT NOT NULL DEFAULT '{}', code_ver TEXT DEFAULT '', generated_at TEXT NOT NULL,
   PRIMARY KEY (horizon, target_ts)
 );
+-- 市场结构快照（B1）：每小时一条，给"市场线"提供历史分位，也给页面显示最新状态
+CREATE TABLE IF NOT EXISTS market_snap (
+  ts INTEGER PRIMARY KEY,
+  basis REAL, funding REAL, lsr REAL, oi REAL, mark REAL, idx REAL,
+  fetched_at TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_candles ON candles(interval, ts);
 CREATE INDEX IF NOT EXISTS idx_forecasts ON forecasts(horizon, target_ts);
 `;
@@ -92,6 +98,23 @@ export function getClose(db, exchange, symbol, interval, ts) {
   const r = db.prepare('SELECT close FROM candles WHERE exchange=? AND symbol=? AND interval=? AND ts=?')
     .get(exchange, symbol, interval, ts);
   return r ? r.close : null;
+}
+
+// ---------- 市场结构 ----------
+export function upsertMarketSnap(db, s) {
+  db.prepare(`INSERT OR REPLACE INTO market_snap (ts, basis, funding, lsr, oi, mark, idx, fetched_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(s.ts, s.basis, s.funding, s.lsr, s.oi, s.mark, s.index, new Date().toISOString());
+}
+
+// 本期之前的 N 条（严格 ts < 目标时刻）：算 z 分位时绝不能混进目标时刻及以后的数据
+export function recentMarketSnaps(db, ts, n = 48) {
+  return db.prepare(`SELECT ts, basis, funding, lsr FROM market_snap WHERE ts < ? ORDER BY ts DESC LIMIT ?`)
+    .all(ts, n).reverse();
+}
+
+export function lastMarketSnap(db) {
+  return db.prepare('SELECT * FROM market_snap ORDER BY ts DESC LIMIT 1').get();
 }
 
 // ---------- 预测 ----------
