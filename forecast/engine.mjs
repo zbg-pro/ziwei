@@ -270,9 +270,15 @@ export class Engine {
     const day = dayStart(now);
     const hour = hourStart(now);
 
-    // 日线：每日 UTC 01:00 预测当天；00:10 结算前一天
-    if (now - day >= HOUR && !q.getForecasts(this.db, '1d', day).length) {
-      await this.predict('1d', day);
+    // 日线：每日 UTC 00:15 之后预测当天，00:10 结算前一天。
+    // 以前是 01:00 才预测，等于把当天头 61 分钟白白让掉（那段行情已经发生在"要预测的这一天"里），
+    // 而且页面上"落库时机"永远显示"晚 61 分"，容易被误读成补算。
+    // 提前到 00:15 的前提是前一日的日线已经收线落库——没到就这一分钟先跳过，下一分钟自然会再来，
+    // 不做"拿旧数据先猜一版"，否则特征悄悄滞后一天，还查不出来。
+    if (!q.getForecasts(this.db, '1d', day).length && now >= day + 15 * 60e3) {
+      await this.refresh();                                  // 一天一次，确保前一日的日线在库里
+      const lastDaily = this.candles['1d'].at(-1)?.ts || 0;
+      if (lastDaily >= day - DAY) await this.predict('1d', day);
     }
     if (now >= day + 10 * 60e3) await this.settle('1d', day - DAY);
 

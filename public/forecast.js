@@ -1285,6 +1285,8 @@ if (tzBtn) {
     try { localStorage.setItem('fcTz', state.tz); } catch {}
     paintTzBtn();
     renderCharts();
+    renderPulse();      // 脉动表里的时段区间也跟时区走，别只刷新图
+    renderDetail();
   });
 }
 
