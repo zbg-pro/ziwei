@@ -312,7 +312,32 @@ ok(mcnemar(10, 10).p > 0.5, '10 比 10 → 分不出高低', String(mcnemar(10, 
 ok(mcnemar(0, 0).p === null, '一次都没分出差 → 不给 p');
 ok(mcnemar(4, 3).p > 0.5, '4 比 3（样本很小）不该显著', String(mcnemar(4, 3).p));
 
-// ⑬ 封存检验产物自洽（存在才验，没跑过不算失败）
+// ⑬ 配对检验在真引擎上跑一遍：40 个共同时段，动量对 25 / 均值回归对 15
+{
+  // 用一个干净的临时库，免得被前面那些预测行混进"共同时段"
+  const db2File = path.join(os.tmpdir(), `fc-pw-${Date.now()}.db`);
+  const db2 = openDb(db2File);
+  const eng2 = new Engine(db2, db2File, bkDir);
+  const insS = db2.prepare(`INSERT INTO scores (forecast_id, actual_pct, dir_actual, hit_dir, suspicious) VALUES (?, 0.2, ?, ?, 0)`);
+  // 挪到 300 天前，避开上面那些假数据占用的时段（唯一键会撞）
+  const base = Math.floor(Date.now() / 3600e3) * 3600e3 - 300 * 86400e3;
+  for (let i = 0; i < 40; i++) {
+    for (const [model, cut] of [['mom', 25], ['meanrev', 15]]) {
+      const ok = i < cut ? 1 : 0;
+      const r = db2.prepare(`INSERT INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim)
+        VALUES ('2026-12-01T00:00:00Z','1h',?,?,'BTC',0.1,0.6,'up',0,1,'{}',?,0,0)`).run(base + i * 3600e3, model, `${model}-${i}`);
+      insS.run(r.lastInsertRowid, 'up', ok);
+    }
+  }
+  const pw = eng2.pairwise('1h', 100000, {});
+  const pair = pw.pairs.find((x) => x.a === 'mom' && x.b === 'meanrev');
+  ok(pair && pair.both === 40, '配对：共同时段数对得上', pair && String(pair.both));
+  ok(pair && pair.onlyA === 10 && pair.onlyB === 0, '配对：A 对 B 错 10 次、反向 0 次', pair && `${pair.onlyA}/${pair.onlyB}`);
+  ok(pair && pair.p < 0.05 && pair.significant, '配对：一边倒 10:0 → 显著', pair && String(pair.p));
+  ok(!pw.pairs.some((x) => x.both === 0), '配对：没有共同时段的不出对比行');
+}
+
+// ⑭ 封存检验产物自洽（存在才验，没跑过不算失败）
 const hoFile = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'holdout-1h.json');
 if (fs.existsSync(hoFile)) {
   const ho = JSON.parse(fs.readFileSync(hoFile, 'utf8'));
@@ -326,5 +351,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 4 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);

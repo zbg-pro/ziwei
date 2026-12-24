@@ -355,8 +355,9 @@ export class Engine {
           up || down ? `日线考生押的是：看涨 ${up} / 看跌 ${down}——这种日子最容易一起对、也最容易一起错` : '',
           `详情：http://localhost:${process.env.PORT || 8787}/forecast`,
         ].filter(Boolean).join('\n');
-        q.setSetting(this.db, mvKey, new Date().toISOString());
-        await this.sendFeishu(text, 'move').catch(() => {});
+        const r = await this.sendFeishu(text, 'move').catch(() => ({ ok: false }));
+        // 只有真的发出去才记账：网络抖动时下一分钟还能重试，不会整天丢一条
+        if (r && r.ok) q.setSetting(this.db, mvKey, new Date().toISOString());
       }
     }
 
@@ -540,7 +541,7 @@ export class Engine {
     // 数据完整度：一句话回答"昨晚到底有没有在跑"，不用去翻页面
     // 只数"已经收线"的小时：当前这一小时还没走完，缺它不算缺口
     const hourEnd = Math.floor(now / HOUR) * HOUR;
-    const bars = this.db.prepare(`SELECT COUNT(*) n FROM candles WHERE exchange='binance' AND interval='1h' AND ts>=? AND ts<?`).get(hourEnd - 24 * HOUR, hourEnd).n;
+    const bars = this.db.prepare(`SELECT COUNT(DISTINCT ts) n FROM candles WHERE interval='1h' AND ts>=? AND ts<?`).get(hourEnd - 24 * HOUR, hourEnd).n;
     L.push(bars >= 24 ? `数据：过去 24 小时抓到 ${bars}/24 根小时线，完整` : `数据：过去 24 小时只抓到 ${bars}/24 根小时线，有缺口（电脑睡眠/断网过），缺口的账已自动补算`);
     L.push(`详情：http://localhost:${process.env.PORT || 8787}/forecast`);
     return L.join('\n');
@@ -639,14 +640,17 @@ export class Engine {
     const want = ver === 'current' ? CODE_VER : ver;
     const rows = this.db.prepare(`SELECT f.target_ts ts, f.model, s.hit_dir hit, f.rerun, f.sim, f.code_ver
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
-      WHERE f.horizon=? AND f.target_ts>=? AND s.hit_dir IS NOT NULL AND s.suspicious=0`).all(horizon, since)
+      WHERE f.horizon=? AND f.target_ts>=? AND s.hit_dir IS NOT NULL AND s.suspicious=0
+      ORDER BY f.id`).all(horizon, since)
       .filter((r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
         && (want === 'all' || !want || r.code_ver === want));
 
+    // 同一条方法在同一时段可能既有赛前又有补算行（scope=rerun 时），只留 id 最小的那条，
+    // 否则结果取决于 SQLite 的返回顺序，同一个问题两次跑可能不一样。
     const by = new Map();                       // model -> Map(ts -> 对/错)
     for (const r of rows) {
       if (!by.has(r.model)) by.set(r.model, new Map());
-      by.get(r.model).set(r.ts, r.hit === 1);
+      if (!by.get(r.model).has(r.ts)) by.get(r.model).set(r.ts, r.hit === 1);
     }
     const pool = group === 'core' ? vd.CORE : group === 'divine' ? ['liuyao', 'bazi', 'ziwei', 'cezi'] : MODELS;
     const ids = pool.filter((m) => by.has(m) && by.get(m).size >= vd.MIN_DIR_N);
@@ -664,6 +668,7 @@ export class Engine {
           if (okA && !okB) onlyA++;
           if (!okA && okB) onlyB++;
         }
+        if (!both) continue;                    // 一次都没同时表态，这条对比没有信息
         const t = mcnemar(onlyA, onlyB);
         pairs.push({
           a: A, b: B, both,
@@ -681,7 +686,7 @@ export class Engine {
       x.q = q === undefined ? null : round(q, 3);
       x.significant = x.q !== null && x.q < 0.05;
     }
-    const slots = new Set(rows.map((r) => r.ts)).size;
+    const slots = new Set(ids.flatMap((m) => [...by.get(m).keys()])).size;   // 只数参与比较的方法，别拿全库的时段充数
     return { horizon, window, scope, group, codeVer: CODE_VER, slots,
       models: ids.map((m) => ({ model: m, name: vd.NAMES[m] || m, n: by.get(m).size })),
       pairs: pairs.sort((x, y) => (x.p ?? 1) - (y.p ?? 1)) };

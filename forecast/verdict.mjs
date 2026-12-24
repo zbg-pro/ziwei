@@ -238,7 +238,8 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
   // 只从核心组里选最强：观察席与术数是别的组，硬塞进来会让结论被重复投的票带偏
   const cands = w.models.filter((m) => m.dirN >= MIN_DIR_N && tierOf(m.model) === 'core');
   if (!cands.length) {
-    lines.push(`强弱不下结论：窗口 ${w.windowDays} 天里，没有任何方法攒到 ${MIN_DIR_N} 个可判样本（最多 ${Math.max(0, ...w.models.map((m) => m.dirN))} 条）。`);
+    const maxCore = Math.max(0, ...w.models.filter((m) => tierOf(m.model) === 'core').map((m) => m.dirN));
+    lines.push(`强弱不下结论：窗口 ${w.windowDays} 天里，核心组（${CORE.map(nameOf).join('、')}）没有一条攒到 ${MIN_DIR_N} 个可判样本（最多 ${maxCore} 条）。观察席和术数的样本不参与评选。`);
     return out('insufficient', '样本太少，不下强弱结论');
   }
   const best = [...cands].sort((a, b) => (b.ciLow ?? 0) - (a.ciLow ?? 0))[0];
