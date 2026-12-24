@@ -1,0 +1,176 @@
+# BTC 预测台：架构梳理与迭代计划
+
+> 状态：进行中 · 建立于 2026-12-24 · 关联代码 `forecast/`、`public/forecast.*`、`tools/*forecast*`
+
+---
+
+## 0. 一句话目标
+
+把 `/forecast` 从"能跑的实验脚本集合"变成**边界清晰、可测可扩展的预测子系统**：
+- 它只负责 BTC 预测这一件事，和紫微台（`/`、`/pro`）**互不侵入**；
+- 每个模块只依赖它下面那一层，改一处不会连带崩别处；
+- 每一步改动都有回归测试和 git tag，可回退。
+
+---
+
+## 1. 边界：两个系统、一条装配线
+
+```
+┌──────────────── 紫微台（既有，本次不动） ────────────────┐
+│ server.mjs（排盘/八字/六爻/测字/专业版 API）              │
+│ tools/pro-*.mjs、data-pro/、data/year-*.jsonl.zst         │
+│ public/{index,pro}.html + app.js + pro.js                 │
+└───────────────────────▲──────────────────────────────────┘
+                        │ 只允许在"装配层"互相认识（≤40 行）
+┌───────────────────────┴──────────────────────────────────┐
+│              BTC 预测台（本次重构范围）                   │
+│ forecast/（后端）  public/forecast.*（前端）              │
+│ data/forecast.db（独立库）                                │
+└──────────────────────────────────────────────────────────┘
+```
+
+**硬规则（由 `forecast/arch.test.mjs` 自动检查）**
+1. `forecast/**` 不得 import `server.mjs`、`tools/pro-*`、`tools/ziwei*`、`public/*`（`iztro` / `lunar-javascript` / `iching-shifa` 是共用第三方排盘库，术数三条自用不算侵入）；
+2. 紫微台代码不得 import `forecast/` 内部模块，只能经装配层（`server.mjs` 里那一段）；
+3. 预测台不得读写 `data-pro/`、`data/year-*.jsonl.zst`（那是紫微数据集）；
+4. 预测台自己的库只有 `data/forecast.db`（含 `data/backups/`）。
+
+**装配层现状**：`server.mjs` 第 ~1435–1472 行（动态 import + `new Engine` + `createRoutes`）+ 一条 `/forecast` 页面路由 + `fcEngine.start()`。
+目标：把这段收敛成 `forecast/app.mjs` 的 `mountForecast({ dataDir })`，`server.mjs` 只留三行调用。
+
+---
+
+## 2. 现状问题（为什么要重构）
+
+| 问题 | 表现 |
+|---|---|
+| 装配逻辑散在 `server.mjs` | 启动、tick、路由、备份、页面五件事在 2000 行文件里隔着几百行 |
+| `engine.mjs` 964 行做四件事 | 调度（tick）+ 抓行情 + 预测编排 + 统计/结论/推送，任一改动都得读全文件 |
+| 前端单文件 1472 行 | 渲染、图表、交互、口径词典混在一起，改样式容易碰坏逻辑 |
+| 口径 bug 藏在深处 | 例：抛硬币基线的方向被幅度门限吃掉（已在 A1 修） |
+| 没有架构自检 | 谁 import 谁没人管，边界靠自觉 |
+
+---
+
+## 3. 目标架构（四层，单向依赖）
+
+```
+forecast/
+├── app.mjs              # 装配：数据库/引擎/路由/调度/页面，只被 server.mjs 调用
+├── routes.mjs           # HTTP 层：解析参数 → 调 service → 返回 JSON（不含业务）
+├── service/
+│   ├── engine.mjs       # 调度编排：tick、结算、推送（不再算统计细节）
+│   ├── stats.mjs        # 统计口径：命中/edge/bias/CI/校准/多重比较
+│   ├── verdict.mjs      # 结论生成（现文件，逻辑保留，只搬位置）
+│   └── settle.mjs       # 结算：K 线对齐、平盘带、suspicious 判定
+├── domain/
+│   ├── models.mjs       # 12 条方法（纯函数）
+│   ├── divine.mjs       # 术数三条（纯函数）
+│   └── statmath.mjs     # Wilson / 块自助 / BH / McNemar
+├── infra/
+│   ├── db.mjs           # 打开库、迁移、CRUD
+│   ├── sources.mjs      # 三家交易所抓取 + 健康度
+│   └── backup.mjs       # 备份/恢复
+└── test.mjs + arch.test.mjs
+```
+
+前端：
+```
+public/forecast/
+├── index.html
+├── core.js       # 状态、API、格式化、口径词典
+├── charts.js     # 折线/柱状/覆盖条（纯渲染函数）
+├── views/        # 每张卡一个 render 函数（verdict/rank/money/series/pulse/gloss）
+└── styles.css
+```
+（分步迁移，先拆 `core.js` 与 `views/rank.js`，其它照旧。）
+
+---
+
+## 4. 模块契约（节选）
+
+| 模块 | 输入 | 输出 | 禁止 |
+|---|---|---|---|
+| `domain/models.mjs` | K 线数组 + interval | `[{model,pct,p,dir,features}]` | 不碰 DB、不联网、不看未来数据 |
+| `domain/statmath.mjs` | 数字数组 | 区间/p/q | 不 import 任何其它 forecast 模块 |
+| `infra/sources.mjs` | 交易所名/周期/limit | 统一 K 线 | 不写库 |
+| `service/stats.mjs` | rows + options | 排行/覆盖/校准数据 | 不读文件、不发 HTTP |
+| `service/verdict.mjs` | db + horizon + ts | 结论对象 | 不渲染、不推送 |
+| `routes.mjs` | req/url | JSON | 不算统计、不写业务规则 |
+
+---
+
+## 5. 测试策略
+
+| 层 | 方式 | 现有/待补 |
+|---|---|---|
+| domain | 纯函数断言（固定输入→固定输出） | 已有 12 条模型一致性测试 |
+| statmath | 数学性质断言（块自助⊃Wilson、BH 单调） | 已有 2 组，待补 BH 边界 |
+| service/stats | 造干净临时库断言口径 | 已有：基线/同批基线/概率口径/配对 |
+| service/verdict | 五态 + 门槛 + 文案 | 已有 18 组 |
+| infra | 抓取解析、盘口缺列、超时回退 | 部分，待补 |
+| **架构** | import 图扫描（新增） | **本次新增** |
+| 端到端 | `tools/smoke.mjs` + 页面截图核对 | 已有 |
+
+---
+
+## 6. 迭代计划
+
+每步固定动作：**改代码 → 跑相关回归（含受影响间接逻辑）→ 截图/接口核对 → git commit + tag → 记录到本文件**。
+
+### A 档：先修"不准"（不新增功能，只纠正错误）
+
+| 步 | 内容 | 验收 | 影响面 |
+|---|---|---|---|
+| A1 | 抛硬币基线的方向被幅度门限吃掉（pct=0 → 判 flat），34% 时段变成看平，基线不可比 | `coin` 在 live 口径弃权率 = 0；同批基线数值随之重算 | `models.mjs` prepareRows、排行表数字 |
+| A2 | 80% 区间是静态 ±0.5×ATR，实测覆盖 62–83%；改为按各模型历史残差分位定宽 | 各模型覆盖率回到 75–85%；页面标出"实测覆盖"与"名义 80%" | `models.mjs`、`engine` 生成端 |
+| A3 | 窗口标签失真："最近 90 天"实际只有 18 天数据 | 标签改为"窗口 90 天（实际数据 18 天）" | 页面文案 + stats 返回 `dataSpanDays` |
+| A4 | 日线 n<30 仍显示命中率百分比 | n<30 只显示"样本不足 n/120" | `public/forecast.js` |
+| A5 | 多源交叉校验名存实亡（gate/bitfinex 停更 36h） | 页面标"单源运行"；`suspicious` 判定改用主源+容差 | `sources.mjs`、`settle` |
+| A6 | 八字 12 笔命中 16.7%（疑似符号反指） | 用 12 笔样本做符号一致性检验，输出"可能反指"结论（不下定论） | `service/verdict` 附注 |
+
+### B 档：补主流能力（决定业务价值）
+
+| 步 | 内容 | 验收 |
+|---|---|---|
+| B1 | **市场隐含概率基准**（Deribit 期权 delta 或 Polymarket 日涨跌价），成为第 13 条对照 | 排行里出现"市场线"，edge 用"是否跑赢市场"重算 |
+| B2 | 新特征：funding rate / 基差 / 未平仓（Binance 公开接口） | 消融报告显示是否有增益 |
+| B3 | 纸面账本：下一根开盘成交、扣手续费+滑点、净值与最大回撤 | 页面"能不能赚钱"改成账本曲线 |
+| B4 | 结算来源声明（主源/时点/分歧处理） | 页面与推送都写明 |
+
+### C 档：体验与表达
+
+| 步 | 内容 |
+|---|---|
+| C1 | 手机适配：菜单折叠、表格默认 6 列 + 展开全部 |
+| C2 | 运维按钮收进"运维"区，阅读动线只留结论→证据 |
+| C3 | 结论卡一键复制 + 导出本期 PNG |
+| C4 | 本期状态条（跑没跑/数据齐不齐/结论是否达标） |
+| C5 | 前端拆模块（core/charts/views） |
+
+---
+
+## 7. 数据与迁移
+
+- 预测库只有 `data/forecast.db`，改动一律走 `db.mjs` 的迁移函数（`ALTER TABLE` 包在 try/catch，幂等）。
+- 新增字段只增不减；删除字段先停写一个版本，再删。
+- 任何统计口径变化，都在 `scores` 里保留原值，另起字段，禁止原地改写历史（否则历史结论不可复现）。
+
+## 8. 风险与回滚
+
+| 风险 | 处置 |
+|---|---|
+| 改口径后历史结论与页面不一致 | 每步 tag；`verdicts` 表存 `codeVer`，可追溯到哪版口径生成 |
+| 装配层搬迁导致预测台启动失败 | 保留 `server.mjs` 原装配段直到新 `app.mjs` 跑通一轮 tick 再删 |
+| 误碰紫微台 | 架构测试 + `git diff --stat` 只允许 `forecast/`、`public/forecast*`、`tools/*forecast*` |
+| 样本被污染 | 口径修正只在"统计层"生效，不重写 `forecasts`/`scores` 原始行 |
+
+---
+
+## 9. 进度记录
+
+| 日期 | 步骤 | commit / tag | 说明 |
+|---|---|---|---|
+| 2026-12-24 | 计划建立 | — | 本文档 |
+| 2026-12-24 | 架构自检 | 见 tag `fc-arch-guard` | `forecast/arch.test.mjs`，边界违规即报错 |
+| 2026-12-24 | A1 | 见 tag `fc-a1-coin` | 抛硬币基线恢复"永远表态" |

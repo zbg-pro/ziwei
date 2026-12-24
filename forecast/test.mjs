@@ -46,6 +46,10 @@ for (const p of out) {
     // 术数不承诺幅度：给了方向就必须是 p 明显偏离 0.5，否则算"假装有把握"
     ok(p.pctPred === null && p.lo === null && p.hi === null, `${p.model} 不给幅度（null）`);
     if (p.dirPred !== 'abstain') ok(Math.abs(p.pUp - 0.5) >= 0.045, `${p.model} 表态时概率至少偏 4.5 个点`, String(p.pUp));
+  } else if (p.model === 'coin') {
+    // 抛硬币只赌方向：没有幅度、没有区间（给了 0 就会被判成看平，基线失真）
+    ok(p.pctPred === null && p.lo === null && p.hi === null, '抛硬币基线不报幅度（null）');
+    ok(p.dirPred === 'up' || p.dirPred === 'down', '抛硬币基线每期都表态');
   } else {
     ok(Number.isFinite(p.pctPred), `${p.model} 幅度有限`, String(p.pctPred));
     ok(p.lo < p.pctPred && p.pctPred < p.hi, `${p.model} 区间包住点估计`);
@@ -55,6 +59,14 @@ for (const p of out) {
 }
 // 同输入同输出（币线不能随机抖动）
 ok(JSON.stringify(predictAll(rows, { interval: '1d' })) === JSON.stringify(predictAll(rows, { interval: '1d' })), '同输入同输出');
+{
+  // 基线必须"永远表态"：抛硬币只赌方向、不报幅度；置零基线永远看平
+  const outs = predictAll(rows, { interval: '1h' });
+  const c = outs.find((o) => o.model === 'coin');
+  ok(c.pctPred === null && (c.dirPred === 'up' || c.dirPred === 'down'), '抛硬币基线只给方向、不给幅度（pct=null，方向 up/down）', `${c.pctPred}/${c.dirPred}`);
+  const z = outs.find((o) => o.model === 'naive0');
+  ok(z.dirPred === 'flat', '置零基线永远看平', z.dirPred);
+}
 // 术数组：给 targetTs 才出，且同一 ts 必须完全复现
 const tD = rows.at(-1).ts + 86400e3;
 const d1 = predictAll(rows, { interval: '1h', targetTs: tD });
@@ -158,8 +170,9 @@ const sc = db.prepare(`SELECT f.model, f.p_up, f.dir_pred, f.lo, f.hi, s.* FROM 
 for (const r of sc) {
   ok(r.dir_actual === 'up', '实际方向 up');
   // 术数没有幅度 → abs_err / in_interval 必须留 null，不能拿 0 冒充
-  const divine = ['liuyao', 'bazi', 'ziwei', 'cezi'].includes(r.model);
-  ok(divine ? r.abs_err === null : Number.isFinite(r.abs_err), `${r.model} 幅度误差${divine ? '应为空' : '应有值'}`, String(r.abs_err));
+  // 术数与抛硬币都没有幅度 → abs_err / in_interval 必须留 null，不能拿 0 冒充
+  const noPct = ['liuyao', 'bazi', 'ziwei', 'cezi', 'coin'].includes(r.model);
+  ok(noPct ? r.abs_err === null : Number.isFinite(r.abs_err), `${r.model} 幅度误差${noPct ? '应为空' : '应有值'}`, String(r.abs_err));
   ok(Number.isFinite(r.brier), 'Brier 有值');
   ok(r.brier === Math.round((r.p_up - 1) ** 2 * 1e4) / 1e4, `${r.model} Brier 按"涨=1"算`);
   const shouldHit = r.dir_pred === 'up' ? 1 : r.dir_pred === 'down' ? 0 : null;

@@ -170,7 +170,10 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
 
   const raw = {
     naive0: { pct: 0, p: 0.5, dir: 'flat' },
-    coin: { pct: 0, p: 0.5, dir: hashCoin(rows[i].ts) ? 'up' : 'down' },
+    // 抛硬币基线只赌方向、不预测幅度：pct 必须是 null 而不是 0。
+    // 之前给 0 会被"按展示幅度判方向"这一步判成 flat，34% 的时段悄悄变成看平，
+    // 基线就不是"永远表态"了，拿它当尺子会得出假的 edge。
+    coin: { pct: null, p: 0.5, dir: hashCoin(rows[i].ts) ? 'up' : 'down' },
     mom: { pct: clamp(0.5 * r1, -8, 8), p: pMom, dir: dirOf(clamp(0.5 * r1, -8, 8)) },
     mom5: { pct: clamp(0.3 * r5, -8, 8), p: pMom5, dir: dirOf(clamp(0.3 * r5, -8, 8)) },
     meanrev: { pct: clamp(-0.5 * z * atr, -8, 8), p: pRev, dir: dirOf(clamp(-0.5 * z * atr, -8, 8)) },
@@ -250,7 +253,7 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
 
 const round = (n) => Math.round(n * 1000) / 1000;
 // coin 的方向：用目标时刻做种子，事后无法改（同一时刻永远同一方向）
-function hashCoin(ts) {
+export function hashCoin(ts) {
   let h = 2166136261 ^ (ts % 2147483647);
   h = Math.imul(h ^ (h >>> 13), 16777619);
   return (h >>> 0) % 2 === 0;

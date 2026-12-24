@@ -11,7 +11,9 @@
     "audit": "node tools/eval-audit.mjs",
     "holdout": "node tools/holdout-check.mjs 1h 600",
     "ablation": "node tools/feature-ablation.mjs 1h 400",
-    "smoke": "node tools/smoke.mjs"
+    "smoke": "node tools/smoke.mjs",
+    "test:arch": "node forecast/arch.test.mjs",
+    "test:all": "node forecast/arch.test.mjs && node forecast/test.mjs"
   },
   "dependencies": {
     "iching-shifa": "^1.8.0",
