@@ -191,7 +191,8 @@ public/forecast/
 | 2026-12-24 | D2 | `0992e5e` / tag `fc-d2-eval` | 数据与评估升级：① `sources.mjs` 新增可达的 OKX 现货源（`1Dutc` 日线 UTC 对齐），默认作为第二校验源并写入 `scores.actual_okx` 与 `source_meta`；② 新增 `forecast/candle-backfill.mjs` + `tools/backfill-candles.mjs`（分页、幂等、空页跳过），实测回填 1h 365 天 8760 根、1d 730 天 730 根；③ 1h 保留期 90→400 天，内存载入 1h 2000 根/1d 500 根；④ 新增强基线 `persist`（跟上一根方向）进成绩单与 `baselines.mjs`（持续性/EWMA 波动率/区间基准），`features.ewmaVol` 落统计模型；⑤ 账本与净值图改「目标 K 线开盘进→收盘出」，额外扣往返滑点 0.05%，`scores.actual_open` 新字段记录（旧行回退 close-to-close 并标 `execFallbackN`/`execBasis`）；⑥ 校准接口补 Brier 分解（reliability/resolution/uncertainty/箱内方差与协方差，恒等式自检），页面文案同步成交口径；新增单测 22 组；真实库接口核对统计/校准字段正常，历史 `forecasts/scores` 未改写 |
 | 2026-12-24 | D3 | `e8925ca` / tag `fc-d3-lite` | 剥洋葱简洁版 `/forecast/lite`：新增 `public/forecast-lite.html` + `public/forecast-lite.js`，只复用现有 `/api/fc/verdict`、`/api/fc/stats`、`/api/fc/status`；L0 一句话结论（本期未收盘给当前押注分布 + 上一期结论小字）→ L1 三条依据（本期怎么押 / 核心组样本与净收益 / 数据跨度与上一期结算）→ L2 仅核心组+基线对照（术数与观察席折叠在 details）→ L3 推演过程（结论全文、全方法原始指标、本期逐条预测、口径与版本）+ 旧版 `/forecast` 入口；手机优先单列布局；`server.mjs` 新增路由；smoke 增 1 项共 12 项全过；Chrome headless DOM/移动端截图核对渲染正常；新增静态断言 7 组；旧页未改动 |
 | 2026-12-24 | 代码审查修复 | `0d53e95` / tag `fc-review-fix` | 独立审查 D2/D3 后修复：① OKX 回填改 `direction='desc'` 按 `after` 从新到旧回溯 + 页上限 100，补 250 根 mock 与 `truncated` 测试，实测 `1h 5 天 okx` 120 根无漏；② `persist` 统一按 K 线实体方向并让 `engine.stats` 直接调用 `persistDir`，补跳空样本测试；③ 旧行成交只认 `scores.actual_open`，缺失回退 `actual_pct`，不再隐式 JOIN 可变 `candles` 表，补 stats/series/gateSweep/verdict 四接口口径一致测试；④ 旧页成本档位/表头/摘要文案统一为「手续费 + 0.05% 滑点」，删掉"0.1% 零滑点/0.3% 含滑点"旧描述；⑤ `ewmaBand` 不支持 level 显式抛错、`ewmaVol` 补到所有统计特征、校准 ECE 改软标签口径、`verify.mjs` 同步 OKX/开盘、引擎回填后内存立即采纳更长历史；⑥ 简洁版静态断言补字段一致性，smoke 增「预测结论」共 13 项；回归/架构/smoke 全过 |
-| 下一步 | D4 | — | 术数预注册与对照：冻结三才权重与规则写入文档；页面/接口展示天时/地利/人和明细；与基线、时辰季节基线、随机 placebo 对照；未达 live 门槛前只展示实验记录、不事后调参 |
+| 2026-12-24 | D4 | `9a3478b` / tag `fc-d4-sancai-protocol` | 术数预注册与对照：① `sancai.mjs` 冻结 `SANCAI_VERSION='sancai-v1'` 与不可变权重，落库 `features.sancai.version`；② 新增 `forecast/placebo.mjs`（固定种子 20261224、B=2000、保持看涨/看跌次数的方向置换检验）；③ 引擎新增 `divineBoard` + 路由 `GET /api/fc/divine?horizon=&window=`，返回最新一期四条术数的天时/地利/人和明细 + live 审计（仅数带 sancai features 的赛前行，旧版纯时间术数不计入）与 coin/baseZhi/placebo 同批对照，未达门槛明示"仅实验记录、不下强弱结论"；④ `/forecast/lite` L3 新增「术数三才明细」卡片与预注册对照表，最新一期若为旧口径则明确提示下一期起展示；⑤ 单测新增 10 组（冻结/placebo/面板/对照/旧行排除/字段一致），smoke 增「术数三才面板」共 14 项全过；真实库核对接口与 DOM 正常（当前最新一期尚为旧口径、live sancai 样本 0，页面如实提示） |
+| 下一步 | D5 | — | 架构四层拆分：`forecast/app.mjs` 装配 + `routes.mjs` + `service/*` + `domain/*` + `infra/*`，`server.mjs` 只留少量装配调用；前端其余视图继续拆到 `public/forecast/views/*`；保持 `arch.test.mjs`、全量回归、smoke、`./start.sh` 全通过 |
 
 ### B2 的 A/B 结论（为什么默认关闭）
 
@@ -288,3 +289,40 @@ public/forecast/
 - L2 横向对照：只显示核心组（动量、均值回归、统计组合）+ 基线（置零、抛硬币、全押涨跌、持续性、市场线等）；术数与观察席放进 `<details>` 折叠，不抢结论。
 - L3 推演过程：结论全文（本期+上一期）、各方法原始指标、本期逐条预测（赛前/补算）、周期/窗口/口径/版本；保留旧版 `/forecast` 入口。
 - 验证：`node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 13 项通过（含「预测结论」）；Chrome headless 输出 DOM 与 390px 移动端截图核对渲染正常；提交 `e8925ca` / tag `fc-d3-lite`；审查修复见 `0d53e95` / tag `fc-review-fix`（补字段一致性断言、静态扫描覆盖 `forecast-lite.*`）。
+
+---
+
+## 11. 术数三才预注册协议（sancai-v1，D4 冻结）
+
+> 冻结日期：2026-12-24（UTC）；实现：`forecast/sancai.mjs` 的 `SANCAI_VERSION='sancai-v1'` 与 `SANCAI_WEIGHTS`（`Object.freeze`）。
+> **从本版本起不得修改下列公式、权重、阈值与评估口径。** 若需修改，必须升版本（如 `sancai-v2`）并换模型名，旧版本成绩永久保留、不重写历史行；D1 起落库且带 `features.sancai` 的行公式与本协议一致，按 v1 计入。
+> 定位：术数始终是**实验组**，与统计模型同目标、同结算、同指标，单独成组展示，不抢核心组结论。
+
+### 11.1 三要素定义（全部只用目标时刻之前的信息）
+
+| 要素 | 函数 | 冻结口径 |
+|---|---|---|
+| 天时 | `divineScore(kind, targetTs)`（`divine.mjs`） | 四条术数各自的时间盘规则（六爻/八字/紫微/测字），只输入目标时段 `ts`，输出 `score ∈ [-1,1]` 与可读明细；规则见 `docs/btc-forecast-PRD.md` 第四节与 `forecast/divine.mjs` |
+| 地利 | `diScore(rows)`（`sancai.mjs`） | 输入为目标时段前已收线 K 线 `rows`（`ts < targetTs`）；`ATR = mean(last20 根 ((high-low)/close*100))`（下限兜底 0.1）；`dev = (last.close/MA20 − 1)×100`；`mom = mean(最近 1~5 根 close 相对收益%)`；`posZ = clamp((dev/ATR)/2, −1, 1)`；`momZ = clamp((mom/ATR)/2, −1, 1)`；`score = clamp(0.6×posZ + 0.4×momZ, −1, 1)`；K 线不足 2 根按中性 0 |
+| 人和 | `renScore(hist, targetTs)`（`sancai.mjs`） | 只用 `ts < targetTs` 的 `market_snap` 最近 48 条；至少 13 条才可用（12 条参考 + 最新），不足则 `available=false`、score=0；对期现溢价 `basis`、散户多空比 `lsr`、资金费率 `funding` 分别算最新值相对参考均值/标准差的 z（clamp ±3），字段缺失视为不可用；`score = clamp(0.40×zBasis − 0.40×zLsr − 0.20×zFunding, −1, 1)` |
+| 合参 | `sancaiScore(kind, targetTs, { rows, market })` | 人和可用：`0.50×天时 + 0.25×地利 + 0.25×人和`；人和缺失：`0.60×天时 + 0.40×地利 + 0×人和`；总 score 夹在 [-1,1] |
+| 输出映射 | `models.mjs` | `p_up = clamp(0.5 + 0.15×score, 0.35, 0.65)`；方向 `score ≥ 0.35 → up`、`score ≤ −0.35 → down`、否则 `abstain`；`pct_pred / lo / hi` 恒为 `null`（术数不给幅度） |
+| 落库 | `forecasts.features` | `features.sancai = { version, tian, di, ren, renAvailable, weights, diRaw, renRaw }`，`features.score/detail` 同步落库；失败不编造，按中性/弃权说明原因 |
+
+### 11.2 评估与对照协议（冻结）
+
+1. **样本口径**：只认 **live 赛前真实预测**（`rerun=0`、`sim=0`、`suspicious=0`）且 `features.sancai` 存在；补算行、模拟行、旧版纯时间术数行都不计入 v1 实验样本。
+2. **结果指标**：以 `scores.dir_actual/hit_dir` 为准，只统计「方法给出 up/down 且实际非 flat」的时段；同时展示可判次数、命中率与 Wilson 95%CI、跨天数、跨版本 `code_ver`。
+3. **同批对照**：在同一批时段上分别对照：
+   - **抛硬币基线 `coin`**：同一时段集合内 coin 给出方向的行命中率（样本数一并展示）；
+   - **时辰季节基线 `baseZhi`**：同一时段集合内按北京时辰/星期几历史涨跌比例给出的方向；
+   - **随机 placebo**：`forecast/placebo.mjs` 固定种子 `20261224`、重抽样 `B=2000`，保持该方法「看涨/看跌次数不变」对方向标签做置换，输出 `pValue = (命中 ≥ 实际的置换次数 + 1)/(B+1)`。
+4. **结论门槛（预注册）**：延用 `verdict.mjs` 的 live 门槛——1h 需 ≥380 个可判时段且跨 ≥30 天，1d 需 ≥120 天且跨 ≥90 天；此外仍需 95%CI 下界 > 50%、多重比较 BH-FDR `q < 0.05`。**未达门槛前只展示实验记录与对照，不下强弱结论，不因为看了数据而回头调权重/阈值。**
+5. **版本隔离**：新规则只能升 `SANCAI_VERSION` 并换模型名；每行保留 `code_ver` 与 `sancai.version`，历史成绩与原始 `forecasts/scores` 行不可原地改写。
+6. **页面与接口**：`GET /api/fc/divine?horizon=1h|1d&window=N` 返回最新一期四条术数的天时/地利/人和明细、live 审计与对照、预注册门槛提示；`/forecast/lite` L3 展示明细卡片与对照表（旧 `/forecast` 不动）。
+
+### 11.3 D4 验收
+
+- 单测 10 组：协议版本与权重冻结、placebo 固定种子/全对 p<0.05/小样本 p≈0.5/空样本 null、`divineBoard` 明细抽取、只数 sancai-v1 行（旧版行排除）、coin/baseZhi/placebo 同批对照、样本不足不下结论、`liveSancaiRows` 计数。
+- 接口与页面：`/api/fc/divine` 冒烟通过；`/forecast/lite` L3 渲染三才明细与对照；真实库当前最新一期仍为旧口径时明确提示"下一期预测起按 sancai-v1 落库展示"，live sancai 已结算样本为 0 时对照表留空并说明不拿模拟/补算充数。
+- 回归：`node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 14 项通过；`./start.sh` 重启后 Chrome headless DOM 核对正常。
