@@ -9,7 +9,7 @@
 import { MODELS } from './models.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
-import { pAboveHalf, bhQ, wilson } from './statmath.mjs';
+import { pAboveHalf, bhQ, wilson, bootCI } from './statmath.mjs';
 
 const HOUR = 3600e3;
 const DAY = 86400e3;
@@ -103,6 +103,10 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
     const dirN = xs.filter((r) => r.hit_dir !== null).length;
     const hit = xs.filter((r) => r.hit_dir === 1).length;
     const ci = dirN ? wilson(hit, dirN) : null;
+    // 与页面同一口径：按时间顺序做移动块自助，得到考虑自相关后的区间
+    const seq = xs.filter((r) => r.hit_dir !== null).sort((a, b) => a.target_ts - b.target_ts)
+      .map((r) => (r.hit_dir === 1 ? 1 : 0));
+    const bci = bootCI(seq);
     const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct)
       && (r.dir_pred === 'up' || r.dir_pred === 'down'));
     const rets = bets.map((r) => (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct - COST_PCT);
@@ -111,6 +115,8 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
       hitRate: dirN ? round((hit / dirN) * 100, 1) : null,
       ciLow: ci ? round(ci[0] * 100, 1) : null,
       ciHigh: ci ? round(ci[1] * 100, 1) : null,
+      ciLowBoot: bci ? round(bci[0] * 100, 1) : null,
+      ciHighBoot: bci ? round(bci[1] * 100, 1) : null,
       abstainRate: n ? round(((n - dirN) / n) * 100, 1) : null,
       bets: bets.length,
       netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
@@ -241,12 +247,13 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
   // ⑥ 窗口强弱 —— 这才是"结论"，门槛不够就不下
   const w = windowFacts(db, horizon, opts.windowDays || winDaysOf(horizon), { ver: opts.ver || 'all', now });
   evidence.window = {
+    ciBasis: 'moving-block bootstrap（块长≈√n，1000 次，固定种子）+ Wilson',
     windowDays: w.windowDays, spanDays: w.spanDays, slots: w.slots, rows: w.rows,
     base: w.base,
     models: w.models.filter((m) => m.dirN > 0)
       .sort((a, b) => (b.ciLow ?? -1) - (a.ciLow ?? -1))
-      .map(({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum, qValue }) =>
-        ({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, abstainRate, bets, netPerBet, netSum, qValue })),
+      .map(({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue }) =>
+        ({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue })),
   };
 
   // 只从核心组里选最强：观察席与术数是别的组，硬塞进来会让结论被重复投的票带偏
@@ -256,19 +263,23 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
     lines.push(`强弱不下结论：窗口 ${w.windowDays} 天里，核心组（${CORE.map(nameOf).join('、')}）没有一条攒到 ${MIN_DIR_N} 个可判样本（最多 ${maxCore} 条）。观察席和术数的样本不参与评选。`);
     return out('insufficient', '样本太少，不下强弱结论');
   }
-  const best = [...cands].sort((a, b) => (b.ciLow ?? 0) - (a.ciLow ?? 0))[0];
+  // 排序与判门槛都用"自相关校正后"的下界（没有就退回 Wilson）：宁可保守，不要假装很准
+  const lowOf = (m) => (m.ciLowBoot ?? m.ciLow);
+  const best = [...cands].sort((a, b) => (lowOf(b) ?? 0) - (lowOf(a) ?? 0))[0];
   lines.push(`评强弱只在核心组（${CORE.map(nameOf).join('、')}）里选：5日动量和逻辑回归跟动量/组合是同一批价的重算，四条术数另算一组，混在一起等于同一个观点投多票。`);
   const baseHit = dirActual === 'up' ? w.base.alwaysUp : w.base.alwaysDown;
   const spanOk = w.spanDays >= spanNeed;
   const nOk = best.dirN >= nNeed;
-  const ciOk = best.ciLow !== null && best.ciLow > 50;
+  const ciOk = lowOf(best) !== null && lowOf(best) > 50;
   const moneyOk = best.netPerBet !== null && best.netPerBet > 0;
   // 只在核心组里挑"最强"本身就用掉了选择权：挑完再拿它的 CI 判显著性会高估。
   // 所以真下结论时，还要求它过得了多重比较校正（12 条方法一起考之后仍然显著）。
   const Q_MAX = 0.05;
   const qOk = best.qValue !== null && best.qValue < Q_MAX;
 
-  lines.push(`窗口 ${w.windowDays} 天（实际跨 ${w.spanDays} 天，${w.slots} 个时段）里，最稳的一条是 ${best.name}：可判 ${best.dirN} 条、命中 ${best.hitRate}%、95%CI [${best.ciLow}, ${best.ciHigh}]。`);
+  const bootTxt = best.ciLowBoot === null || best.ciLowBoot === undefined ? ''
+    : `；按"相邻小时不独立"做块自助校正后 [${best.ciLowBoot}, ${best.ciHighBoot}]`;
+  lines.push(`窗口 ${w.windowDays} 天（实际跨 ${w.spanDays} 天，${w.slots} 个时段）里，最稳的一条是 ${best.name}：可判 ${best.dirN} 条、命中 ${best.hitRate}%、95%CI [${best.ciLow}, ${best.ciHigh}]${bootTxt}。`);
   // 基线排第一不是好消息：说明模型还没跑出超过"不做判断"的信息量
   if (best.model === 'coin' || best.model === 'baseZhi') {
     lines.push(`注意：${best.name} 本身是零信息基线，它排第一说明目前所有"真在做判断"的方法都还没稳定超过它。`);
@@ -278,13 +289,13 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
   const lacks = [];
   if (!nOk) lacks.push(`样本不够（${best.dirN}/${nNeed} 条，还差 ${nNeed - best.dirN} 条）`);
   if (!spanOk) lacks.push(`跨度不够（${w.spanDays}/${spanNeed} 天）`);
-  if (!ciOk) lacks.push(`置信区间跨过 50%（下界 ${best.ciLow}%，说明现在还分不出它比抛硬币强）`);
+  if (!ciOk) lacks.push(`置信区间跨过 50%（下界 ${lowOf(best)}%，说明现在还分不出它比抛硬币强）`);
   if (nOk && spanOk && ciOk && !moneyOk) lacks.push(`扣成本后每笔 ${best.netPerBet}%（≤0，方向对也不赚钱）`);
   if (nOk && spanOk && !qOk) lacks.push(`多重比较校正后仍不显著（q=${best.qValue === null ? '样本不足未算' : best.qValue}，要 <${Q_MAX}）——“它最强”很可能只是 12 条里挑出来的运气`);
 
   if (!lacks.length) {
     // 唯一真正"有结论"的情形：三条件全过
-    lines.push(`判断：${best.name} 在当前口径下站得住——命中率区间下界 ${best.ciLow}% 高于 50%，且扣 0.1% 成本后每笔仍有 ${best.netPerBet}%。`);
+    lines.push(`判断：${best.name} 在当前口径下站得住——命中率区间下界 ${lowOf(best)}% 高于 50%，且扣 0.1% 成本后每笔仍有 ${best.netPerBet}%。`);
     lines.push(`但它只是"统计上比抛硬币强"，不是保证下一期赢；真要用，建议按 ${best.name} 的方向小仓位验证，并继续记录。`);
     return out('ok', `${best.name} 是当前最稳的一条`);
   }

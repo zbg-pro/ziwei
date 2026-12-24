@@ -9,7 +9,7 @@ import { predictAll, MODELS } from './models.mjs';
 import { CODE_VER } from './version.mjs';
 import * as q from './db.mjs';
 import * as vd from './verdict.mjs';
-import { erfc, pAboveHalf, mcnemar, bhQ, wilson } from './statmath.mjs';
+import { erfc, pAboveHalf, mcnemar, bhQ, wilson, bootCI } from './statmath.mjs';
 
 // 对外仍然从 engine 导出，测试和工具不用改 import 路径
 export { erfc, pAboveHalf, mcnemar, bhQ, wilson };
@@ -707,7 +707,7 @@ export class Engine {
     const want = ver === 'current' ? CODE_VER : ver;
     const keep = (r) => (scope === 'all' ? true : scope === 'rerun' ? !r.sim : (!r.rerun && !r.sim))
       && (want === 'all' || !want || r.code_ver === want);
-    const rows = this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim, f.code_ver,
+    const rows = this.db.prepare(`SELECT f.model, f.target_ts, f.pct_pred, f.p_up, f.lo, f.hi, f.dir_pred, f.rerun, f.sim, f.code_ver,
       s.actual_pct, s.dir_actual, s.hit_dir, s.abs_err, s.brier, s.in_interval, s.suspicious
       FROM forecasts f JOIN scores s ON s.forecast_id = f.id
       WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
@@ -721,6 +721,11 @@ export class Engine {
       const hit = xs.filter((r) => r.hit_dir === 1).length;
       const rate = dirN ? hit / dirN : null;
       const ci = rate === null ? null : wilson(hit, dirN);
+      // 自相关校正区间：小时线相邻时段不独立，Wilson 会偏窄。
+      // 按时间顺序排好命中序列，做移动块自助，得到"考虑连涨连跌"后的真实区间。
+      const seq = xs.filter((r) => r.hit_dir !== null).sort((a, b) => a.target_ts - b.target_ts)
+        .map((r) => (r.hit_dir === 1 ? 1 : 0));
+      const bci = bootCI(seq);
       // 扣成本口径：给方向就下注 1 单位（本金），吃满实际涨跌，再扣一次往返成本。
       // 命中率高但幅度小的时候，"赚的次数×小赚 − 亏的次数×大亏 − 每笔成本" 很容易是负的。
       // 对数损失：比 Brier 更狠的概率评分，错得离谱（说 65% 结果跌）罚得重
@@ -747,6 +752,8 @@ export class Engine {
         hitRate: rate === null ? null : round(rate * 100, 1),
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
+        ciLowBoot: bci ? round(bci[0] * 100, 1) : null,
+        ciHighBoot: bci ? round(bci[1] * 100, 1) : null,
         // 幅度类指标只按"真的给了幅度"的行算，否则术数弃权到 null 会把 MAE 稀释成假的漂亮
         mae: avgOf(xs, 'abs_err', 2),
         bias: (() => {
@@ -812,6 +819,7 @@ export class Engine {
         hitRate: bn ? round((hit / bn) * 100, 1) : null,
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,
+        ciLowBoot: null, ciHighBoot: null,
         mae: null, brier: null, logLoss: null, coverage: null, hitRateStrict: bn ? round((hit / bn) * 100, 1) : null,
         sample: bn < 30 ? '样本不足' : bn < 100 ? '偏少' : '正常',
         bets: bn, netPerBet: null, netSum: null, netWinRate: null,

@@ -54,3 +54,42 @@ export function wilson(k, n) {
   return [(c - m) / d, (c + m) / d];
 }
 
+
+// ---------- 自相关校正：移动块自助法（moving block bootstrap）----------
+// 为什么需要：小时线的相邻时段不独立——一波行情能连着好几小时都涨，
+// 这时"49 个时段"里的有效信息远不到 49 条，普通 Wilson 区间会偏窄（假装很准）。
+// 做法：把命中/不命中的 0/1 序列按"连续块"重抽样（块长≈√n，最多 24），
+// 重算命中率做 B 次，取 2.5%/97.5% 分位当区间。块内保留原有相关性，区间自然变宽。
+// 随机数用固定种子，保证同一份数据每次算出来的区间完全一样（可复现）。
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function bootCI(seq, { B = 1000, seed = 20261224, block } = {}) {
+  const n = seq.length;
+  if (n < 10) return null;
+  const L = Math.min(24, block || Math.max(2, Math.round(Math.sqrt(n))));
+  const rnd = mulberry32(seed);
+  const means = [];
+  for (let b = 0; b < B; b++) {
+    let hit = 0; let cnt = 0;
+    while (cnt < n) {
+      const start = Math.floor(rnd() * n);
+      for (let j = 0; j < L && cnt < n; j++) {
+        hit += seq[(start + j) % n];
+        cnt++;
+      }
+    }
+    means.push(hit / cnt);
+  }
+  means.sort((a, b) => a - b);
+  const lo = means[Math.floor(0.025 * B)];
+  const hi = means[Math.min(B - 1, Math.floor(0.975 * B))];
+  return [lo, hi];
+}

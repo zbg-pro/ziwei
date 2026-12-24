@@ -339,6 +339,18 @@ ok(mcnemar(4, 3).p > 0.5, '4 比 3（样本很小）不该显著', String(mcnema
   ok(!pw.pairs.some((x) => x.both === 0), '配对：没有共同时段的不出对比行');
 }
 
+// ⑬b 块自助：连涨连跌的序列，校正后区间必须比 Wilson 更宽（不许假装很准）
+{
+  const sm = await import('../forecast/statmath.mjs');
+  // 连着 15 中、15 错、再 15 中、15 错：典型"一波行情一错就是一天"，自相关极强
+  const seq = [];
+  for (const [v, c] of [[1, 15], [0, 15], [1, 15], [0, 15]]) for (let i = 0; i < c; i++) seq.push(v);
+  const b = sm.bootCI(seq, { B: 2000 });
+  const wci = sm.wilson(seq.filter((x) => x === 1).length, seq.length);
+  ok(b !== null && (b[1] - b[0]) > (wci[1] - wci[0]), '块自助区间比 Wilson 宽（自相关不许假装很准）', `${b.map((v) => v.toFixed(3))} vs ${wci.map((v) => v.toFixed(3))}`);
+  ok(sm.bootCI(seq).join() === sm.bootCI(seq).join(), '同数据同结果（固定种子，可复现）');
+}
+
 // ⑭ 同批基线 / 概率口径 / 幅度偏差：全部用干净库构造
 {
   const f3 = path.join(os.tmpdir(), `fc-edge-${Date.now()}.db`);
@@ -382,5 +394,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 4 组 + 封存 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 4 组 + 自相关 2 组 + 封存 5 组断言）');
 process.exit(bad ? 1 : 0);

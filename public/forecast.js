@@ -752,7 +752,10 @@ async function renderRank() {
     const meta = M[m.model] || { name: m.model, color: '#888', cat: 'stat' };
     const hr = m.hitRate;
     const barW = hr === null ? 0 : Math.max(2, Math.min(100, hr));
-    const ci = (m.ciLow === null || m.ciHigh === null) ? '' : ` <span class="mutedsm">[${m.ciLow}–${m.ciHigh}]</span>`;
+    const bootTxt = (m.ciLowBoot === null || m.ciLowBoot === undefined) ? ''
+      : `；按"相邻小时不独立"做块自助校正后 [${m.ciLowBoot}–${m.ciHighBoot}]`;
+    const ciTip = m.ciLow === null ? '' : ` title="95% 置信区间（Wilson）：${m.ciLow}–${m.ciHigh}%${bootTxt}。小时线相邻时段不独立，威尔逊区间会偏窄，结论用的是校正后那个下界。"`;
+    const ci = (m.ciLow === null || m.ciHigh === null) ? '' : ` <span class="mutedsm"${ciTip}>[${m.ciLow}–${m.ciHigh}${m.ciLowBoot !== null && m.ciLowBoot !== undefined ? `<span class="mutedsm"> → ${m.ciLowBoot}–${m.ciHighBoot}</span>` : ''}]</span>`;
     const crosses = m.ciLow !== null && m.ciLow <= 50 && m.ciHigh >= 50;
     return [
       `<b>${m.baseline ? '·' : i + 1}</b>`,
@@ -799,7 +802,7 @@ async function renderRank() {
   const need = state.horizon === '1d' ? 120 : 380;
   const auto = state.horizon === '1d'
     ? '日线一天只出一个样本，所以门槛单独放宽到 120 天（约 4 个月）；能不能下结论仍看 95%CI 下界是否高于 50% 和 q 值，门槛低不等于放松标准。'
-    : '小时线的相邻时段并不独立（一波行情能连着好几小时），所以这些置信区间偏乐观、真实有效样本比 n 小；这也是结论要求同时跨过 30 天的原因。';
+    : '小时线的相邻时段并不独立（一波行情能连着好几小时），所以普通置信区间偏乐观。表里方括号第一个区间是普通算法，箭头后面是"把连涨连跌一起搬进抽样"的校正区间（块自助法），箭头后的区间一般更宽（个别方法样本少时会略窄，那是抽样波动）；结论用箭头后的下界把关，并要求跨过 30 天。';
   $('rankSample').textContent = (maxN >= need
     ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
     : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto;
