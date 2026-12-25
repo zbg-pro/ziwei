@@ -14,7 +14,9 @@ function git(args) {
 function detect() {
   try {
     const head = git(['rev-parse', '--short', 'HEAD']);
-    const dirty = git(['status', '--porcelain']).length > 0;
+    // data/ 是"会一直变的数据库"（每 60 秒写一次），不算代码改动，
+    // 否则版本号永远带 -dirty，就看不出"模型逻辑到底改没改"了
+    const dirty = git(['status', '--porcelain', '--', '.', ':(exclude)data']).length > 0;
     return dirty ? `${head}-dirty` : head;
   } catch {
     // 没装 git / 不是仓库（比如被打包成单文件跑）时，退化成启动日期，至少能区分批次
