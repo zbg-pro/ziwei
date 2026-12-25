@@ -195,6 +195,7 @@ public/forecast/
 | 2026-12-24 | D5 | `80aedb9` / tag `fc-d5-layers` | 架构四层拆分：① 新增 `forecast/app.mjs` 作为唯一装配层，`server.mjs` 只动态加载 app.mjs 并调用 `fcApp.routes/start/stop`，不再直接 import db/engine/routes；② 后端按层落目录：`infra/{db,sources,market}.mjs`、`domain/{models,divine,sancai,verdict,ledger,settlement,statmath,placebo,baselines}.mjs`、`service/engine.mjs`、装配 `app.mjs` + HTTP `routes.mjs`；旧路径全部保留 `export *` 兼容 shim，工具/测试/外部脚本 import 不变；engine 改用新分层路径依赖；③ 前端把本期结论/状态条/结算来源/复制导出/loadVerdict 拆到 `public/forecast/views/verdict.js`，`public/forecast.js` 只 import 视图；④ 测试新增「㉒ 四层架构」11 组（分层文件、app 装配、server 只认 app、shim、engine 依赖路径、临时库真初始化、NO_SCHED 校验）与 UI 视图拆分断言；⑤ 回归/架构/smoke 全过；重启后 Chrome headless 核对 `/forecast`（statusBar、vdTitle 正常渲染）与 `/forecast/lite` 正常加载 |
 | 2026-12-24 | 页面互通 | `922170d` / tag `fc-crosslink` | 旧 `/forecast` 与 `/forecast/lite` 双向入口互通：旧页右上与侧栏新增「简洁版」入口，简洁版头部与页脚回链旧版；周期通过 `?h=1h|1d` 双向同步（旧页支持 `?h=1h` 也可用 `#h=1h`，切换周期同步更新链接与地址栏；简洁版读取 `?h=1h` 并更新回链）；Chrome headless 核对两端链接/周期状态正确；单测补 3 组断言，全量回归与 smoke 14 项通过 |
 | 2026-12-25 | 推送明细 & 人和降级 | `0ffba82` / tag `fc-digest-detail` | 每日日线推送「开考」行后补三条明细：看涨/看跌分别列出具体策略名；不下注逐条给原因（置零基线=永远判平；时辰季节=冷启动/历史同钟点上涨偏离不足 8 点；术数=三才合分未到 ±0.35 表态线并注明人和是否暂缺；市场线=快照不足/合分未过线）；仍不出现英文模型名且总行数 ≤15；修 `marketContext`：当前市场快照抓取失败时保留历史快照供三才「人和」继续计算，市场线（mkt）仍不出场；新增单测 7 组；真实库 `digestText()` 核对输出完整；全量回归/架构/smoke 14 项通过 |
+| 2026-12-25 | 术数晋级规则 A | `f3d6cb6` / tag `fc-divine-promotion` | 术数默认仍在实验组；新增 `verdict.promotionOf / tierFor`：某条术数同时满足 live 样本门槛（日线 ≥120 天且跨 ≥90 天；小时线 ≥380 次可判且跨 ≥30 天）、**95%CI 下界 > 50%**、**q < 0.05** 即自动晋级核心组（`tier='core'`、`promoted=true`）；`engine.stats` / `windowFacts` / `divineBoard` / `pairwise(core)` 同步动态分组，未达标在接口返回 `promotion.missing` 缺口；旧版排行与简洁版 L2 自动展示晋级标记与「术数晋级」说明折叠区，旧版口径词典补充「术数晋级核心组（预注册 A 方案）」并解释两个名词；新增 14 组单测（纯规则边界 + 380 行集成晋级 + 页面文案）；全量回归/架构/smoke 14 项通过，真实库核对当前未达标、缺口逐项显示 |
 | 下一步 | D6 | — | 复盘：等 live 样本达到门槛后评估三才术数各法，再决定保留/归档；整理产品定位与后续数据/模型升级清单。当前 live 样本仍不足，只展示实验记录，不提前下结论 |
 
 ### B2 的 A/B 结论（为什么默认关闭）
@@ -330,6 +331,34 @@ public/forecast/
 - 单测 10 组：协议版本与权重冻结、placebo 固定种子/全对 p<0.05/小样本 p≈0.5/空样本 null、`divineBoard` 明细抽取、只数 sancai-v1 行（旧版行排除）、coin/baseZhi/placebo 同批对照、样本不足不下结论、`liveSancaiRows` 计数。
 - 接口与页面：`/api/fc/divine` 冒烟通过；`/forecast/lite` L3 渲染三才明细与对照；真实库当前最新一期仍为旧口径时明确提示"下一期预测起按 sancai-v1 落库展示"，live sancai 已结算样本为 0 时对照表留空并说明不拿模拟/补算充数。
 - 回归：`node forecast/arch.test.mjs && node forecast/test.mjs` 全绿；`tools/smoke.mjs` 14 项通过；`./start.sh` 重启后 Chrome headless DOM 核对正常。
+
+---
+
+## 13. 术数晋级核心组规则（A 方案，2026-12-25 预注册）
+
+> 默认分组不变：核心组 = 动量·追1日、均值回归、统计组合；术数默认在「术数实验组」。
+> 规则：**未达门槛前只展示实验记录、不抢结论；达标的术数自动晋级核心组参与“最强方法”评选。**
+
+### 13.1 晋级条件（必须同时满足）
+
+1. **只用 live 赛前真实预测**：`rerun=0`、`sim=0`、`suspicious=0`（与成绩单默认口径一致，补算/模拟不算）。
+2. **样本门槛（与结论门槛一致）**：
+   - 日线：可判 ≥ **120 天**，且可判时段跨度 ≥ **90 天**；
+   - 小时线：可判 ≥ **380 次**，且跨度 ≥ **30 天**。
+3. **95%CI 下界 > 50%**
+4. **q < 0.05**
+
+### 13.2 名词解释（页面同步展示：`/forecast/lite` L2 折叠区 + 旧版「口径词典」）
+
+- **95%CI 下界 > 50%**：按当前样本量，命中率的 95% 置信区间为 `[下界, 上界]`，含义是“真实命中率大概率落在这个范围”。只有当**下界仍然高于 50%**，才说明即使按最保守的估计也比抛硬币强；如果区间跨过 50%（下界 ≤ 50%），就不能排除只是瞎猜。表里同时给普通 Wilson 区间和考虑自相关后的块自助校正区间，结论/晋级用更保守的下界。
+- **q < 0.05**：同时比较 12 条方法时，哪怕全是瞎猜也总有一条“碰巧”好看。先对每条方法算原始显著性 `p`，再用 BH-FDR 做多重比较校正得到 `q`；`q < 0.05` 表示扣掉“考了很多条”的运气后仍然显著，比单条 p 值更严格。样本不足 30 条不参与校正（q 为 null，不晋级）。
+
+### 13.3 落地与可见性
+
+- 纯函数：`domain/verdict.mjs` 的 `PROMOTION_RULE`（`ciLowMin=50, qMax=0.05`）、`promotionOf(model, metrics, horizon)`、`tierFor(...)`；非术数不适用。
+- 动态分组：`service/engine.mjs` 的 `promotionMap(horizon, window)` 始终按 live 数据独立计算（不受页面 `scope/ver` 切换影响），`stats` 中达标术数 `tier='core', promoted=true` 并带 `promotion.missing` 缺口；`windowFacts`、`divineBoard`、`pairwise(core)` 同步生效。
+- 展示：简洁版 L2 主表会把晋级术数放进核心组并标「术数晋级」，折叠区解释规则与两个名词；旧版成绩排行核心组同样标「术数晋级」；`/api/fc/divine` 的 `audit[].promoted` 与 `promotion.missing` 给出逐项缺口。
+- 历史不变：晋级是动态计算标签，不改写任何 `forecasts/scores` 历史行；若以后调整门槛，按预注册纪律升级版本并写入文档。
 
 ---
 
