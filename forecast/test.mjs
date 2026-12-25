@@ -1255,11 +1255,30 @@ if (fs.existsSync(hoFile)) {
     ok(/el\.textContent = shown \? \(LABEL\[shown\.state\]/.test(liteSrc2),
       '徽章只说状态，不再重复"本期 ·"三个字');
   }
+  // 自动更新：两版都要自己刷（不能指望用户手动 F5），且只在数据真变时重绘
+  {
+    const oldHtml = fs.readFileSync(path.join(root, 'public', 'forecast.html'), 'utf8');
+    const liteHtml = fs.readFileSync(path.join(root, 'public', 'forecast-lite.html'), 'utf8');
+    const liteSrc3 = fs.readFileSync(path.join(root, 'public', 'forecast-lite.js'), 'utf8');
+    ok(/id="freshTag"/.test(oldHtml) && /id="fresh"/.test(liteHtml), '两版页面上都有"最近一次自动更新"的可见标签');
+    ok(/setInterval\(\(\) => \{ autoTick\(\); \}, 60e3\)/.test(fcSrc) && /setInterval\(\(\) => \{ autoTick\(\); \}, 60e3\)/.test(liteSrc3),
+      '两版都每 60 秒自己检查一次');
+    ok(/function sigOf\(st\)/.test(fcSrc) && /function sigOf\(st\)/.test(liteSrc3) && /if \(booted && !force && sig === lastSig\)/.test(fcSrc),
+      '数据指纹没变就不重绘，避免整页闪一下、滚动位置乱跳');
+    ok(/visibilityState === 'hidden'/.test(fcSrc) && /visibilitychange/.test(fcSrc) && /visibilitychange/.test(liteSrc3),
+      '页面在后台时暂停轮询，切回来立刻补一次');
+    ok(/window\.scrollTo\(0, y\)/.test(fcSrc) && /window\.scrollTo\(0, y\)/.test(liteSrc3), '重绘后把视口放回原处');
+    ok(/isViewingHistory/.test(fcSrc) && /暂停自动刷新/.test(fcSrc) && /export const isViewingHistory = \(\) => historyMode/.test(vdSrc),
+      '正在看历史某一期时暂停自动重绘（不会把画面拉回最近一期）');
+    ok(/INPUT\|TEXTAREA\|SELECT/.test(fcSrc), '正在填输入框/下拉时不重绘（不清空用户输入）');
+    ok(/async function load\(horizon, silent\)/.test(liteSrc3) && /if \(silent\) throw e/.test(liteSrc3),
+      '简洁版轮询失败时不把已显示的结论改成错误页');
+  }
   ok(/同批最优单边：在这些时段里永远押涨/.test(rankSrc) && /打平成本需命中：这个周期表态时段平均动/.test(rankSrc),
     '两个小字数值都带悬停解释（及格线怎么取、需命中怎么算）');
   ok(/成本门槛：这个周期表态时段平均动/.test(rankSrc) && /不适合据此下单/.test(rankSrc), '排行底部按周期报成本门槛（口径=表态时段），1h 明说不适合下单');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组 + 自动更新 8 组断言）');
 process.exit(bad ? 1 : 0);

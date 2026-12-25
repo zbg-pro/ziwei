@@ -337,7 +337,12 @@ function renderVerdict(v, hint) {
   if (h) h.textContent = hint || '';
 }
 
+// 用户是不是正盯着"历史某一期"看：这时候自动刷新会把画面拉回最近一期，所以轮询要让路
+let historyMode = false;
+export const isViewingHistory = () => historyMode;
+
 async function loadVerdict(query = '') {
+  historyMode = !!query;
   fillHourSelect();
   try {
     const j = await api(`/api/fc/verdict?horizon=${state.horizon}${query}`);

@@ -29,6 +29,7 @@
   .next { display: inline-block; margin-top: 10px; font-size: .76rem; color: var(--accent); text-decoration: none; }
   .next:hover { text-decoration: underline; }
   .tznote { font-size: .7rem; color: var(--sub); margin: 2px 0 0; }
+  #fresh { margin-left: 8px; color: var(--sub); }
   .eyebrow { font-size: .7rem; letter-spacing: .08em; color: var(--accent); font-weight: 700; margin-bottom: 6px; }
   .l0 { border-left: 4px solid var(--accent); }
   .state { display: inline-block; font-size: .72rem; padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--warn); margin-bottom: 6px; }
@@ -104,7 +105,7 @@
     <h2 id="l0title">正在读取预测台…</h2>
     <p id="l0line"></p>
     <div id="l0meta" class="meta"></div>
-    <p class="tznote">时间一律北京时间（K 线按 UTC 切，两者差 8 小时）。</p>
+    <p class="tznote">时间一律北京时间（K 线按 UTC 切，两者差 8 小时）。<span id="fresh" title="页面每 60 秒自己检查一次；有新预测/新结算才重绘">自动更新中…</span></p>
     <a class="next" href="#l1">想知道凭什么？往下看 ② 三条依据 ↓</a>
   </section>
 

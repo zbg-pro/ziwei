@@ -304,7 +304,7 @@ function renderL3(verdict, stats, status, divine) {
   renderDivine(divine);
 }
 
-async function load(horizon) {
+async function load(horizon, silent) {
   state.horizon = horizon;
   document.querySelectorAll('#hzSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.h === horizon)));
   document.querySelectorAll('a.to-old').forEach((a) => { a.href = `/forecast?h=${horizon}`; });
@@ -328,6 +328,7 @@ async function load(horizon) {
     renderL2(stats);
     renderL3(verdict, stats, status, divine);
   } catch (e) {
+    if (silent) throw e;   // 后台轮询失败时不要把已经显示好的结论改成错误页
     $('l0state').textContent = '读取失败';
     $('l0state').className = 'state bad';
     $('l0title').textContent = '接口暂时读不到数据';
@@ -340,4 +341,43 @@ document.querySelectorAll('#hzSeg button').forEach((b) => {
     if (b.dataset.h !== state.horizon) load(b.dataset.h);
   });
 });
-load(state.horizon);
+// ---------- 自动更新 ----------
+// 和旧版同一套思路：每 60 秒检查一次，只有"结构性数据"变了才重绘（页面不会自己跳），
+// 页面在后台就暂停，切回来立刻补一次。
+const freshEl = $('fresh');
+let lastSig = '';
+let booted = false;
+function paintFresh(err) {
+  if (!freshEl) return;
+  const t = new Date(Date.now() + 8 * 3600e3).toISOString().slice(11, 19);
+  freshEl.textContent = err ? `· 更新失败（${t} 北京）` : `· 最近更新 ${t}（北京）`;
+  freshEl.style.color = err ? 'var(--bad, #b4432f)' : '';
+}
+function sigOf(st) {
+  return [
+    st.todayTarget,
+    (st.today || []).map((p) => `${p.dir}${p.pct}`).join(','),
+    st.candles && st.candles['1h'], st.candles && st.candles['1d'],
+    st.yesterdaySettlement && st.yesterdaySettlement.scored,
+    st.hourLast && st.hourLast.scored,
+  ].join('|');
+}
+async function autoTick(force) {
+  if (!force && document.visibilityState === 'hidden') return;
+  try {
+    const st = await api('/api/fc/status');
+    const sig = sigOf(st);
+    if (booted && !force && sig === lastSig) { paintFresh(false); return; }
+    lastSig = sig;
+    const y = window.scrollY;
+    await load(state.horizon, true);
+    booted = true;
+    paintFresh(false);
+    if (Math.abs(window.scrollY - y) > 4) window.scrollTo(0, y);
+  } catch {
+    paintFresh(true);
+  }
+}
+load(state.horizon).then(() => { booted = true; paintFresh(false); });
+setInterval(() => { autoTick(); }, 60e3);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoTick(); });

@@ -7,7 +7,7 @@ import {
 } from './forecast/core.js';
 import { renderRank } from './forecast/views/rank.js';
 import {
-  renderStatusBar, settlementLineHtml, loadVerdict, copyVerdict, exportVerdictPng, paintEdgeKpi,
+  renderStatusBar, settlementLineHtml, loadVerdict, copyVerdict, exportVerdictPng, paintEdgeKpi, isViewingHistory,
 } from './forecast/views/verdict.js';
 
 // ============================================================
@@ -1309,8 +1309,8 @@ async function renderOps() {
 // ============================================================
 //  总加载
 // ============================================================
-async function loadAll() {
-  const st = await api('/api/fc/status');
+async function loadAll(st0) {
+  const st = st0 || (await api('/api/fc/status'));
   await loadSeries();
   renderCharts();
   renderToday(st);
@@ -1495,5 +1495,56 @@ $('fcScope').value = state.scope;
   links[0].classList.add('on');
 })();
 
-loadAll().catch((e) => { $('leadLine').textContent = `加载失败：${e.message}`; });
-setInterval(() => { loadAll().catch(() => {}); }, 60e3);
+// ---------- 自动更新 ----------
+// 只在"数据真的变了"时重绘：每分钟无条件重建整页会把用户看到一半的表格/展开区打回原形，
+// 还会让滚动位置乱跳。指纹只取结构性变化（新预测、新结算、新 K 线、新结论），不取价格跳动。
+const freshTag = $('freshTag');
+let lastSig = '';
+let booted = false;
+function sigOf(st) {
+  return [
+    st.todayTarget,
+    (st.today || []).map((p) => `${p.dir}${p.pct}`).join(','),
+    st.candles && st.candles['1h'], st.candles && st.candles['1d'],
+    st.yesterdaySettlement && st.yesterdaySettlement.scored,
+    st.hourLast && st.hourLast.scored,
+  ].join('|');
+}
+function paintFresh(err, note) {
+  if (!freshTag) return;
+  const t = new Date(Date.now() + BJ_OFF).toISOString().slice(11, 19);
+  freshTag.textContent = note || (err ? `更新失败 · ${t} 重试` : `自动更新 · ${t}`);
+  freshTag.style.color = err ? 'var(--bad, #b4432f)' : '';
+}
+async function autoTick(force) {
+  if (!force && document.visibilityState === 'hidden') return;
+  let st;
+  try {
+    st = await api('/api/fc/status');
+  } catch (e) {
+    paintFresh(true);
+    if (!booted) $('leadLine').textContent = `加载失败：${e.message}`;
+    return;
+  }
+  const sig = sigOf(st);
+  if (booted && !force && sig === lastSig) { paintFresh(false); return; }
+  // 正在填设置项、或正盯着历史某一期：这一轮先不重绘，免得把输入清空 / 把画面拉回最近一期
+  const ae = document.activeElement;
+  if (booted && !force && isViewingHistory()) { paintFresh(false, '在看历史期 · 暂停自动刷新'); return; }
+  if (booted && !force && ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) { paintFresh(false); return; }
+  lastSig = sig;
+  const y = window.scrollY;
+  try {
+    await loadAll(st);
+    booted = true;
+    paintFresh(false);
+  } catch (e) {
+    paintFresh(true);
+    if (!booted) $('leadLine').textContent = `加载失败：${e.message}`;
+  }
+  // 内容高度变了也把视口放回原处，别让人正看着的行突然跑到屏幕外
+  if (Math.abs(window.scrollY - y) > 4) window.scrollTo(0, y);
+}
+autoTick(true);
+setInterval(() => { autoTick(); }, 60e3);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoTick(); });
