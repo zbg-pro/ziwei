@@ -27,6 +27,7 @@
   .kpi .v { font-size: 26px; font-weight: 700; margin-top: 4px; letter-spacing: .5px; line-height: 1.2; }
   .kpi .v.sm { font-size: 20px; }
   .kpi .s { font-size: 12px; color: var(--sub); margin-top: 2px; }
+  .kpi .v .nw { white-space: nowrap; }   /* 多空共识：只允许在"/"处换行，别把"3弃权"拆成孤字 */
   .kpi-mini { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; min-width: 150px; }
   .kpi-mini .v { font-size: 18px; font-weight: 700; line-height: 1.3; }
   .kpi-mini .k { font-size: 12px; color: var(--sub); }
@@ -375,7 +376,7 @@
       <div class="s" id="kActualSub">收线后结算</div>
     </div>
     <div class="kpi">
-      <div class="k">超额命中<i class="qq" data-tip="<b>超额命中率 = 最强方法的命中率 − 同批"永远押同一边"的最好成绩</b>。行情一路涨的时候，瞎押也能中 64%，所以及格线不是 50%，也不是某条具体的抛硬币线，而是同期最优单边（押涨/押跌里较高的那个）；这点数是正数才叫有本事。">?</i></div>
+      <div class="k">超额命中<i class="qq" data-tip="<b>超额命中率 = 最强方法的命中率 − 同批“永远押同一边”的最好成绩</b>。行情一路涨的时候，瞎押也能中 64%，所以及格线不是 50%，也不是某条具体的抛硬币线，而是同期最优单边（押涨/押跌里较高的那个）；这点数是正数才叫有本事。">?</i></div>
       <div class="v" id="kHit">—</div>
       <div class="s" id="kHitSub">先看比同期瞎猜强多少</div>
     </div>

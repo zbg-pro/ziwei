@@ -1260,7 +1260,10 @@ if (fs.existsSync(hoFile)) {
     const oldHtml = fs.readFileSync(path.join(root, 'public', 'forecast.html'), 'utf8');
     const liteHtml = fs.readFileSync(path.join(root, 'public', 'forecast-lite.html'), 'utf8');
     const liteSrc3 = fs.readFileSync(path.join(root, 'public', 'forecast-lite.js'), 'utf8');
-    ok(/id="freshTag"/.test(oldHtml) && /id="fresh"/.test(liteHtml), '两版页面上都有"最近一次自动更新"的可见标签');
+    ok(/\.kpi \.v \.nw \{ white-space: nowrap/.test(oldHtml) && /const chip = \(cls, txt\)/.test(fcSrc), '"多空共识"的每项不可拆分，换行只会落在"/"处');
+  ok(!/data-tip="[^"]*"[^\s>]/.test(oldHtml) && !/data-tip="[^"]*"[^\s>]/.test(liteHtml),
+    'tooltip 的 data-tip 里没有未转义的直引号（否则属性被提前闭合，说明文字会漏成正文挤成一竖条）');
+  ok(/id="freshTag"/.test(oldHtml) && /id="fresh"/.test(liteHtml), '两版页面上都有"最近一次自动更新"的可见标签');
     ok(/setInterval\(\(\) => \{ autoTick\(\); \}, 60e3\)/.test(fcSrc) && /setInterval\(\(\) => \{ autoTick\(\); \}, 60e3\)/.test(liteSrc3),
       '两版都每 60 秒自己检查一次');
     ok(/function sigOf\(st\)/.test(fcSrc) && /function sigOf\(st\)/.test(liteSrc3) && /if \(booted && !force && sig === lastSig\)/.test(fcSrc),
@@ -1280,5 +1283,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组 + 自动更新 8 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组 + 自动更新 10 组断言）');
 process.exit(bad ? 1 : 0);

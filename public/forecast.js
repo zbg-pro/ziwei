@@ -715,10 +715,12 @@ function renderToday(st) {
   const abstain = preds.filter((p) => p.dir === 'abstain').length;
   const flat = preds.length - up - down - abstain;
   const total = preds.length || 1;
+  // 每项包成不可拆的块：格子太窄时只允许在"/"两侧换行，
+  // 否则会出现"…1平 / 3"换行、"弃权"两个字的孤行（之前 26px 字号正好踩到）
+  const chip = (cls, txt) => `<span class="nw ${cls}">${txt}</span>`;
   $('kConsensus').innerHTML = preds.length
-    ? `<span class="up">${up}涨</span> / <span class="down">${down}跌</span>`
-      + (flat ? ` / <span class="flat">${flat}平</span>` : '')
-      + (abstain ? ` / <span class="muted">${abstain}弃权</span>` : '')
+    ? [chip('up', `${up}涨`), chip('down', `${down}跌`), flat ? chip('flat', `${flat}平`) : '', abstain ? chip('muted', `${abstain}弃权`) : '']
+      .filter(Boolean).join(' <span class="muted">/</span> ')
     : '—';
   $('kConsensusSub').textContent = preds.length ? `${preds.length} 个方法 · ${isH ? '本小时' : '今日'}` : '等预测生成';
   $('kConsBar').innerHTML = preds.length
