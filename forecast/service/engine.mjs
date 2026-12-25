@@ -180,7 +180,7 @@ export class Engine {
     // 日志里写清这一批是赛前还是补算：补算的账不能和赛前的账混着看
     q.logJob(this.db, 'predict', horizon, true,
       `target=${iso(targetTs)} ${rerun ? '补算' : '赛前'} 新增 ${made}/${preds.length}`
-      + (market ? `（含市场线，快照 ${iso(market.snap.ts)}）` : '（无市场快照，本次不含市场线）'));
+      + (market && market.snap ? `（含市场线，快照 ${iso(market.snap.ts)}）` : '（无市场快照，本次不含市场线）'));
     return { ok: true, made, rows: rows.length };
   }
 
@@ -205,8 +205,13 @@ export class Engine {
         }
       }
     }
-    if (!snap.ok) return null;
-    return { snap, hist: q.recentMarketSnaps(this.db, targetTs, 48) };
+    const hist = q.recentMarketSnaps(this.db, targetTs, 48);
+    if (!snap.ok) {
+      // 本次抓取失败不该把历史快照一起丢掉：术数三才的「人和」只用历史库里的快照，
+      // 照样能算；市场线（mkt）依赖本次快照 ok，仍不出现。没有历史才返回 null。
+      return hist.length ? { hist } : null;
+    }
+    return { snap, hist };
   }
 
   // 市场结构历史（按 ts 升序）。逻辑回归要用它算"资金费率/多空比在最近 48 小时里偏不偏高"。
@@ -580,7 +585,7 @@ export class Engine {
     const now = Date.now();
     const yTs = dayStart(now) - DAY;
     const tTs = dayStart(now);
-    const load = (ts) => this.db.prepare(`SELECT f.model, f.pct_pred, f.dir_pred,
+    const load = (ts) => this.db.prepare(`SELECT f.model, f.pct_pred, f.p_up, f.dir_pred, f.features,
         s.actual_pct, s.actual_close, s.actual_gate, s.actual_bfx, s.hit_dir, s.suspicious,
         s.spread_pct, s.scored_at, s.source_exchange, s.source_close_ts, s.source_meta
       FROM forecasts f LEFT JOIN scores s ON s.forecast_id = f.id
@@ -636,7 +641,39 @@ export class Engine {
       L.push('结算来源：主源 binance 收盘价；昨日尚未结算（有第二源时最大价差 > 0.5% 标数据可疑、不计成绩）。');
     }
     if (tod.length) {
-      L.push(`今天 ${dLabel(tTs)} 开考：看涨 ${nUp} / 看跌 ${nDown} / 不下注 ${nFlat}`);
+      L.push(`今天 ${dLabel(tTs)} 开考：看涨 ${nUp} / 看跌 ${nDown} / 不下注 ${nFlat}（看平或弃权）`);
+      const upNames = tod.filter((r) => r.dir_pred === 'up').map((r) => name(r.model));
+      const downNames = tod.filter((r) => r.dir_pred === 'down').map((r) => name(r.model));
+      const noRows = tod.filter((r) => r.dir_pred === 'flat' || r.dir_pred === 'abstain' || !r.dir_pred);
+      if (upNames.length) L.push(`· 看涨：${upNames.join('、')}`);
+      if (downNames.length) L.push(`· 看跌：${downNames.join('、')}`);
+      if (noRows.length) {
+        const reasonOf = (r) => {
+          let f = {};
+          try { f = JSON.parse(r.features || '{}'); } catch {}
+          if (r.model === 'naive0') return '置零基线·永远判平';
+          if (r.model === 'baseZhi') {
+            const pUp = Number.isFinite(r.p_up) ? `${Math.round(r.p_up * 1000) / 10}%` : null;
+            return f.cold || pUp === null
+              ? `时辰季节冷启动/样本不足（历史同钟点上涨 ${pUp ?? '—'}）`
+              : `时辰季节历史同钟点上涨 ${pUp}，偏离 50% 不足 8 个点`;
+          }
+          if (DIVINE_MODELS.includes(r.model) || f.sancai) {
+            const sc = Number.isFinite(f.score) ? `${f.score > 0 ? '+' : ''}${Math.round(f.score * 100) / 100}` : null;
+            const ren = f.sancai && f.sancai.renAvailable === false ? '，人和暂缺' : '';
+            return sc === null ? `三才未出分${ren}` : `三才合分 ${sc}，未到 ±0.35 表态线${ren}`;
+          }
+          if (r.model === 'mkt') {
+            const md = f.marketDetail || f;
+            if (md.status === 'cold') return `市场快照不足（${md.n ?? 0}/12 条）`;
+            if (Number.isFinite(md.score)) return `市场信号合分 ${md.score > 0 ? '+' : ''}${md.score}，未过表态线`;
+            return '市场信号不足，弃权';
+          }
+          if (r.dir_pred === 'flat') return `预测幅度 ${pc(r.pct_pred, 2)} 在 ±0.1% 内，判平`;
+          return '模型主动弃权';
+        };
+        L.push(`· 不下注：${noRows.map((r) => `${name(r.model)}=${reasonOf(r)}`).join('；')}`);
+      }
       if (avg !== null) L.push(`· 平均预期 ${pc(avg, 1)}${bold ? `；最敢下注 ${name(bold.model)} ${pc(bold.pct_pred, 1)}` : ''}`);
     }
     // 结论：能下就下，不能下就直说差多少，别用"暂无结论"糊过去

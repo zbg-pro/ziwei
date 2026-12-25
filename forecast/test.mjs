@@ -950,6 +950,56 @@ if (fs.existsSync(hoFile)) {
   d4.close();
 }
 
+// ㉓ 今日推送明细（谁看涨/看跌/不下注及原因）+ 快照抓取失败时人和仍用历史
+{
+  const msgFile = path.join(tmp, 'msg.db');
+  const mdb = openDb(msgFile);
+  const meng = new Engine(mdb, msgFile, bkDir);
+  const day = Math.floor(Date.now() / 86400e3) * 86400e3;
+  const ins = mdb.prepare(`INSERT INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim,code_ver)
+    VALUES ('x','1d',?,?,'BTC',?,?,?,NULL,NULL,?,?,0,0,'t')`);
+  const add = (model, pct, pUp, dir, features) => ins.run(day, model, pct, pUp, dir,
+    typeof features === 'string' ? features : JSON.stringify(features), `m-${model}`);
+  add('mom', 1.2, 0.65, 'up', {});
+  add('meanrev', -1.1, 0.45, 'down', {});
+  add('naive0', 0, 0.5, 'flat', {});
+  add('baseZhi', -0.33, 0.444, 'abstain', { cold: true, seasonal: { bucket: 4, n: 72 } });
+  add('liuyao', null, 0.528, 'abstain', {
+    score: 0.19, detail: '天时（六爻）：测试',
+    sancai: { version: 'sancai-v1', tian: 0, di: 0.46, ren: null, renAvailable: false, weights: SANCAI_WEIGHTS.noRen, diRaw: {}, renRaw: {} },
+  });
+  const text = meng.digestText();
+  ok(/今天 \d\d-\d\d 开考：看涨 1 \/ 看跌 1 \/ 不下注 3/.test(text), '推送开考计数正确并注明不下注=看平或弃权', text.split('\n').find((l) => /开考/.test(l)));
+  ok(/· 看涨：动量·追1日/.test(text) && /· 看跌：均值回归/.test(text), '推送列出看涨/看跌的具体策略');
+  ok(/不下注：.*置零基线=置零基线·永远判平/.test(text) && /六爻·占财=三才合分 \+0\.19.*±0\.35/.test(text)
+    && /时辰季节基线=.*44\.4%/.test(text), '推送写清不下注原因（置零/三才未过线/时辰冷启动）',
+    text.split('\n').find((l) => /不下注：/.test(l)));
+  ok(!/logit|ens\b|mom5|meanrev|baseZhi/.test(text), '推送明细仍不出现英文模型名');
+  ok(text.split('\n').length <= 15, '推送明细后仍控制在一屏左右（≤15 行）', String(text.split('\n').length));
+
+  const mtTs = Math.floor(Date.now() / 3600e3) * 3600e3;
+  const mtRows = fakeCandles(40, mtTs - 40 * 3600e3, 3600e3, 100);
+  upsertCandles(mdb, 'binance', 'BTCUSDT', '1h', mtRows);
+  meng.candles['1h'] = mtRows;
+  meng.candles['1d'] = fakeCandles(80, 1_700_000_000_000, 86400e3, 100);
+  meng.lastFetch = Date.now();
+  for (let i = 13; i >= 1; i--) {
+    mdb.prepare('INSERT OR REPLACE INTO market_snap (ts,basis,funding,lsr,oi,mark,idx,fetched_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(mtTs - i * 3600e3, i * 0.01, 0.01, 1.5 + i * 0.02, 100, 100, 100, 'x');
+  }
+  delete process.env.FC_NO_MARKET;
+  meng.marketFetch = async () => ({ ok: false, err: 'fetch failed' });
+  await meng.predict('1h', mtTs);
+  process.env.FC_NO_MARKET = '1';
+  const lr = mdb.prepare(`SELECT features FROM forecasts WHERE horizon='1h' AND target_ts=? AND model='liuyao'`).get(mtTs);
+  const lf = lr ? JSON.parse(lr.features) : null;
+  ok(lf && lf.sancai && lf.sancai.renAvailable === true && lf.sancai.ren !== null,
+    '当前市场快照抓取失败但历史够 → 人和仍参与三才', JSON.stringify(lf?.sancai));
+  ok(!mdb.prepare(`SELECT 1 FROM forecasts WHERE horizon='1h' AND target_ts=? AND model='mkt'`).get(mtTs),
+    '快照失败时市场线仍不出场（不插废票）');
+  mdb.close();
+}
+
 // ⑳ D3 剥洋葱新页：旧 /forecast 不动，新增 /forecast/lite（L0→L1→L2→L3）
 {
   const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -978,5 +1028,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组断言）');
 process.exit(bad ? 1 : 0);
