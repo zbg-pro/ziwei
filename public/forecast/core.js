@@ -72,7 +72,8 @@ export const state = {
   selected: ['ens', 'liuyao', 'bazi', 'ziwei', 'cezi'], // 主图/累计图默认对比这 5 条
   rankTop: ['ens', 'logit', 'mom', 'meanrev', 'mom5'],  // 排行前 5（"只看前 5"按钮用）
   data: null,                                 // 当前周期的 series 缓存：{id -> [{ts,pred,actual,hit,cumHitRate}]}
-  tz: (() => { try { return localStorage.getItem('fcTz') || 'local'; } catch { return 'local'; } })(), // 时间轴：local | utc
+  // 时间轴：默认北京时间（固定 UTC+8，不看电脑时区），可切成 UTC。旧的 'local' 一律当北京
+  tz: (() => { try { return localStorage.getItem('fcTz') === 'utc' ? 'utc' : 'bj'; } catch { return 'bj'; } })(),
   cost: 0.1,                                  // 往返成本口径（%）：0.1 乐观 / 0.2 真实 taker / 0.3 含滑点
   stats: null,                                // 最近一次排行接口的原始返回（纸面账本要用里面的回撤/连亏）
   verdict: null,                              // 当前展示的结论（复制/导出 PNG 用）
@@ -90,14 +91,13 @@ export const cls = (v) => (v > 0.1 ? 'up' : v < -0.1 ? 'down' : 'flat');
 export const arrow = (v) => (v > 0.1 ? '↑' : v < -0.1 ? '↓' : '→');
 export const pad2 = (n) => String(n).padStart(2, '0');
 export const dayOf = (ts) => new Date(ts).toISOString().slice(0, 10);                 // 日线：UTC 日（K 线本身按 UTC 切）
-export const hourOf = (ts) => {
-  const d = new Date(ts);
-  if (state.tz === 'utc') return d.toISOString().slice(5, 13).replace('T', ' ');
-  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:00`;  // 本地时区
-};
+export const BJ_OFF = 8 * 3600e3;   // 北京时间固定 UTC+8：换台电脑、系统时区变了也不跟着乱
+const hm00 = (ts) => `${new Date(ts).toISOString().slice(5, 13).replace('T', ' ')}:00`;  // MM-DD HH:00（UTC）
+export const hourOf = (ts) => hm00(state.tz === 'utc' ? ts : ts + BJ_OFF);               // 24 小时制，UTC 与北京都是整点
+export const bjFull = (ts) => new Date(ts + BJ_OFF).toISOString().slice(0, 16).replace('T', ' ');
 export const stampOf = (ts) => (state.horizon === '1h' ? hourOf(ts) : dayOf(ts));
 // 坐标轴/浮层里标注“这是哪个时区的时间”
-export const tzTag = () => (state.horizon === '1h' ? (state.tz === 'utc' ? 'UTC' : '本地时间') : 'UTC 日');
+export const tzTag = () => (state.horizon === '1h' ? (state.tz === 'utc' ? 'UTC' : '北京时间') : 'UTC 日');
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 export async function api(path, body) {
@@ -126,7 +126,7 @@ export function downloadCsv(filename, header, rows, notes) {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 // 时间双标（UTC / 北京）在 time.js，这里转出去，调用方照旧从 core.js 拿
-export { utcText, bjText } from './time.js';
+export { utcText, bjText, bjTimeText } from './time.js';
 
 
 // ---------- 表格骨架 ----------

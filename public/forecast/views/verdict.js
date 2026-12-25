@@ -1,6 +1,6 @@
 // 本期结论视图（D5 拆分）：状态条、结算来源声明、结论卡渲染/复制/导出 PNG、结论加载。
 // 只依赖 core.js 与后端 /api/fc/verdict、/api/fc/health；不直接碰业务逻辑。
-import { $, state, esc, api, table, dayOf } from '../core.js';
+import { $, state, esc, api, table, dayOf, bjFull, bjTimeText } from '../core.js';
 
 function renderStatusBar() {
   const host = $('statusBar');
@@ -70,12 +70,17 @@ const VD_LABEL = {
 const VD_CLASS = { ok: 'ok', insufficient: 'warn', pending: '', missing: 'bad', unreliable: 'bad' };
 let vdSlot = null;   // 非空表示用户在看历史某一期，不再跟随"当前"
 
+let hourSelectTag = null;   // 记住上次按哪个时区建的选项，切时区时重建
 function fillHourSelect() {
   const sel = $('vdHour');
   if (!sel) return;
   sel.style.display = state.horizon === '1h' ? '' : 'none';
-  if (!sel.options.length) {
-    sel.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00 UTC</option>`).join('');
+  const tag = state.tz === 'utc' ? 'UTC' : '北京';
+  if (hourSelectTag !== tag) {
+    const keep = sel.value;
+    sel.innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00 ${tag}</option>`).join('');
+    if (keep) sel.value = keep;
+    hourSelectTag = tag;
   }
 }
 
@@ -114,9 +119,11 @@ function verdictPlainText(v) {
   if (!v) return '';
   const badge = VD_LABEL[v.state] || v.state;
   const horizonLabel = state.horizon === '1h' ? '小时线' : '日线';
-  const when = v.targetTs ? `${horizonLabel} ${stampFull(v.targetTs)} UTC` : '';
+  const when = v.targetTs
+    ? `${horizonLabel} ${stampFull(v.targetTs)} UTC（北京 ${bjFull(v.targetTs)}）`
+    : '';
   const out = [`BTC 预测台 · 本期结论（${badge}）`, v.title || '', when, ''];
-  for (const l of v.lines || []) out.push(String(l).replace(/\*\*/g, ''));
+  for (const l of v.lines || []) out.push(bjTimeText(String(l).replace(/\*\*/g, '')));
   out.push('');
   out.push(`详情：${location.origin}/forecast`);
   out.push(`本地统计实验，不构成投资建议 · ${v.generatedAt ? `${stampFull(v.generatedAt)} UTC` : ''}`);
@@ -195,7 +202,7 @@ function exportVerdictPng() {
   ctx.strokeStyle = batchColor[2]; ctx.lineWidth = 1.5; ctx.stroke();
   ctx.fillStyle = batchColor[1]; ctx.fillText(badge, x + 15, y + 28);
   const horizonLabel = state.horizon === '1h' ? '小时线' : '日线';
-  const when = v.targetTs ? `${horizonLabel} · ${stampFull(v.targetTs)} UTC` : '';
+  const when = v.targetTs ? `${horizonLabel} · ${stampFull(v.targetTs)} UTC（北京 ${bjFull(v.targetTs)}）` : '';
   if (when) {
     ctx.font = smallFont; ctx.fillStyle = '#6b6258';
     const tw = ctx.measureText(when).width;
@@ -309,16 +316,19 @@ function renderVerdict(v, hint) {
   badge.textContent = VD_LABEL[v.state] || v.state;
   badge.className = `vd-badge ${VD_CLASS[v.state] || ''}`;
   $('vdTitle').textContent = v.title || '';
-  const when = v.targetTs ? stampFull(v.targetTs) : '';
-  // targetTs 是 K 线的开盘时间：小时线要说"01:00–02:00 这一小时"，日线说"这一天"
+  // targetTs 是 K 线的开盘时间：小时线要说"哪一小时"，日线说"哪一天"。
+  // 北京时间放在前面（人看的是它），UTC 用淡色括注（K 线按 UTC 切，两边都得能对上）
   const span = state.horizon === '1h'
-    ? `该小时 ${when.slice(11, 16)}–${String((Number(when.slice(11, 13)) + 1) % 24).padStart(2, '0')}:00 UTC`
-    : `该日 ${when.slice(0, 10)}（UTC）`;
-  $('vdTime').textContent = span;
+    ? `该小时 <b>北京 ${bjFull(v.targetTs).slice(11, 16)}–${bjFull(v.targetTs + 3600e3).slice(11, 16)}</b>`
+      + `<span class="mutedsm"> · UTC ${stampFull(v.targetTs).slice(11, 16)}–${stampFull(v.targetTs + 3600e3).slice(11, 16)}</span>`
+    : `该日 <b>${stampFull(v.targetTs).slice(0, 10)}（UTC 日）</b>`
+      + `<span class="mutedsm"> ＝ 北京 ${bjFull(v.targetTs).slice(5, 16)} → ${bjFull(v.targetTs + 86400e3).slice(5, 16)}</span>`;
+  $('vdTime').innerHTML = span;
   // 成熟度已经在上面用进度条说过了，正文里不重复（复制/导出的纯文本仍保留这句）
   $('vdLines').innerHTML = (v.lines || []).filter((l) => !/^证据成熟度：/.test(l)).map((l) => {
     // **不下结论** 这类加粗标记直接转成 <b>，其余转义
-    const html = esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+    // 后端文案里的 UTC 时刻统一改写成北京时间（看板默认北京，别让人自己减 8 小时）
+    const html = bjTimeText(esc(l)).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
     return `<li>${html}</li>`;
   }).join('');
   $('vdEvidence').innerHTML = vdEvidenceHtml(v);
@@ -341,7 +351,7 @@ async function loadVerdict(query = '') {
     let hint = '';
     if (cur && last && cur.targetTs !== last.targetTs) {
       hint = cur.state === 'pending'
-        ? `当前这一期（${stampFull(cur.targetTs)} UTC 收盘）还在走：${(cur.evidence?.pre?.total) ?? 0} 条预测已下，到点后自动出结论。`
+        ? `当前这一期（北京 ${bjFull(cur.targetTs)} 收盘）还在走：${(cur.evidence?.pre?.total) ?? 0} 条预测已下，到点后自动出结论。`
         : `当前这一期：${cur.title}`;
     }
     renderVerdict(last, hint);

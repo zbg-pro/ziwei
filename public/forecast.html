@@ -296,7 +296,7 @@
         <a href="#gloss"><span class="no">?</span>口径词典</a>
       </nav>
       <div class="foot">
-        <button id="tzBtn" type="button" title="K 线按 UTC 切；这里只切换‘显示的钟点’用哪个时区">时间轴：本地</button>
+        <button id="tzBtn" type="button" title="默认按北京时间显示（固定 UTC+8，不跟电脑时区走）；点一下切成 UTC 0 时区。K 线本身按 UTC 切，这里只换显示的钟点。">时间轴：北京时间</button>
         <a class="lite-link" href="/forecast/lite?h=1d" title="先看一句话结论，再逐层展开">✨ 简洁版（一句话结论）</a>
         <a href="/pro">专业版（大限·流年）</a>
         <a href="/">← 回紫微台</a>
@@ -342,7 +342,7 @@
     <div class="vd-ops">
       <label for="vdDate">看历史：</label>
       <input type="date" id="vdDate">
-      <select id="vdHour" title="按 UTC 整点选（小时线）"></select>
+      <select id="vdHour" title="按整点选（小时线）；默认北京时间，点右上角可切成 UTC"></select>
       <button id="vdGo" type="button">查看这一期</button>
       <button id="vdNow" type="button">回到当前</button>
       <span class="muted" id="vdHint"></span>

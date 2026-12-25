@@ -2,7 +2,7 @@
 // 业务主线：今天怎么看 → 逐期谁对谁错 → 长期谁靠谱 → 原始明细/运维。
 import {
   $, METHODS, BASELINES, MARKET, M, CAT_LABEL, DASH, dashOf, ALL_IDS,
-  state, fmt, signed, cls, arrow, pad2, dayOf, hourOf, stampOf, tzTag, esc,
+  state, fmt, signed, cls, arrow, pad2, dayOf, hourOf, stampOf, tzTag, esc, BJ_OFF,
   api, msg, table, TIPS, tp, whyOf, downloadCsv, utcText, bjText,
 } from './forecast/core.js';
 import { renderRank } from './forecast/views/rank.js';
@@ -1170,19 +1170,10 @@ async function renderPulse() {
   // 所以 11:00 那一行是 11:00–12:00 这一小时的预测，要等 12:00 收线、12:05 结算，11:20 时它本来就该是"待结算"。
   const period = d.horizon === '1h' ? 3600e3 : 86400e3;
   const leadMin = d.horizon === '1h' ? 5 : 10;
-  // 时刻跟着页面时区开关走，别一半本地一半 UTC
-  const hmOf = (ts) => {
-    const x = new Date(ts);
-    return state.tz === 'utc'
-      ? `${pad2(x.getUTCHours())}:${pad2(x.getUTCMinutes())}`
-      : `${pad2(x.getHours())}:${pad2(x.getMinutes())}`;
-  };
-  const dayOfTz = (ts) => {
-    const x = new Date(ts);
-    return state.tz === 'utc'
-      ? x.toISOString().slice(5, 10)
-      : `${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`;
-  };
+  // 时刻跟着页面时区开关走，别一半北京一半 UTC；北京固定 +8，不吃电脑时区
+  const shifted = (ts) => new Date(state.tz === 'utc' ? ts : ts + BJ_OFF);
+  const hmOf = (ts) => `${pad2(shifted(ts).getUTCHours())}:${pad2(shifted(ts).getUTCMinutes())}`;
+  const dayOfTz = (ts) => shifted(ts).toISOString().slice(5, 10);
   const rows = (d.targets || []).map((t) => {
     const kind = t.sim ? '<span class="badge sim">模拟</span>' : t.rerun ? '<span class="badge warn">补算</span>' : '<span class="badge">赛前</span>';
     const when = t.earlyMin > 0
@@ -1204,7 +1195,7 @@ async function renderPulse() {
     return [span1, kind, String(t.n), when, settled, actual, `<span class="mutedsm">${t.codeVer}</span>`];
   });
   $('pulseTargets').innerHTML = rows.length
-    ? table(rows, [`时段（${d.horizon === '1d' ? 'UTC 日' : state.tz === 'utc' ? 'UTC' : '本机时区'}）`, '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
+    ? table(rows, [`时段（${d.horizon === '1d' ? 'UTC 日' : state.tz === 'utc' ? 'UTC' : '北京时间'}）`, '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
       + `<p class="hint mutedsm" style="margin:6px 0 0">一行是一个时段：建仓机会来自"这个时段往哪走"，时段收线后才能对答案。小时线 11:00 那行＝11:00–12:00 这一小时，12:00 收线、12:05 结算，所以 11:20 看到"待结算"是正常的。</p>`
     : '<div class="muted">最近没有预测记录。</div>';
 
@@ -1245,7 +1236,7 @@ async function renderDetail() {
       r.suspicious ? '<span class="badge warn">可疑</span>' : '',
     ];
   });
-  $('detailTable').innerHTML = table(rowsHtml, ['时段', '方法', '预测', '实际', '方向', '误差', '', '']);
+  $('detailTable').innerHTML = table(rowsHtml, [`时段（${state.horizon === '1d' ? 'UTC 日' : tzTag()}）`, '方法', '预测', '实际', '方向', '误差', '', '']);
 }
 
 // L4：明细一键导出 CSV（当前周期 + 当前筛选，最多 500 条）
@@ -1342,16 +1333,18 @@ async function reloadPeriod() {
 const tzBtn = $('tzBtn');
 function paintTzBtn() {
   if (!tzBtn) return;
-  tzBtn.textContent = `时间轴：${state.tz === 'utc' ? 'UTC' : '本地'}`;
+  tzBtn.textContent = `时间轴：${state.tz === 'utc' ? 'UTC（0 时区）' : '北京时间'}`;
 }
 if (tzBtn) {
   tzBtn.addEventListener('click', () => {
-    state.tz = state.tz === 'utc' ? 'local' : 'utc';
+    state.tz = state.tz === 'utc' ? 'bj' : 'utc';
     try { localStorage.setItem('fcTz', state.tz); } catch {}
     paintTzBtn();
     renderCharts();
     renderPulse();      // 脉动表里的时段区间也跟时区走，别只刷新图
     renderDetail();
+    syncVerdictPicker(); // 历史期的日期/整点选择器也换成对应时区的"现在"
+    loadVerdict();       // 重画结论区，顺带把「13:00 北京 / 05:00 UTC」选项重建
   });
 }
 
@@ -1434,22 +1427,41 @@ if (new URLSearchParams(location.search).get('h') === '1h' || /h=1h/.test(locati
 syncCrossLinks();
 
 // 本期结论：日期 / 整点查询
+// 历史期选择器：默认"现在"，但按当前时区说（北京 13:00 还是 UTC 05:00）
+function syncVerdictPicker() {
+  const d = $('vdDate');
+  const h = $('vdHour');
+  if (!d) return;
+  const n = new Date(Date.now() + (state.tz === 'utc' ? 0 : BJ_OFF));
+  d.value = n.toISOString().slice(0, 10);
+  if (h) h.value = String(n.getUTCHours());
+}
+
 (function verdictOps() {
   const d = $('vdDate');
   const h = $('vdHour');
   if (!d) return;
-  d.value = new Date().toISOString().slice(0, 10);
-  h.value = String(new Date().getUTCHours());
+  const setDefault = () => syncVerdictPicker();
+  setDefault();
+  // 界面上选的可能是北京时间，后端按 UTC 日/UTC 整点收，这里负责换算（对不上就会查不到那一期）
+  const queryOf = () => {
+    if (!d.value) return null;
+    if (state.horizon !== '1h') {
+      if (state.tz === 'utc') return `&date=${d.value}`;
+      const [y, m, dd] = d.value.split('-').map(Number);
+      return `&date=${new Date(Date.UTC(y, m - 1, dd, 12) - BJ_OFF).toISOString().slice(0, 10)}`;  // 北京正午＝同一 UTC 日
+    }
+    if (state.tz === 'utc') return `&date=${d.value}&hour=${h.value}`;
+    const [y, m, dd] = d.value.split('-').map(Number);
+    const t = new Date(Date.UTC(y, m - 1, dd, Number(h.value)) - BJ_OFF);
+    return `&date=${t.toISOString().slice(0, 10)}&hour=${t.getUTCHours()}`;
+  };
   $('vdGo').addEventListener('click', () => {
-    if (!d.value) { $('vdHint').textContent = '先选一个日期'; return; }
-    const q = `&date=${d.value}${state.horizon === '1h' ? `&hour=${h.value}` : ''}`;
+    const q = queryOf();
+    if (!q) { $('vdHint').textContent = '先选一个日期'; return; }
     loadVerdict(q);
   });
-  $('vdNow').addEventListener('click', () => {
-    d.value = new Date().toISOString().slice(0, 10);
-    h.value = String(new Date().getUTCHours());
-    loadVerdict();
-  });
+  $('vdNow').addEventListener('click', () => { setDefault(); loadVerdict(); });
 })();
 
 // 图例选择持久化：刷新/重开页面还是上次那几条线
