@@ -57,7 +57,8 @@ function renderL0(cur, last) {
   let brief = dirLine ? bjTimeText(dirLine) : '';
   if (duo) {
     const d = Number(duo[1]) - Number(duo[2]);
-    brief = `这一小时 ${duo[1]} 条押涨、${duo[2]} 条押跌`
+    const unit = state.horizon === '1h' ? '这一小时' : '这一天';
+    brief = `${unit} ${duo[1]} 条押涨、${duo[2]} 条押跌`
       + `${Math.abs(d) <= 1 ? '——多空几乎对半，各家没拉开分歧' : d > 0 ? '——押涨的占多数' : '——押跌的占多数'}`
       + '，收盘后自动换成谁对谁错。';
   }

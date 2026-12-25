@@ -1250,7 +1250,7 @@ if (fs.existsSync(hoFile)) {
     const liteSrc2 = fs.readFileSync(path.join(root, 'public', 'forecast-lite.js'), 'utf8');
     ok(/本期\$\{span \? `（\$\{span\}）` : ''\}还没收盘，先看各家怎么押/.test(liteSrc2),
       '简洁版 L0 未收盘时标题点明"是哪一期"，不只报三个字"未收盘"');
-    ok(/ls\.find\(\(l\) => \/条预测\|看涨\//.test(liteSrc2) && /收盘后自动换成谁对谁错/.test(liteSrc2) && /各家没拉开分歧/.test(liteSrc2),
+    ok(/ls\.find\(\(l\) => \/条预测\|看涨\//.test(liteSrc2) && /收盘后自动换成谁对谁错/.test(liteSrc2) && /各家没拉开分歧/.test(liteSrc2) && /state\.horizon === '1h' \? '这一小时' : '这一天'/.test(liteSrc2),
       '简洁版 L0 未收盘时正文给"各家怎么押"的分布，而不是一句空话');
     ok(/el\.textContent = shown \? \(LABEL\[shown\.state\]/.test(liteSrc2),
       '徽章只说状态，不再重复"本期 ·"三个字');
