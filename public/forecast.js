@@ -3,7 +3,7 @@
 import {
   $, METHODS, BASELINES, MARKET, M, CAT_LABEL, DASH, dashOf, ALL_IDS,
   state, fmt, signed, cls, arrow, pad2, dayOf, hourOf, stampOf, tzTag, esc,
-  api, msg, table, TIPS, tp, whyOf,
+  api, msg, table, TIPS, tp, whyOf, downloadCsv, utcText, bjText,
 } from './forecast/core.js';
 import { renderRank } from './forecast/views/rank.js';
 import {
@@ -1248,6 +1248,40 @@ async function renderDetail() {
   $('detailTable').innerHTML = table(rowsHtml, ['时段', '方法', '预测', '实际', '方向', '误差', '', '']);
 }
 
+// L4：明细一键导出 CSV（当前周期 + 当前筛选，最多 500 条）
+const DIR_CN = { up: '看涨', down: '看跌', flat: '看平', abstain: '弃权' };
+async function exportDetailCsv() {
+  const only = $('fcOnly').value;
+  const btn = $('fcCsvDetail');
+  const old = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '导出中…'; }
+  try {
+    const list = await api(`/api/fc/detail?horizon=${state.horizon}&limit=500${only ? `&only=${only}` : ''}`);
+    if (!list.length) { alert('这个筛选下没有可导出的记录'); return; }
+    const header = ['时段（UTC）', '时段（北京）', '周期', '方法', '类别', '方向', '预测幅度%', '上涨概率', '区间下沿%', '区间上沿%',
+      '实际涨跌%', '方向对错', '幅度误差', '口径', '数据可疑'];
+    const rows = list.map((r) => {
+      const m = M[r.model] || {};
+      return [
+        utcText(r.target_ts), bjText(r.target_ts), state.horizon === '1h' ? '小时线' : '日线',
+        m.name || r.model, CAT_LABEL[m.cat] || '',
+        DIR_CN[r.dir_pred] || r.dir_pred || '',
+        r.pct_pred, r.p_up, r.lo, r.hi,
+        r.actual_pct === null || r.actual_pct === undefined ? '' : r.actual_pct,
+        r.hit_dir === null || r.hit_dir === undefined ? '未结算' : r.hit_dir ? '对' : '错',
+        r.abs_err === null || r.abs_err === undefined ? '' : r.abs_err,
+        r.sim ? '模拟' : r.rerun ? '补算' : '赛前', r.suspicious ? '是' : '',
+      ];
+    });
+    const stamp = utcText(Date.now()).slice(0, 10).replace(/[-: ]/g, '');
+    downloadCsv(`bitv-forecast-detail-${state.horizon}-${stamp}.csv`, header, rows);
+  } catch (e) {
+    alert(`导出失败：${e.message}`);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = old || '导出明细 CSV'; }
+  }
+}
+
 // 运维
 async function renderOps() {
   const [h, backups, cfg] = await Promise.all([api('/api/fc/health'), api('/api/fc/backups'), api('/api/fc/settings')]);
@@ -1359,6 +1393,7 @@ $('fcWindow').addEventListener('change', (e) => { state.window = Number(e.target
 $('fcScope').addEventListener('change', (e) => { state.scope = e.target.value; loadAll(); });
 $('fcVer').addEventListener('change', (e) => { state.ver = e.target.value; loadAll(); });
 $('fcOnly').addEventListener('change', renderDetail);
+$('fcCsvDetail')?.addEventListener('click', exportDetailCsv);
 
 $('fcPredict').addEventListener('click', async () => {
   msg('预测中…');

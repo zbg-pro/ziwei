@@ -109,6 +109,26 @@ export async function api(path, body) {
 }
 export const msg = (t) => { $('fcMsg').textContent = t; };
 
+// ---------- L4 导出 CSV ----------
+// Excel 打开中文要 BOM；字段里出现逗号/引号/换行就整体加引号转义。
+export function downloadCsv(filename, header, rows, notes) {
+  const cell = (v) => {
+    const t = v === null || v === undefined ? '' : String(v);
+    return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const head = (notes || []).map((n) => [`# ${n}`]);
+  const text = '\ufeff' + [...head, header, ...rows].map((r) => r.map(cell).join(',')).join('\r\n');
+  const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+// 时间双标（UTC / 北京）在 time.js，这里转出去，调用方照旧从 core.js 拿
+export { utcText, bjText } from './time.js';
+
+
 // ---------- 表格骨架 ----------
 // 列数 > 6 的表在窄屏默认只显示前 6 列，按钮展开全部（CSS 负责过滤列，桌面端始终全列）
 export function table(rows, head) {

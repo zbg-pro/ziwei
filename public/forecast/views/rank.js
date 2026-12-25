@@ -1,5 +1,5 @@
 // 视图：成绩排行（C5 首个拆分视图，其余视图暂留入口）。
-import { $, api, state, fmt, esc, M, table, tp } from '../core.js';
+import { $, api, state, fmt, esc, M, table, tp, downloadCsv, utcText } from '../core.js';
 
 // 成绩排行
 export async function renderRank() {
@@ -96,3 +96,29 @@ export async function renderRank() {
     ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
     : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto;
 }
+
+// L4：排行一键导出 CSV（当前窗口/口径/版本，与页面同一份数字）
+export function exportRankCsv() {
+  const st = state.stats;
+  if (!st || !st.models || !st.models.length) { alert('排行榜还没加载好，稍等一下再导'); return; }
+  const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟行';
+  const header = ['方法', '类别', '是否基线', '可判样本', '弃权率%', '方向命中率%', '超额命中pt（对同批基线）', '95%CI下界%', '95%CI上界%',
+    '块自助下界%', '块自助上界%', '扣成本每笔%', '累计净值%', 'q值', '备注'];
+  const rows = st.models.map((m) => {
+    const meta = M[m.model] || {};
+    return [
+      meta.name || m.model, meta.cat || '', m.baseline ? '基线' : '',
+      m.dirN, m.abstainRate, m.hitRate, m.edge, m.ciLow, m.ciHigh, m.ciLowBoot, m.ciHighBoot,
+      m.netPerBet, m.netSum, m.qValue,
+      [m.promoted ? '术数晋级' : '', m.dirN < 30 ? '样本不足' : ''].filter(Boolean).join(' '),
+    ];
+  });
+  const notes = [
+    `口径：窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'} · ${scopeText} · 版本 ${state.ver} · ${st.targets || 0} 个时段`,
+    `生成：${utcText(Date.now())} UTC（北京 +8 小时）`,
+    '及格线不是 50%：超额命中 = 本方法命中率 − 同批基线（只数它自己愿意表态的那些时段里真实涨/跌的占比）',
+    '可判样本 = 它真正给出方向的次数（这才是命中率的分母）；弃权率高的方法，命中率只代表它愿意说话的那几次',
+  ];
+  downloadCsv(`bitv-forecast-rank-${state.horizon}-${utcText(Date.now()).slice(0, 10).replace(/[-: ]/g, '')}.csv`, header, rows, notes);
+}
+$('rankCsv')?.addEventListener('click', exportRankCsv);

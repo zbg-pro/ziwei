@@ -14,6 +14,7 @@ import { parseCandles } from './sources.mjs';
 import { backfillCandles } from './candle-backfill.mjs';
 import { persistDir, ewmaVolPct, ewmaBand } from './baselines.mjs';
 import { settlementOf } from './settlement.mjs';
+import { utcText, bjText } from '../public/forecast/time.js';
 
 // 单测一律不联网：市场快照走不通时引擎会自己去抓，这里先关掉，
 // 需要测市场线时在那一块临时打开、并换成假抓取函数。
@@ -1136,6 +1137,25 @@ if (fs.existsSync(hoFile)) {
   ok(/tight \(/.test(js) == false || /幅度全挤在/.test(js), '点云挤成一条竖条时给出解释，而不是让人自己猜');
 }
 
+// L4：CSV 一键导出（明细 + 排行）
+{
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+  const coreJs = fs.readFileSync(path.join(root, 'public', 'forecast', 'core.js'), 'utf8');
+  const entryJs = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8');
+  const rankJs = fs.readFileSync(path.join(root, 'public', 'forecast', 'views', 'rank.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'public', 'forecast.html'), 'utf8');
+  ok(/export function downloadCsv/.test(coreJs) && /text\/csv/.test(coreJs) && /\\ufeff/.test(coreJs),
+    'CSV 工具：BOM 开头（Excel 中文不乱码）+ text/csv 类型');
+  ok(coreJs.includes(`replace(/"/g, '""')`), '字段里的引号会被双写转义（炸不开单元格）');
+  ok(coreJs.includes('notes') && coreJs.includes('[`# ${n}`]'), '导出行前可带 # 注释行（口径写在最前面，不必翻到尾注）');
+  ok(utcText(0) === '1970-01-01 00:00' && bjText(0) === '1970-01-01 08:00', '时间双标：UTC 与北京时间差 8 小时',
+    `${utcText(0)} / ${bjText(0)}`);
+  ok(/id="fcCsvDetail"/.test(html) && /id="rankCsv"/.test(html), '页面挂出明细导出与排行导出两个按钮');
+  ok(/exportDetailCsv/.test(entryJs) && /\$\('fcCsvDetail'\)\?\.addEventListener/.test(entryJs), '明细导出绑上点击，带当前周期与筛选');
+  ok(/exportRankCsv/.test(rankJs) && /\$\('rankCsv'\)\?\.addEventListener/.test(rankJs), '排行导出绑上点击，与页面同一份数字');
+  ok(/对同批基线/.test(rankJs) && /不是 50%/.test(rankJs), '导出的表头/注释不把 50% 当成及格线');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组断言）');
 process.exit(bad ? 1 : 0);

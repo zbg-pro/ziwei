@@ -52,6 +52,9 @@
   .bar select, .bar input { height: 30px; border: 1px solid var(--line); border-radius: 8px; padding: 0 8px; font-family: inherit; font-size: 12px; background: #fff; }
   .bar button { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; font-family: inherit; font-size: 12px; color: var(--ink); }
   .bar button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .mini-btn { margin-left: auto; font: inherit; font-size: 12px; height: 26px; padding: 0 10px; border: 1px solid var(--line);
+    border-radius: 8px; background: #fff; color: var(--sub); cursor: pointer; }
+  .mini-btn:hover { color: var(--accent); border-color: var(--accent); }
   .bar .grow { flex: 1; }
   .muted { color: var(--sub); }
   .note { font-size: 12px; color: var(--sub); line-height: 1.8; }
@@ -404,7 +407,8 @@
   <div class="sec" id="s2"><span class="n">2</span><h2>谁更靠谱：方向命中率排行</h2><small>只看"赛前预测"口径，弃权不进分母</small></div>
 
   <div class="card">
-    <h2>方法成绩排行 <small id="rankNote"></small></h2>
+    <h2>方法成绩排行 <small id="rankNote"></small>
+      <button id="rankCsv" type="button" class="mini-btn" data-tip="把这张排行榜按当前窗口/口径导出成 CSV，方便自己复算或发给别人">导出排行 CSV</button></h2>
     <p class="hint">按方向命中率排序，但请先看三列：<b>可判</b>＝它真正给出方向的次数（这才是分母），<b>弃权</b>＝没给方向的占比——弃权 90% 的方法，命中率只是"它愿意说话的那几次"。方括号里是 <b>95% 置信区间</b>：区间跨过 50% 就等于"还在瞎猜范围里"。<b>全押上涨 / 全押下跌</b>是零信息基线，任何方法赢不过它们就说明没有信息量。<b>扣成本/笔</b>与<b>累计%</b>见第 ③ 节。</p>
     <div id="rankTable" class="muted">加载中…</div>
     <p class="hint mutedsm" id="rankSample" style="margin:6px 0 0"></p>
@@ -576,6 +580,7 @@
           <option value="suspicious">只看数据可疑</option>
         </select>
         <span class="muted" style="font-size:12px">默认最近 60 条</span>
+        <button id="fcCsvDetail" type="button" data-tip="把当前周期、当前筛选下的最近 500 条逐条导出成 CSV（Excel 直接打开，含 UTC 与北京时间两列）">导出明细 CSV</button>
       </div>
       <div id="detailTable" class="muted">加载中…</div>
     </div>
