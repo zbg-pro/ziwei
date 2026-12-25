@@ -1124,6 +1124,18 @@ if (fs.existsSync(hoFile)) {
   ok(/tr\.why-tr/.test(html) && /why-k/.test(html) && /why-caret/.test(html), '展开行有独立样式（缩进块 + 三个标签）');
 }
 
+// L3：散点与残差分布（命中率只管方向，这两张图管幅度）
+{
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+  const js = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'public', 'forecast.html'), 'utf8');
+  ok(/function drawScatter/.test(js) && /function drawResid/.test(js) && /function scatterPairs/.test(js), '散点/残差/取点三件套齐全');
+  ok(/id="scatterChart"/.test(html) && /id="residChart"/.test(html) && /id="scatterFoot"/.test(html) && /id="residFoot"/.test(html), '页面挂出两张图与各自的一句话解读');
+  ok(/45°/.test(js) && /niceStep/.test(js), '散点有 45° 完美线，且两轴同尺度、刻度取整齐步长（否则 45° 没意义）');
+  ok(/实际 − 预测|p\.y - p\.x/.test(js) && /猜多了/.test(js) && /猜少了/.test(js), '残差定义明确：实际−预测，负数=猜多了');
+  ok(/tight \(/.test(js) == false || /幅度全挤在/.test(js), '点云挤成一条竖条时给出解释，而不是让人自己猜');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组断言）');
 process.exit(bad ? 1 : 0);

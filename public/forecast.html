@@ -484,6 +484,21 @@
     <div class="legend" id="comboLegend"></div>
   </div>
 
+  <!-- ④-b 预测×实际 散点 + 残差分布（L3）：命中率只答方向，这里答"幅度准不准、偏哪边" -->
+  <div class="card">
+    <h2>幅度准不准：预测 × 实际 散点 <small id="scatterNote"></small></h2>
+    <p class="hint">横轴＝它预测的涨跌，纵轴＝真实涨跌。<b>点越贴 45° 斜线，幅度越准</b>；点云整体在线<b>上方</b>＝它低估了行情（偏保守），在<b>下方</b>＝它偏乐观。方向对但幅度老偏一边，扣成本后照样赚不到钱，所以这张图比命中率更接近真相。</p>
+    <div class="chart-host" id="scatterChart"></div>
+    <p class="hint mutedsm" id="scatterFoot" style="margin:6px 0 0"></p>
+  </div>
+
+  <div class="card">
+    <h2>误差分布：它一般错多少 <small id="residNote"></small></h2>
+    <p class="hint">横轴＝<b>实际 − 预测</b>（正数表示它猜少了，负数表示猜多了），纵轴＝落在这一档的期数。理想状态是<b>以 0 为中心、两边对称、不要长尾巴</b>；整体偏左＝系统性偏乐观，偏右＝系统性偏保守。</p>
+    <div class="chart-host" id="residChart"></div>
+    <p class="hint mutedsm" id="residFoot" style="margin:6px 0 0"></p>
+  </div>
+
   <!-- ============ ⑤ 滚动回测 ============ -->
   <div class="sec" id="s5"><span class="n">5</span><h2>滚动回测：拿历史 K 线把规则重放一遍</h2><small>模拟下注 · 不进成绩单</small></div>
 

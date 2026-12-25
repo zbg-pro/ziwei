@@ -313,6 +313,9 @@ function renderCharts() {
   drawCum('cumChart', s, selCum);
   drawHeat('heatChart', s, ALL_IDS);
   drawEquity('eqChart', s, selEq);
+  // 散点/残差一次最多看 6 条，超过就没法分辨颜色了
+  drawScatter('scatterChart', s, sel.slice(0, 6));
+  drawResid('residChart', s, sel.slice(0, 6));
   const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟';
   $('comboNote').textContent = `${s.timeline.length} 个时段 · ${scopeText}`;
   $('cumNote').textContent = `${selCum.length} 条方法 · ${scopeText} · 虚线为 50%`;
@@ -327,6 +330,144 @@ function renderCharts() {
       + `<span class="lgstatic"><i class="sw" style="background:#a8201a"></i>真实下跌（柱）</span>`
       + legendMarkup(sel, `<span class="lgstatic" style="color:#9b9184">虚线=基线 · 实线=统计 · 点线=术数</span>`);
     wireLegend(cml);
+  }
+}
+
+// ============================================================
+//  ④-b 散点 + 残差（L3）：命中率只管方向，这里管幅度
+// ============================================================
+function niceStep(raw) {
+  if (!(raw > 0)) return 1;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const n = raw / p;
+  const m = n < 1.5 ? 1 : n < 2.25 ? 2 : n < 3.5 ? 2.5 : n < 7.5 ? 5 : 10;
+  return m * p;
+}
+
+function scatterPairs(s, ids) {
+  const out = [];
+  for (const id of ids) {
+    const arr = s.byModel[id] || [];
+    arr.forEach((p, i) => {
+      if (p && p.pred !== null && p.pred !== undefined && s.actual[i] !== null && s.actual[i] !== undefined) {
+        out.push({ x: p.pred, y: s.actual[i], id });
+      }
+    });
+  }
+  return out;
+}
+
+function drawScatter(hostId, s, ids) {
+  const host = $(hostId);
+  if (!host) return;
+  const pts = scatterPairs(s, ids);
+  const note = $('scatterNote'); const foot = $('scatterFoot');
+  if (pts.length < 3) {
+    host.innerHTML = `<div class="muted">已结算的"预测 × 实际"样本只有 ${pts.length} 个，画不出散点（至少要 3 个）。</div>`;
+    if (note) note.textContent = '';
+    if (foot) foot.textContent = '';
+    return;
+  }
+  const W = 560, H = 330, padL = 46, padR = 16, padT = 14, padB = 46;
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  let lo0 = Math.min(0, ...xs, ...ys), hi0 = Math.max(0, ...xs, ...ys);
+  if (hi0 - lo0 < 1e-6) { hi0 = 1; lo0 = -1; }
+  const stepV = niceStep((hi0 - lo0) / 4);
+  const lo = Math.floor(lo0 / stepV) * stepV, hi = Math.ceil(hi0 / stepV) * stepV;
+  const X = (v) => padL + ((v - lo) / (hi - lo)) * (W - padL - padR);
+  const Y = (v) => H - padB - ((v - lo) / (hi - lo)) * (H - padT - padB);
+
+  // 网格：整齐刻度 + 0 轴
+  let grid = '';
+  for (let v = lo; v <= hi + stepV / 2; v += stepV) {
+    grid += `<line x1="${padL}" y1="${Y(v)}" x2="${W - padR}" y2="${Y(v)}" stroke="#e8e0d0" stroke-width="1" />`
+      + `<text x="${padL - 6}" y="${Y(v) + 3}" font-size="10" fill="#9b9184" text-anchor="end">${fmt(v, 1)}</text>`
+      + `<line x1="${X(v)}" y1="${padT}" x2="${X(v)}" y2="${H - padB}" stroke="#f0e9da" stroke-width="1" />`
+      + `<text x="${X(v)}" y="${H - padB + 14}" font-size="10" fill="#9b9184" text-anchor="middle">${fmt(v, 1)}</text>`;
+  }
+  grid += `<text x="${(padL + W - padR) / 2}" y="${H - 8}" font-size="10.5" fill="#8a8072" text-anchor="middle">横轴：它预测的涨跌%（负=看跌）</text>`;
+  grid += `<text x="12" y="${(padT + H - padB) / 2}" font-size="10.5" fill="#8a8072" text-anchor="middle" transform="rotate(-90 12 ${(padT + H - padB) / 2})">纵轴：真实涨跌%</text>`;
+  grid += `<line x1="${X(0)}" y1="${padT}" x2="${X(0)}" y2="${H - padB}" stroke="#cfc4ae" stroke-width="1.2" />`;
+  grid += `<line x1="${padL}" y1="${Y(0)}" x2="${W - padR}" y2="${Y(0)}" stroke="#cfc4ae" stroke-width="1.2" />`;
+  // 45° 参考线：预测＝实际（完美预测都在线上）
+  grid += `<line x1="${X(lo)}" y1="${Y(lo)}" x2="${X(hi)}" y2="${Y(hi)}" stroke="#8a7a5c" stroke-width="1.3" stroke-dasharray="5 4" />`;
+  grid += `<text x="${W - padR - 4}" y="${Y(hi) + 14}" font-size="10" fill="#8a7a5c" text-anchor="end">45° 完美线</text>`;
+
+  const dots = pts.map((p) => {
+    const c = (M[p.id] || {}).color || '#888';
+    return `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="3" fill="${c}" fill-opacity="0.62" stroke="none" />`;
+  }).join('');
+
+  // 相关系数 + 平均偏差：图下方一句话说清"偏哪边"
+  const n = pts.length;
+  const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+  const cov = pts.reduce((a, p) => a + (p.x - mx) * (p.y - my), 0);
+  const sx = Math.sqrt(pts.reduce((a, p) => a + (p.x - mx) ** 2, 0));
+  const sy = Math.sqrt(pts.reduce((a, p) => a + (p.y - my) ** 2, 0));
+  const r = sx > 0 && sy > 0 ? cov / (sx * sy) : null;
+  const bias = my - mx;   // 实际 − 预测 的均值：>0 说明它低估
+  // 预测幅度是不是"永远一点点"：90 分位绝对值 vs 实际幅度的 90 分位
+  const q90 = (arr) => { const a = [...arr].sort((p, q) => p - q); return a[Math.min(a.length - 1, Math.floor(a.length * 0.9))]; };
+  const tight = q90(xs.map(Math.abs));
+  const actMax = q90(ys.map(Math.abs));
+  const tightPct = Math.round((xs.filter((v) => Math.abs(v) <= tight + 1e-9).length / n) * 100);
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${grid}${dots}</svg>`;
+  if (note) note.textContent = `${n} 个已结算点 · ${ids.length} 条方法`;
+  if (foot) {
+    foot.textContent = `相关系数 r = ${r === null ? '—' : fmt(r, 2)}（0 附近＝幅度预测基本没用，1＝完全踩准）；`
+      + `平均偏差 ${signed(bias)}（${Math.abs(bias) < 0.02 ? '基本不偏' : bias > 0 ? '整体低估，它偏保守' : '整体高估，它偏乐观'}）。`
+      + (tight
+        ? `　注意：它给的幅度全挤在 ±${fmt(tight, 1)}% 以内（占 ${tightPct}% 的期数），而真实涨跌常到 ±${fmt(actMax, 1)}%，所以点云看着像一条竖条——这本身就是"幅度预测几乎没信息量"的证据，比看命中率更直接。`
+        : '');
+  }
+}
+
+function drawResid(hostId, s, ids) {
+  const host = $(hostId);
+  if (!host) return;
+  const res = scatterPairs(s, ids).map((p) => p.y - p.x);
+  const note = $('residNote'); const foot = $('residFoot');
+  if (res.length < 5) {
+    host.innerHTML = `<div class="muted">样本只有 ${res.length} 个，看不清分布（至少要 5 个）。</div>`;
+    if (note) note.textContent = '';
+    if (foot) foot.textContent = '';
+    return;
+  }
+  const W = 560, H = 260, padL = 42, padR = 16, padT = 14, padB = 34;
+  const maxAbs = Math.max(...res.map(Math.abs), 0.2);
+  const bins = 13;
+  const step = (2 * maxAbs) / bins;
+  const counts = new Array(bins).fill(0);
+  res.forEach((v) => {
+    const i = Math.min(bins - 1, Math.max(0, Math.floor((v + maxAbs) / step)));
+    counts[i]++;
+  });
+  const maxC = Math.max(...counts, 1);
+  const bw = (W - padL - padR) / bins;
+  let bars = '';
+  counts.forEach((c, i) => {
+    const h = (c / maxC) * (H - padT - padB);
+    const x = padL + i * bw;
+    const mid = -maxAbs + step * (i + 0.5);
+    bars += `<rect x="${x + 1}" y="${H - padB - h}" width="${Math.max(1, bw - 2)}" height="${h}" fill="${mid < 0 ? '#c08a7a' : '#7fa07a'}" fill-opacity="0.85" />`;
+    if (c) bars += `<text x="${x + bw / 2}" y="${H - padB - h - 3}" font-size="9.5" fill="#9b9184" text-anchor="middle">${c}</text>`;
+  });
+  const zx = padL + ((0 + maxAbs) / (2 * maxAbs)) * (W - padL - padR);
+  bars += `<line x1="${zx}" y1="${padT}" x2="${zx}" y2="${H - padB}" stroke="#8a7a5c" stroke-width="1.3" stroke-dasharray="4 3" />`;
+  // 0 的说明放在底部刻度行中间，别压在柱子上
+  bars += `<text x="${zx}" y="${H - 8}" font-size="10" fill="#8a7a5c" text-anchor="middle">0＝不多不少</text>`;
+  bars += `<text x="${padL}" y="${H - 8}" font-size="10" fill="#9b9184">${fmt(-maxAbs, 1)}（猜多了）</text>`;
+  bars += `<text x="${W - padR}" y="${H - 8}" font-size="10" fill="#9b9184" text-anchor="end">${fmt(maxAbs, 1)}（猜少了）</text>`;
+  host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${bars}</svg>`;
+
+  const sorted = [...res].sort((a, b) => a - b);
+  const med = sorted[Math.floor(sorted.length / 2)];
+  const sum = res.reduce((a, b) => a + b, 0);
+  const mae = sum / res.length;
+  if (note) note.textContent = `${res.length} 个已结算点`;
+  if (foot) {
+    foot.textContent = `中位误差 ${signed(med)}、平均误差 ${signed(mae)}、最大的两次 ${signed(sorted[0])} 和 ${signed(sorted[sorted.length - 1])}；`
+      + `落在 0 附近（±0.2 内）的 ${res.filter((v) => Math.abs(v) <= 0.2).length}/${res.length} 期。`;
   }
 }
 
