@@ -1047,14 +1047,19 @@ async function renderPulse() {
       + `<p class="hint mutedsm" style="margin:6px 0 0">一行是一个时段：建仓机会来自"这个时段往哪走"，时段收线后才能对答案。小时线 11:00 那行＝11:00–12:00 这一小时，12:00 收线、12:05 结算，所以 11:20 看到"待结算"是正常的。</p>`
     : '<div class="muted">最近没有预测记录。</div>';
 
-  const nameCn = { fetch: '抓行情', predict: '预测', settle: '结算', backup: '备份', push: '每日信', verdict: '结论推送', move: '异动快报', tick: '心跳', alert: '掉线告警' };
-  const jobs = (d.jobs || []).slice(0, 30).map((j) => [
-    `<span class="mutedsm">${String(j.started_at).slice(5, 16).replace('T', ' ')}</span>`,
-    nameCn[j.name] || j.name,
-    j.horizon || '',
-    j.ok ? '<span class="up">成功</span>' : '<span class="down">失败</span>',
-    `<span class="mutedsm">${esc(String(j.note || '').slice(0, 90))}</span>`,
-  ]);
+  const nameCn = { fetch: '抓行情', verify: '行情校验', predict: '预测', settle: '结算', wait: '等收线', market: '市场快照', backup: '备份', push: '每日信', verdict: '结论推送', move: '异动快报', tick: '心跳', alert: '掉线告警' };
+  // 这几类是"锦上添花"的辅助步骤：失败不影响预测主链路，用灰色"跳过"而不是红色"失败"，避免刷屏误导
+  const softNames = new Set(['verify', 'market', 'wait']);
+  const jobs = (d.jobs || []).slice(0, 30).map((j) => {
+    const res = j.ok ? '<span class="up">成功</span>' : softNames.has(j.name) ? '<span class="muted">跳过</span>' : '<span class="down">失败</span>';
+    return [
+      `<span class="mutedsm">${String(j.started_at).slice(5, 16).replace('T', ' ')}</span>`,
+      nameCn[j.name] || j.name,
+      j.horizon || '',
+      res,
+      `<span class="mutedsm">${esc(String(j.note || '').slice(0, 90))}</span>`,
+    ];
+  });
   $('pulseJobs').innerHTML = '<h3 style="font-size:13px;margin:14px 0 6px">最近 30 条任务日志 <span class="mutedsm">（时间 UTC）</span></h3>'
     + table(jobs, ['时间', '任务', '周期', '结果', '备注']);
 

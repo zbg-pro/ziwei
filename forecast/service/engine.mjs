@@ -68,12 +68,18 @@ export class Engine {
     const DBG = process.env.FC_DEBUG === '1';
     const t0 = Date.now();
     const dbg = (...a) => { if (DBG) console.log('[refresh]', ((Date.now() - t0) / 1000).toFixed(1) + 's', ...a); };
+    // 抓行情的日志只留"真出问题"的：
+    //   · 主源 binance 失败 → 记 fetch（30 分钟一条）
+    //   · 校验源（okx/gate/bitfinex）失败 → 记 verify，6 小时一条，且说明不影响主源
+    // 成功不记：每 10 分钟一条"抓到了"是纯噪音，判断系统活着看 K 线时间就够了。
     const note = (ex, interval, msg) => {
-      // 被墙的校验源每个 tick 都会失败，同 源+周期 30 分钟只记一次，别把任务表刷满
+      const isMain = ex === 'binance';
       const key = `fetchFailLog:${ex}:${interval}`;
       const last = q.getSetting(this.db, key, '');
-      if (!last || Date.now() - Date.parse(last) > 30 * 60e3) {
-        q.logJob(this.db, 'fetch', interval, false, `${ex}: ${msg}`);
+      const throttle = isMain ? 30 * 60e3 : 6 * 3600e3;
+      if (!last || Date.now() - Date.parse(last) > throttle) {
+        q.logJob(this.db, isMain ? 'fetch' : 'verify', interval, false,
+          isMain ? `${ex}: ${msg}` : `校验源 ${ex} 不可达（${msg}）；主源正常，仅少一道交叉核对`);
         q.setSetting(this.db, key, new Date().toISOString());
       }
     };
@@ -129,15 +135,6 @@ export class Engine {
     }
     dbg('done');
     this.lastFetch = Date.now();
-    // 成功也要留痕：只在"上次成功记录 > 30 分钟"时写一条，避免每分钟刷一行。
-    // 失败有节流、成功没有记录，会让任务表看起来永远在失败，判断不了系统是否在跑。
-    const okKey = 'fetchOkLog';
-    const lastOk = q.getSetting(this.db, okKey, '');
-    if (!lastOk || Date.now() - Date.parse(lastOk) > 30 * 60e3) {
-      const cnt = (iv) => this.candles[iv]?.length || 0;
-      q.logJob(this.db, 'fetch', '', true, `binance 成功：1h 内存 ${cnt('1h')} 根 / 1d ${cnt('1d')} 根，用时 ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-      q.setSetting(this.db, okKey, new Date().toISOString());
-    }
   }
 
   async ensureFresh(maxAgeMs = 10 * 60e3) {
@@ -197,10 +194,11 @@ export class Engine {
       if (s.ok) {
         q.upsertMarketSnap(this.db, s);
       } else {
+        // 期现/资金费率抓不到不影响预测（只是少一条市场线），6 小时提示一次就够
         const key = 'mktFailLog';
         const last = q.getSetting(this.db, key, '');
-        if (!last || Date.now() - Date.parse(last) > 30 * 60e3) {
-          q.logJob(this.db, 'market', horizon, false, `市场快照抓取失败：${s.err}`);
+        if (!last || Date.now() - Date.parse(last) > 6 * 3600e3) {
+          q.logJob(this.db, 'market', horizon, false, `市场快照抓取失败：${s.err}（不影响预测，只是本期没有市场线）`);
           q.setSetting(this.db, key, new Date().toISOString());
         }
       }
@@ -284,7 +282,8 @@ export class Engine {
       const logKey = `settleMissLog:${horizon}:${targetTs}`;
       const lastLog = q.getSetting(this.db, logKey, '');
       if (!lastLog || Date.now() - Date.parse(lastLog) > 30 * 60e3) {
-        q.logJob(this.db, 'settle', horizon, false, `缺 K 线 target=${iso(targetTs)}（等行情，5 分钟后再试）`);
+        // 这是"还没收线、在等"，不是故障，别记成失败（原来的失败表里一半是它在刷）
+        q.logJob(this.db, 'wait', horizon, true, `等收线 target=${iso(targetTs)}（缺 K 线，5 分钟后再试）`);
         q.setSetting(this.db, logKey, new Date().toISOString());
       }
       return { ok: false, reason: '目标 K 线还没收线' };
