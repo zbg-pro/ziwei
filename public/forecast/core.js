@@ -116,11 +116,114 @@ export function table(rows, head) {
   return `<div class="tbl-wrap${more ? ' has-more' : ''}">`
     + (more ? `<button class="tbl-toggle" type="button" data-cols="${head.length}" aria-expanded="false">展开全部 ${head.length} 列</button>` : '')
     + `<div class="tw"><table class="fc"><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>`
-    + rows.map((r) => (typeof r === 'string'
-      ? `<tr class="grp"><td colspan="${head.length}">${r}</td></tr>`
-      : `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`)).join('')
+    + rows.map((r) => {
+      if (typeof r === 'string') return `<tr class="grp"><td colspan="${head.length}">${r}</td></tr>`;
+      if (r && typeof r === 'object' && r.raw) return r.raw;      // 原样插入的整行（可展开的"凭什么"明细行）
+      return `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`;
+    }).join('')
     + '</tbody></table></div></div>';
 }
+
+// ---------- L2 "凭什么"：把 features 翻成人话 ----------
+// 三行：看什么（它盯哪个信号）→ 现在什么值（这个信号当前读数）→ 所以押什么（结论+幅度+代价）
+// 只做展示翻译，不参与任何预测计算；字段缺失就少说一句，不编。
+export function whyOf(row, isH = true) {
+  let f = {};
+  try { f = typeof row.features === 'string' ? JSON.parse(row.features || '{}') : (row.features || {}); } catch {}
+  const dir = row.dir_pred;
+  const dirWord = dir === 'up' ? '看涨 ↑' : dir === 'down' ? '看跌 ↓' : dir === 'abstain' ? '弃权（这条这期不说话）' : '看平 →';
+  const amp = row.pct_pred === null || row.pct_pred === undefined
+    ? '不给幅度（术数只表态、不报点位）'
+    : `给幅度 ${signed(row.pct_pred)}%`
+      + (row.lo === null || row.lo === undefined ? '' : `，80% 区间 ${signed(row.lo)} ~ ${signed(row.hi)}%`);
+  const spanWord = isH ? '这一小时' : '这一天';
+
+  // 行情侧信号（几乎每条方法都读这几个）
+  const sig = [];
+  if (Number.isFinite(f.r1)) sig.push(`上一${isH ? '小时' : '天'}涨跌 <b>${signed(f.r1)}%</b>`);
+  if (Number.isFinite(f.r5)) sig.push(`5 根累计 <b>${signed(f.r5)}%</b>`);
+  if (Number.isFinite(f.z)) sig.push(`离 20 均线 <b>${f.z}×ATR</b>`);
+  if (Number.isFinite(f.ewmaVol)) sig.push(`近期波动 <b>${fmt(f.ewmaVol, 2)}%</b>`);
+  if (f.cold) sig.push('<span class="warn">冷启动（可用样本少）</span>');
+  const sigLine = sig.join(' · ') || '没有行情特征快照';
+
+  let look, now, so;
+  switch (row.model) {
+    case 'naive0':
+      look = '什么都不看：这是"永远押 0%"的基线';
+      now = '不读任何信号';
+      so = '看平 0.00%——任何方法跑不赢它，就说明这套预测没有信息量';
+      break;
+    case 'coin':
+      look = '不看行情：按目标时段做哈希掷硬币（零信息对照线）';
+      now = '随机，每次同额度复现';
+      so = `随机押出 ${dirWord}——赢它只是过了及格线，不是本事`;
+      break;
+    case 'mom':
+      look = '只盯上一根的涨跌方向，赌它延续';
+      now = sigLine;
+      so = `所以 ${dirWord}，${amp}`;
+      break;
+    case 'mom5':
+      look = '看最近 5 根的平均涨跌，赌趋势有惯性';
+      now = sigLine;
+      so = `所以 ${dirWord}，${amp}`;
+      break;
+    case 'meanrev':
+      look = '看价格离 20 日均线多远：越远越赌它往回拉';
+      now = sigLine;
+      so = `所以 ${dirWord}，${amp}`;
+      break;
+    case 'logit':
+      look = '用动量、均线偏离、RSI、成交量等 10 个特征训练的分类器，输出"上涨概率"';
+      now = `${sigLine}${Number.isFinite(row.p_up) ? ` · 合成上涨概率 <b>${fmt(row.p_up, 3)}</b>` : ''}`;
+      so = `${spanWord} ${dirWord}，${amp}`;
+      break;
+    case 'ens':
+      look = '把逻辑回归 / 5日动量 / 均值回归按"最近谁更准"加权合成（统计派代表）';
+      now = `${sigLine}${Number.isFinite(row.p_up) ? ` · 合成上涨概率 <b>${fmt(row.p_up, 3)}</b>` : ''}`;
+      so = `${spanWord} ${dirWord}，${amp}`;
+      break;
+    case 'baseZhi':
+      look = '只看"历史上同一个钟点爱不爱涨"，不学别的';
+      now = f.bucket === undefined ? '该钟点历史样本不足' : `${isH ? `每天 ${f.bucket} 点这一小时` : `星期 ${f.bucket}`}·历史样本 <b>${f.n}</b> 条${f.cold ? '（<span class="warn">样本少，按规矩弃权</span>）' : ''}`;
+      so = `${dirWord}${row.pct_pred === null || row.pct_pred === undefined ? '' : `，参考幅度 ${signed(row.pct_pred)}%`}`;
+      break;
+    case 'liuyao': case 'bazi': case 'ziwei': case 'cezi': {
+      const kind = { liuyao: '六爻起卦', bazi: '八字四柱', ziwei: '紫微财帛宫', cezi: '测字笔画' }[row.model];
+      look = `天时（${kind}）+ 地利（价格与动量）+ 人和（期现溢价、多空比、资金费率）三者加权`;
+      now = f.detail ? esc(String(f.detail)) : sigLine;
+      so = `${Number.isFinite(f.score) ? `三才合参 <b>${f.score}</b>（${f.score > 0.15 ? '偏多' : f.score < -0.15 ? '偏空' : '中性'}）→ ` : ''}${dirWord}${row.pct_pred === null || row.pct_pred === undefined ? '，按规矩不给幅度' : ''}`;
+      break;
+    }
+    case 'mkt':
+      look = '不看 K 线：读市场自己的看法——期现溢价、散户多空比、资金费率，按最近 48 小时分位判方向';
+      now = [
+        Number.isFinite(f.basisPct) ? `期现溢价 <b>${signed(f.basisPct)}%</b>（分位 z=${f.zBasis}）` : null,
+        Number.isFinite(f.lsr) ? `多空比 <b>${f.lsr}</b>（z=${f.zLsr}）` : null,
+        Number.isFinite(f.fundingPct) ? `资金费率 <b>${f.fundingPct}%</b>` : null,
+      ].filter(Boolean).join(' · ') || sigLine;
+      so = `合成分 <b>${f.score ?? '—'}</b> → ${dirWord}；它是"市场怎么看"的对照尺，不是自家预测`;
+      break;
+    default:
+      look = (M[row.model] || {}).how || '（这条方法没有说明）';
+      now = sigLine;
+      so = `${dirWord}，${amp}`;
+  }
+  return { look, now, so };
+}
+
+// 可展开行：点带 data-why="K" 的行，展开/收起紧跟其后的 tr.why[data-why-for="K"]
+document.addEventListener('click', (e) => {
+  const tr = e.target.closest && e.target.closest('tr[data-why]');
+  if (!tr || (e.target.closest('button') && !e.target.closest('.why-caret'))) return;
+  const key = tr.getAttribute('data-why');
+  const next = tr.nextElementSibling;
+  if (!next || next.getAttribute('data-why-for') !== key) return;
+  const open = next.style.display !== 'none';
+  next.style.display = open ? 'none' : '';
+  tr.classList.toggle('open', !open);
+});
 
 // 宽表"展开全部/收起"：事件委托，表是后续动态注入的
 document.addEventListener('click', (e) => {

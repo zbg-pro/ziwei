@@ -3,7 +3,7 @@
 import {
   $, METHODS, BASELINES, MARKET, M, CAT_LABEL, DASH, dashOf, ALL_IDS,
   state, fmt, signed, cls, arrow, pad2, dayOf, hourOf, stampOf, tzTag, esc,
-  api, msg, table, TIPS, tp,
+  api, msg, table, TIPS, tp, whyOf,
 } from './forecast/core.js';
 import { renderRank } from './forecast/views/rank.js';
 import {
@@ -621,23 +621,40 @@ function renderToday(st) {
     $('todayTable').innerHTML = `<div class="muted">还没有${isH ? '本小时' : '今日'}预测。${isH ? '每小时 :05 自动生成' : '每日 UTC 01:00 自动生成'}，也可点「立即预测」。</div>`;
   } else {
     const map = new Map(preds.map((p) => [p.model, p]));
-    const rowsHtml = [...METHODS, MARKET].filter((m) => map.has(m.id)).map((m) => {
+    const cols = ['方法', `类别`, tp('dir', '方向'), tp('predPct', '预测幅度'), tp('pUp', '上涨概率'), tp('range80', '80% 区间'), '怎么赌'];
+    const list = [...METHODS, MARKET].filter((m) => map.has(m.id));
+    // 每行方法后面紧跟一行"凭什么"，默认收起（cell 数组 + {raw} 整行，两种形态都交给 table() 拼）
+    const entries = [];
+    list.forEach((m) => {
       const r0 = (rows.find((x) => x.model === m.id)) || {};
       const dir = map.get(m.id).dir;
       const pct = isH ? r0.pct_pred : r0.pct;
       const pUp = isH ? r0.p_up : r0.pUp;
       const lo = isH ? r0.lo : r0.lo; const hi = isH ? r0.hi : r0.hi;
-      return [
-        `<span style="color:${m.color}">●</span> ${m.name}`,
+      const why = whyOf(r0, isH);
+      const key = `${state.horizon}-${m.id}`;
+      entries.push([
+        `<span class="why-caret">▸</span><span style="color:${m.color}">●</span> ${m.name}`,
         `<span class="cat ${m.cat}">${CAT_LABEL[m.cat]}</span>`,
         `<span class="${dir === 'up' ? 'up' : dir === 'down' ? 'down' : 'flat'}">${dir === 'up' ? '看涨 ↑' : dir === 'down' ? '看跌 ↓' : dir === 'abstain' ? '弃权 —' : '看平 →'}</span>`,
         `<span class="${cls(pct)}">${signed(pct)}</span>`,
         fmt(pUp, 3),
         `${signed(lo)} ~ ${signed(hi)}`,
         `<span class="note">${esc(m.how)}</span>`,
-      ];
+      ]);
+      entries.push({ raw: `<tr class="why-tr" data-why-for="${key}" style="display:none"><td colspan="${cols.length}">`
+        + '<div class="why-box">'
+        + `<div><span class="why-k">看什么</span>${why.look}</div>`
+        + `<div><span class="why-k">现在什么值</span>${why.now}</div>`
+        + `<div><span class="why-k">所以押什么</span>${why.so}</div>`
+        + '</div></td></tr>' });
     });
-    $('todayTable').innerHTML = table(rowsHtml, ['方法', '类别', tp('dir', '方向'), tp('predPct', '预测幅度'), tp('pUp', '上涨概率'), tp('range80', '80% 区间'), '怎么赌']);
+    // 主行要能被点开：table() 只输出裸 <tr>，这里按顺序给主行补 data-why
+    $('todayTable').innerHTML = table(entries, cols);
+    list.forEach((m, i) => {
+      const tr = $('todayTable').querySelectorAll('tbody tr:not(.why-tr)')[i];
+      if (tr) { tr.setAttribute('data-why', `${state.horizon}-${m.id}`); tr.classList.add('why-row'); }
+    });
   }
 
   // ---- 上期结算 ----

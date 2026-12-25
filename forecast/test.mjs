@@ -1108,6 +1108,22 @@ if (fs.existsSync(hoFile)) {
     '旧版口径词典同步补充晋级规则与名词解释');
 }
 
+// L2：明细表每行可展开"凭什么"（看什么 / 现在什么值 / 所以押什么）
+{
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+  const coreJs = fs.readFileSync(path.join(root, 'public', 'forecast', 'core.js'), 'utf8');
+  const entryJs = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'public', 'forecast.html'), 'utf8');
+  ok(/export function whyOf/.test(coreJs) && /case 'liuyao'/.test(coreJs) && /case 'mkt'/.test(coreJs) && /case 'baseZhi'/.test(coreJs),
+    'whyOf 覆盖统计/术数/市场/基线四类方法（每类都能翻译成人话）');
+  ok(/看什么/.test(coreJs) && /现在什么值/.test(coreJs) && /所以押什么/.test(coreJs) && /看什么<\/span>/.test(entryJs),
+    '三行结构固定：看什么 / 现在什么值 / 所以押什么');
+  ok(/f\.detail/.test(coreJs), '术数直接用后端生成的 detail 中文推演，不在前端重编卦象');
+  ok(/r\.raw/.test(coreJs) && /entries\.push\(\{ raw:/.test(entryJs) && /setAttribute\('data-why'/.test(entryJs),
+    'table() 支持整行原样插入，明细行与其"凭什么"行成对生成');
+  ok(/tr\.why-tr/.test(html) && /why-k/.test(html) && /why-caret/.test(html), '展开行有独立样式（缩进块 + 三个标签）');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组断言）');
 process.exit(bad ? 1 : 0);

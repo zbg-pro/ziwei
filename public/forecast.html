@@ -216,6 +216,17 @@
   .vd-ops button:hover { color: var(--accent); border-color: var(--accent); }
   .vd-ev { margin-top: 10px; font-size: 13px; }
   .vd-ev summary { cursor: pointer; color: var(--sub); }
+  /* L2 "凭什么"：明细表每行可展开三句话（看什么 / 现在什么值 / 所以押什么） */
+  tr.why-row { cursor: pointer; }
+  tr.why-row:hover td { background: #e9dfc6; }
+  tr.why-row .why-caret { display: inline-block; width: 12px; color: #b3a894; transition: transform .15s; font-size: 10px; }
+  tr.why-row.open .why-caret { transform: rotate(90deg); color: var(--accent); }
+  tr.why-tr td { background: #fbf7ec !important; padding: 0 !important; border-right: 0; }
+  .why-box { padding: 10px 14px 12px 26px; font-size: 12.5px; line-height: 1.9; color: var(--ink); white-space: normal; text-align: left; }
+  .why-box > div + div { margin-top: 4px; }
+  .why-k { display: inline-block; min-width: 76px; margin-right: 8px; padding: 0 7px; border-radius: 5px;
+    background: #efe6d4; color: #7a6a4f; font-size: 11px; line-height: 18px; }
+  .why-box b { color: #9a3412; font-weight: 600; }
   /* 证据成熟度：离"能下结论"还差多少，一条进度条说完 */
   .vd-maturity { margin: 0 0 10px; font-size: 12.5px; color: var(--sub); }
   .vd-maturity .barwrap { height: 8px; border-radius: 5px; background: #eee5d5; overflow: hidden; margin: 5px 0 4px; }
@@ -369,7 +380,7 @@
   <!-- 今日预测 -->
   <div class="card">
     <h2 id="todayTitle">今日预测明细 <small id="todayNote"></small></h2>
-    <p class="hint">这张表回答"下一根 K 线怎么押"：每行一种方法，看它给的方向、幅度、区间。<b>置零/抛硬币</b>是两条对照线（它们不提供信息，只用来判断别人有没有信息量）。</p>
+    <p class="hint">这张表回答"下一根 K 线怎么押"：每行一种方法，看它给的方向、幅度、区间。<b>点任意一行</b>会展开"凭什么"——它盯哪个信号、信号现在什么读数、所以押了什么。<b>置零/抛硬币</b>是两条对照线（它们不提供信息，只用来判断别人有没有信息量）。</p>
     <div class="bar">
       <select id="fcWindow" title="回看多长的区间做统计"></select>
       <select id="fcScope" title="只算赛前真实预测才叫成绩；补算/模拟只是补图">
