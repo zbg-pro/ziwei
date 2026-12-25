@@ -1075,6 +1075,10 @@ if (fs.existsSync(hoFile)) {
     .every((k) => liteJs.includes(k)), '简洁版取值字段与后端接口一致（含 tier/exec 口径/逐条预测字段）');
   ok(liteJs.includes('/api/fc/divine') && /id="l3divine"/.test(liteHtml) && liteJs.includes('sc.tian') && liteJs.includes('sc.di') && liteJs.includes('a.placebo'),
     '简洁版接入三才明细接口并展示天时/地利/人和与 placebo 对照');
+  ok(/\.ev-item/.test(liteHtml) && /\.ev-kv/.test(liteHtml) && /class="ev-item"/.test(liteJs) && /class="ev-kv"/.test(liteJs)
+    && liteJs.includes('evidence?.settlement') && liteJs.includes('单源运行，未做交叉校验')
+    && liteJs.includes('命中率暂不评（不足 30 次）') && liteJs.includes('核心组当前都还不足 30 次可判'),
+    'L1 三条依据改为结构化列表：核心组逐条状态/样本/命中/净收益，数据与结算拆键值行');
   ok(/id="promoRule"/.test(liteHtml) && /95%CI 下界 &gt; 50%/.test(liteHtml) && /q &lt; 0\.05/.test(liteHtml) && /术数晋级/.test(liteHtml),
     '简洁版有术数晋级规则说明区（解释 95%CI 下界 >50% 与 q<0.05）');
   ok(/术数晋级核心组（预注册 A 方案）/.test(oldHtml) && /95%CI 下界 &gt; 50%/.test(oldHtml) && /q &lt; 0\.05/.test(oldHtml),
@@ -1082,5 +1086,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组断言）');
 process.exit(bad ? 1 : 0);

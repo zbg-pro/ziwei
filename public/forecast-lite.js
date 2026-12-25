@@ -48,32 +48,95 @@ function renderL0(cur, last) {
   $('l0meta').innerHTML = bits.map((b) => `<span>${esc(b)}</span>`).join('');
 }
 
+const utcText = (v) => {
+  if (v === null || v === undefined) return '—';
+  const ms = typeof v === 'number' ? v : Date.parse(v);
+  if (!Number.isFinite(ms)) return '—';
+  return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+};
+
 function renderL1(verdict, stats, status) {
   const cur = verdict.cur || {};
   const last = verdict.last || null;
   const models = (stats.models || []);
-  const core = models.filter((m) => m.tier === 'core');
-  const coreTxt = core.length
-    ? core.map((m) => {
-      const hit = m.dirN >= 30 && m.hitRate !== null ? `命中 ${fmt(m.hitRate, 1)}%` : `样本不足（${m.dirN} 次可判）`;
-      return `<b>${esc(nameOf(m.model))}</b>：${hit}，扣成本每笔 ${signed(m.netPerBet, 3)}%`;
-    }).join('；')
-    : '核心组还没有可展示的赛前记录';
 
-  const lastSettle = last && (last.lines || []).find((l) => /^结算来源/.test(l));
+  // ① 本期怎么押：拆成短句列表，不再拼成一整段
+  const curLines = (cur.lines || []).filter(Boolean).slice(0, 2);
+  const curHtml = curLines.length
+    ? `<ul class="ev-list">${curLines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
+    : '<p>本期暂无可展示的预测。</p>';
+
+  // ② 核心组：逐条列出「状态标签 + 可判次数 + 命中/置信区间 + 扣成本每笔」
+  const core = models.filter((m) => m.tier === 'core');
+  let coreHtml = '';
+  if (!core.length) {
+    coreHtml = '<p>核心组还没有可展示的赛前记录。</p>';
+  } else {
+    const items = core.map((m) => {
+      const samplePill = m.dirN < 30 ? '<span class="ev-pill">样本不足</span>'
+        : m.sample === '偏少' ? '<span class="ev-pill">偏少</span>' : '<span class="ev-pill ok">正常</span>';
+      const hitTxt = m.dirN >= 30 && m.hitRate !== null
+        ? `命中 ${fmt(m.hitRate, 1)}%${m.ciLow !== null && m.ciHigh !== null ? `（95%CI ${fmt(m.ciLow, 1)}–${fmt(m.ciHigh, 1)}%）` : ''}`
+        : '命中率暂不评（不足 30 次）';
+      const netCls = m.netPerBet > 0 ? 'up' : m.netPerBet < 0 ? 'down' : 'muted';
+      const netTxt = Number.isFinite(m.netPerBet) ? `每笔 <b class="${netCls}">${signed(m.netPerBet, 2)}%</b>` : '每笔 —';
+      const sumTxt = Number.isFinite(m.netSum) ? ` · 累计 ${signed(m.netSum, 2)}%` : '';
+      return `<li class="ev-item">
+        <div class="ev-main">
+          <div class="ev-name">${esc(nameOf(m.model))} ${samplePill}${m.promoted ? ' <span class="ev-pill ok">术数晋级</span>' : ''}</div>
+          <div class="ev-sub">可判 ${m.dirN} 次 · ${hitTxt}</div>
+        </div>
+        <div class="ev-side ev-sub">${netTxt}${sumTxt}</div>
+      </li>`;
+    }).join('');
+    const allSmall = core.every((m) => m.dirN < 30);
+    coreHtml = `<ul class="ev-list">${items}</ul>${allSmall
+      ? '<div class="ev-note">核心组当前都还不足 30 次可判：先看数字，不评强弱、不下结论。</div>'
+      : ''}`;
+  }
+
+  // ③ 数据与结算：把口径拆成键值行 + 状态标签，避免一长串句子
   const span = stats.dataSpanDays !== null && stats.dataSpanDays !== undefined ? `${fmt(stats.dataSpanDays, 1)} 天` : '—';
   const versions = (stats.vers || []).length;
-
-  const curTxt = cur.state === 'pending'
-    ? (cur.lines || []).slice(1, 3).join(' ') || (cur.lines || [])[0] || '未收盘'
-    : (cur.lines || []).slice(1, 3).join(' ') || (cur.lines || [])[0] || '—';
+  const verCls = versions > 1 ? 'ev-pill' : 'ev-pill ok';
+  const verTxt = versions > 1 ? `${versions} 个版本（混版）` : `${versions} 个版本`;
+  const sm = last?.evidence?.settlement || null;
+  let settleHtml = '';
+  if (sm) {
+    const checks = (sm.sources || []).filter((s) => s.role === 'check').map((s) => s.exchange);
+    const srcTxt = checks.length
+      ? `主源 ${sm.primary} ＋ 校验 ${checks.join(' / ')}`
+      : `主源 ${sm.primary}（无第二源）`;
+    const bad = sm.decision === 'suspicious';
+    const decTxt = bad
+      ? `数据可疑：价差 ${sm.spreadPct}% > ${sm.thresholdPct}%，不计成绩`
+      : sm.singleSource
+        ? '单源运行，未做交叉校验'
+        : `交叉校验通过：最大价差 ${sm.spreadPct}% ≤ ${sm.thresholdPct}%`;
+    const decCls = bad ? 'bad' : sm.singleSource ? '' : 'ok';
+    const ruleTxt = `分歧规则：有第二源时最大价差 > ${sm.thresholdPct}% 标数据可疑、不计成绩${sm.legacy ? '；历史记录未单独登记来源' : ''}`;
+    settleHtml = `<div class="ev-kv" style="margin-top:8px">
+        <div><span class="k">来源</span><span class="v">${esc(srcTxt)}</span></div>
+        <div><span class="k">校验结果</span><span class="v"><span class="ev-pill ${decCls}">${esc(decTxt)}</span></span></div>
+        <div><span class="k">上一期目标收线</span><span class="v">${esc(utcText(sm.closeTs))}</span></div>
+        <div><span class="k">结算写入</span><span class="v">${esc(utcText(sm.scoredAt))}</span></div>
+      </div>
+      <div class="ev-note">${esc(ruleTxt)}</div>`;
+  } else {
+    const lastSettle = last && (last.lines || []).find((l) => /^结算来源/.test(l));
+    settleHtml = `<div class="ev-note">${esc(lastSettle || '上一期暂无结算记录。')}</div>`;
+  }
+  const dataHtml = `<div class="ev-kv">
+      <div><span class="k">行情跨度</span><span class="v">${esc(span)} <span class="ev-sub">（窗口 ${stats.window} 天）</span></span></div>
+      <div><span class="k">代码版本</span><span class="v"><span class="${verCls}">${esc(verTxt)}</span></span></div>
+    </div>${settleHtml}`;
 
   const cards = [
-    ['① 本期怎么押', curTxt],
-    ['② 核心组最近怎么样', coreTxt],
-    ['③ 数据与结算', `行情跨度 ${span} · 窗口 ${stats.window} 天 · 版本 ${versions} 个${lastSettle ? `\n${lastSettle}` : ''}`],
+    ['① 本期怎么押', curHtml],
+    ['② 核心组最近怎么样', coreHtml],
+    ['③ 数据与结算', dataHtml],
   ];
-  $('l1cards').innerHTML = cards.map(([h, body]) => `<div class="card"><h3>${h}</h3><p>${esc(body)}</p></div>`).join('');
+  $('l1cards').innerHTML = cards.map(([h, body]) => `<div class="card"><h3>${h}</h3>${body}</div>`).join('');
 }
 
 function fmtHit(m) {
