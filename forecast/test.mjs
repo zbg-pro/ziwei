@@ -390,10 +390,28 @@ for (let i = 0; i < 400; i++) {
   const id = db.prepare(`SELECT id FROM forecasts WHERE target_ts=? AND model='meanrev'`).get(ts).id;
   insS.run(id, hit ? 1.5 : -0.5, hit);
 }
-const vOk = vd.buildVerdict(db, '1h', seedTarget + 399 * 2 * 3600e3);
-ok(vOk.state === 'ok', 'n≥380 且跨≥30 天 且 CI>50% → ok', vOk.state);
+// 同期还要有抛硬币基线，否则"超额命中率"没有分母（真实库里 coin 每期都表态）
+const insC = db.prepare(`INSERT OR IGNORE INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim,code_ver)
+  VALUES ('x','1h',?,'coin','BTC',NULL,0.5,'up',NULL,NULL,'{}',?,0,0,'test')`);
+for (let i = 0; i < 400; i++) {
+  const ts = seedTarget + i * 2 * 3600e3;
+  insC.run(ts, `seedc${i}`);
+  const id = db.prepare(`SELECT id FROM forecasts WHERE target_ts=? AND model='coin'`).get(ts)?.id;
+  if (!id) continue;
+  const hit = i % 25 < 13 ? 1 : 0;                 // 52% 命中：基线应当低于均值回归
+  insS.run(id, hit ? 0.4 : -0.4, hit);
+}
+const vOk = vd.buildVerdict(db, '1h', seedTarget + 399 * 2 * 3600e3);ok(vOk.state === 'ok', 'n≥380 且跨≥30 天 且 CI>50% → ok', vOk.state);
 ok(/均值回归/.test(vOk.title), '结论点出最强的方法', vOk.title);
 ok(vOk.evidence.window.spanDays >= 30, '跨天数进证据', String(vOk.evidence.window.spanDays));
+// 可信度表达（L1）：超额命中率 + 证据成熟度
+ok(vOk.evidence.edge && vOk.evidence.edge.coinRate !== null, '证据里给了同期抛硬币基线（超额命中率的分母）');
+const eRow = (vOk.evidence.edge.rows || []).find((r) => r.model === 'meanrev');
+ok(eRow && Math.abs(eRow.edge - (eRow.hitRate - vOk.evidence.edge.coinRate)) < 0.05, '超额 = 本方法命中率 − 同期抛硬币', eRow && String(eRow.edge));
+ok(vOk.lines.some((l) => /超额命中率/.test(l) && /不是 50%/.test(l)), '结论正文点明及格线是抛硬币而不是 50%');
+const mat = vOk.evidence.maturity;
+ok(mat && mat.need === 380 && mat.dirN >= 380 && mat.nReady && mat.ready, '证据成熟度：380 条门槛 + 已达标判定', mat && `${mat.dirN}/${mat.need}`);
+ok(vOk.lines.some((l) => /证据成熟度/.test(l) && /\/380/.test(l)), '结论正文写了成熟度进度');
 ok(vd.thresholdsFor('1d').n === 120 && vd.thresholdsFor('1d').spanDays === 90 && vd.thresholdsFor('1h').n === 380,
   '门槛按周期分开：日线 120 天/90 天跨，小时线 380 个时段/30 天跨');
 

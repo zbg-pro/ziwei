@@ -309,6 +309,48 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
         ({ model, name, cat, n, dirN, hit, spanDays, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue, tier, promoted, promotion })),
   };
 
+  // ⑥b 超额命中率（edge）：同一窗口里"抛硬币"的中签率才是真正的及格线，50% 不是
+  const coinM = w.models.find((m) => m.model === 'coin');
+  const coinReady = !!(coinM && coinM.dirN >= MIN_DIR_N && coinM.hitRate !== null);
+  const edgeRows = coinReady
+    ? w.models.filter((m) => m.dirN >= MIN_DIR_N && m.hitRate !== null)
+      .map((m) => ({ model: m.model, name: m.name, cat: m.cat, dirN: m.dirN, hitRate: m.hitRate,
+        edge: round(m.hitRate - coinM.hitRate, 1) }))
+      .sort((a, b) => b.edge - a.edge)
+    : [];
+  evidence.edge = {
+    coinRate: coinReady ? coinM.hitRate : null,
+    coinN: coinReady ? coinM.dirN : null,
+    basis: `同期抛硬币（coin 基线）在同一 ${w.windowDays} 天窗口里 ${coinReady ? `${coinM.hitRate}%（${coinM.dirN} 条）` : '样本不足，未算'}`,
+    rows: edgeRows.slice(0, 12),
+  };
+  if (coinReady && edgeRows.length) {
+    const topE = edgeRows[0];
+    const above = edgeRows.filter((r) => r.edge > 0).length;
+    lines.push(topE.model === 'coin'
+      ? `超额命中率（比瞎猜强多少）：同一窗口抛硬币基线 ${coinM.hitRate}%（${coinM.dirN} 条），最强的方法也没跑赢它（超额 ${topE.edge} 个点）——及格线是 ${coinM.hitRate}%，不是 50%。`
+      : `超额命中率（比瞎猜强多少）：同一窗口抛硬币基线 ${coinM.hitRate}%（${coinM.dirN} 条），最强的是 ${topE.name} ${topE.hitRate}%，超额 ${topE.edge > 0 ? '+' : ''}${topE.edge} 个点；${above}/${edgeRows.length} 条方法在瞎猜之上。及格线是 ${coinM.hitRate}%，不是 50%。`);
+  }
+
+  // ⑥c 证据成熟度：离"能下结论"还差多少样本 / 多少天（用攒得最快的那条当标尺）
+  const fastest = w.models.filter((m) => m.tier === 'core' && m.dirN > 0)
+    .sort((a, b) => b.dirN - a.dirN)[0] || null;
+  if (fastest) {
+    const perDay = fastest.spanDays > 0 ? fastest.dirN / fastest.spanDays : (horizon === '1h' ? 24 : 1);
+    const remainN = Math.max(0, nNeed - fastest.dirN);
+    const m = evidence.maturity = {
+      model: fastest.model, name: fastest.name,
+      dirN: fastest.dirN, need: nNeed,
+      spanDays: fastest.spanDays, spanNeed,
+      perDay: round(perDay, 1),
+      etaDays: remainN && perDay > 0 ? Math.ceil(remainN / perDay) : 0,
+      nReady: fastest.dirN >= nNeed, spanReady: fastest.spanDays >= spanNeed,
+    };
+    m.ready = m.nReady && m.spanReady;
+    lines.push(`证据成熟度：攒得最快的 ${m.name} 已有 ${m.dirN}/${nNeed} 条可判样本、跨 ${m.spanDays}/${spanNeed} 天，按每天约 ${m.perDay} 条算`
+      + `${m.ready ? '，样本量与跨度都已够线。' : `，还差 ${remainN} 条 ≈ ${m.etaDays} 天。在这之前"谁更准"只能当趋势看，不能当结论用。`}`);
+  }
+
   // 只从核心组里选最强：未晋级的术数仍单独成组，避免被同一时间盘重复投的票带偏；
   // 达到预注册晋级条件（样本/跨度/CI 下界/q）的术数已动态标成 tier='core'，可参与评选。
   const coreNow = w.models.filter((m) => m.tier === 'core');
