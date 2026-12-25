@@ -3,9 +3,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS, marketP } from './models.mjs';
+import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS, marketP, pctFromProb, PCT_K } from './models.mjs';
 import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
-import { Engine, pAboveHalf, bhQ, mcnemar, CANDLE_RETENTION_DAYS } from './engine.mjs';
+import { Engine, pAboveHalf, bhQ, mcnemar, CANDLE_RETENTION_DAYS, needWinRate } from './engine.mjs';
 import { tierOf, CORE, promotionOf, tierFor, PROMOTION_RULE } from './verdict.mjs';
 import { ledgerOf, costSweep, execRawOf, SLIPPAGE_PCT } from './ledger.mjs';
 import { diScore, renScore, sancaiScore, SANCAI_VERSION, SANCAI_WEIGHTS } from './sancai.mjs';
@@ -326,6 +326,11 @@ const momSt = st1.models.find((m) => m.model === 'mom');
 ok(momSt && momSt.maxDD !== undefined && momSt.streakLoss !== undefined && momSt.pf !== undefined, '成绩单带最大回撤/连亏/盈亏比', JSON.stringify(momSt && { dd: momSt.maxDD, sl: momSt.streakLoss, pf: momSt.pf }));
 ok(st1.models.every((m) => Array.isArray(m.costSweep) && m.costSweep.length === 3), '每条方法都有三档成本敏感性');
 ok(st1.models.every((m) => m.costSweep.every((c, i, a) => i === 0 || (c.sum ?? 0) <= (a[i - 1].sum ?? 0) + 1e-9)), '成本越高累计收益越低（单调）');
+// L6：周期门槛与可判占比随成绩单一起出去（页面要显示"这个周期根本赚不回来"）
+ok(st1.models.every((m) => m.judgeablePct === null || (m.judgeablePct >= 0 && m.judgeablePct <= 100)), '每条方法都有可判占比');
+const withNeed = st1.models.filter((m) => m.needWinPct !== null);
+ok(withNeed.length >= 5, '有下注的方法都算了打平成本所需命中率', String(withNeed.length));
+ok(withNeed.every((m) => Math.abs(m.needWinPct - needWinRate(m.absMeanPct, 0.1 + SLIPPAGE_PCT)) < 0.1), '需命中% = (平均|涨跌|+成本)/(2×平均|涨跌|)');
 
 const cal = eng.calibration('1h', 90, { scope: 'live' });
 ok(cal.edges.length === 7 && cal.models.every((m) => m.bins.length === 6), '校准分 6 箱');
@@ -406,10 +411,12 @@ const vOk = vd.buildVerdict(db, '1h', seedTarget + 399 * 2 * 3600e3);ok(vOk.stat
 ok(/均值回归/.test(vOk.title), '结论点出最强的方法', vOk.title);
 ok(vOk.evidence.window.spanDays >= 30, '跨天数进证据', String(vOk.evidence.window.spanDays));
 // 可信度表达（L1）：超额命中率 + 证据成熟度
-ok(vOk.evidence.edge && vOk.evidence.edge.coinRate !== null, '证据里给了同期抛硬币基线（超额命中率的分母）');
+ok(vOk.evidence.edge && vOk.evidence.edge.baseRate !== null, '证据里给了同批最优单边基线（超额命中率的分母）');
+ok(vOk.evidence.edge.baseRate === Math.max(vOk.evidence.edge.baseUp, vOk.evidence.edge.baseDown),
+  '及格线 = max(永远押涨, 永远押跌)，不是 coin', `${vOk.evidence.edge.baseUp}/${vOk.evidence.edge.baseDown}`);
 const eRow = (vOk.evidence.edge.rows || []).find((r) => r.model === 'meanrev');
-ok(eRow && Math.abs(eRow.edge - (eRow.hitRate - vOk.evidence.edge.coinRate)) < 0.05, '超额 = 本方法命中率 − 同期抛硬币', eRow && String(eRow.edge));
-ok(vOk.lines.some((l) => /超额命中率/.test(l) && /不是 50%/.test(l)), '结论正文点明及格线是抛硬币而不是 50%');
+ok(eRow && Math.abs(eRow.edge - (eRow.hitRate - vOk.evidence.edge.baseRate)) < 0.05, '超额 = 本方法命中率 − 同批最优单边', eRow && String(eRow.edge));
+ok(vOk.lines.some((l) => /超额命中率/.test(l) && /不是 50%/.test(l) && /不做判断/.test(l)), '结论正文点明及格线是"不做判断"而不是 50%');
 const mat = vOk.evidence.maturity;
 ok(mat && mat.need === 380 && mat.dirN >= 380 && mat.nReady && mat.ready, '证据成熟度：380 条门槛 + 已达标判定', mat && `${mat.dirN}/${mat.need}`);
 ok(vOk.lines.some((l) => /证据成熟度/.test(l) && /\/380/.test(l)), '结论正文写了成熟度进度');
@@ -1153,7 +1160,8 @@ if (fs.existsSync(hoFile)) {
   ok(/id="fcCsvDetail"/.test(html) && /id="rankCsv"/.test(html), '页面挂出明细导出与排行导出两个按钮');
   ok(/exportDetailCsv/.test(entryJs) && /\$\('fcCsvDetail'\)\?\.addEventListener/.test(entryJs), '明细导出绑上点击，带当前周期与筛选');
   ok(/exportRankCsv/.test(rankJs) && /\$\('rankCsv'\)\?\.addEventListener/.test(rankJs), '排行导出绑上点击，与页面同一份数字');
-  ok(/对同批基线/.test(rankJs) && /不是 50%/.test(rankJs), '导出的表头/注释不把 50% 当成及格线');
+  ok(/对同批单边/.test(rankJs) && /不是 50%/.test(rankJs), '导出的表头/注释不把 50% 当成及格线');
+  ok(/打平成本需命中/.test(rankJs), '导出的注释解释了"打平成本需命中%"怎么算');
 }
 
 // L5：时间口径统一（默认北京时间，一键切 UTC 0 时区）
@@ -1194,6 +1202,38 @@ if (fs.existsSync(hoFile)) {
   ok(liteJs.includes('方向分布') && !liteJs.includes('curLines'), 'L1 第一块给方向分布，不重复 L0 那句结论');
 }
 
+// L6b：口径修复（概率→幅度统一、组合从概率派生、成本门槛、超额命中基准）
+{
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+  const modelsSrc = fs.readFileSync(path.join(root, 'forecast', 'domain', 'models.mjs'), 'utf8');
+  const rankSrc = fs.readFileSync(path.join(root, 'public', 'forecast', 'views', 'rank.js'), 'utf8');
+
+  ok(pctFromProb(0.5, 0.5) === 0, 'p=0.5 时幅度严格为 0（不表态就不会报出一个假的小幅度）');
+  ok(Math.abs(pctFromProb(0.65, 0.5) - 0.3) < 1e-9, 'p=0.65、atr=0.5% → 0.30%（1h 量级与该周期 |r| 均值 0.317% 相当）', String(pctFromProb(0.65, 0.5)));
+  ok(Math.abs(pctFromProb(0.35, 0.5) + 0.3) < 1e-9, '概率对称：p=0.35 → −0.30%');
+  ok(pctFromProb(0.6, 2) > pctFromProb(0.55, 2) && Math.abs(pctFromProb(0.7, 2) + pctFromProb(0.3, 2)) < 1e-9, '幅度随"离 0.5 多远"单调、正负对称');
+  ok(PCT_K === 2, 'PCT_K=2：p 夹在 0.65 时上限 0.6×ATR（旧口径 0.3×ATR 系统性欠估一半）');
+
+  ok(Math.abs(needWinRate(0.317, 0.15) - 73.66) < 0.05, '1h 打平门槛 ≈73.7%（平均|r| 0.317%、成本 0.15%）', String(needWinRate(0.317, 0.15)));
+  ok(Math.abs(needWinRate(1.649, 0.15) - 54.55) < 0.05, '日线打平门槛 ≈54.5%（平均|r| 1.649%）', String(needWinRate(1.649, 0.15)));
+  ok(needWinRate(0, 0.15) === null && needWinRate(null, 0.15) === null, '没有波动数据时门槛给 null，不瞎算');
+
+  // 组合必须"概率 → 幅度"，不能再对三个模型的幅度直接加权（量级差 50 倍会垄断方向）
+  ok(/raw\.ens = \{ p: pEns, pct: ensPct, dir: dirOf\(ensPct\) \}/.test(modelsSrc), 'ens 的方向/幅度从混合概率派生');
+  ok(!/pctEns = wl \* raw\.logit\.pct/.test(modelsSrc), 'ens 不再对量级不同的幅度直接加权');
+  const pe = predictAll(fakeCandles(200), { interval: '1h' }).find((p) => p.model === 'ens');
+  const atrE = pe.features.atr;
+  ok(Math.abs(Math.abs(pe.pctPred) - Math.abs(2 * pe.pUp - 1) * atrE * PCT_K) < 0.02, 'ens 报出的幅度 = |2p−1|×ATR×2（方向与把握同源）',
+    `${pe.pctPred} vs ${(2 * pe.pUp - 1) * atrE * PCT_K}`);
+  ok(pe.dirPred === 'flat' || (pe.pctPred > 0) === (pe.dirPred === 'up'), 'ens 的方向和幅度同号（不会"说涨却报了负数"）');
+
+  ok(/tp\('edge', '超额\/及格线'\)/.test(rankSrc) && /tp\('netPerBet', '扣成本\/笔·需命中'\)/.test(rankSrc),
+    '排行表把"及格线（同批最优单边）"和"需命中%"并入超额/扣成本两列，不再多加两列把表挤烂');
+  ok(/同批最优单边：在这些时段里永远押涨/.test(rankSrc) && /打平成本需命中：这个周期表态时段平均动/.test(rankSrc),
+    '两个小字数值都带悬停解释（及格线怎么取、需命中怎么算）');
+  ok(/成本门槛：这个周期表态时段平均动/.test(rankSrc) && /不适合据此下单/.test(rankSrc), '排行底部按周期报成本门槛（口径=表态时段），1h 明说不适合下单');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 15 组断言）');
 process.exit(bad ? 1 : 0);

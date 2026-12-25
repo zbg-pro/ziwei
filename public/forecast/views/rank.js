@@ -47,16 +47,21 @@ export async function renderRank() {
     return [
       `<b>${m.baseline ? '·' : i + 1}</b>`,
       `<span style="color:${meta.color}">●</span> ${meta.name} ${m.baseline ? '<span class="badge">基线</span>' : ''}${m.promoted ? ' <span class="badge">术数晋级</span>' : ''}`,
-      String(m.dirN),
+      `${String(m.dirN)}${m.judgeablePct !== null && m.judgeablePct !== undefined ? ` <span class="mutedsm" title="它只对 ${m.judgeablePct}% 的时段表过态">${fmt(m.judgeablePct, 0)}%</span>` : ''}`,
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
       (hr === null || (state.horizon === '1d' && m.dirN < 30))
         ? `<span class="badge warn">样本不足</span> <span class="mutedsm">${m.dirN}/120 天</span>`
         : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm" title="95% 置信区间跨过 50%，也就是还分不清是不是瞎猜">±</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}${(m.dirN >= 10 && hr !== null && hr <= 40 && m.invHitRate !== null) ? ` <span class="mutedsm" title="把它的方向反过来用，能中 ${m.invHitRate}%。样本只有 ${m.dirN} 次，先当'可能写反了'的线索，别当策略">↺ 反指 ${m.invHitRate}%</span>` : ''}`,
+      // 超额：大了写数字，小字附"及格线"（同批最优单边）。合并成一列，避免 17 列把表挤烂
       m.edge === null || m.edge === undefined ? '<span class="mutedsm">—</span>'
-        : `<span class="${m.edge > 0 ? 'up' : 'down'}">${m.edge > 0 ? '+' : ''}${fmt(m.edge, 1)}pt</span>`,
+        : `<span class="${m.edge > 0 ? 'up' : 'down'}">${m.edge > 0 ? '+' : ''}${fmt(m.edge, 1)}pt</span>`
+          + (m.baseline || m.baseUp === null || m.baseUp === undefined ? ''
+            : `<br><span class="mutedsm" title="同批最优单边：在这些时段里永远押涨 ${fmt(m.baseUp, 1)}% / 押跌 ${fmt(m.baseDown ?? 0, 1)}%，及格线取高的那个">线 ${fmt(Math.max(m.baseUp, m.baseDown ?? 0), 1)}%</span>`),
       // 交易视角：每笔期望收益 + 累计。命中率高但每笔期望为负 → 这套规则赚不到钱
-      m.netPerBet === null || m.netPerBet === undefined ? '—'
-        : `<span class="${m.netPerBet > 0 ? 'up' : 'down'}">${m.netPerBet > 0 ? '+' : ''}${fmt(m.netPerBet, 2)}%</span>`,
+      (m.netPerBet === null || m.netPerBet === undefined ? '—'
+        : `<span class="${m.netPerBet > 0 ? 'up' : 'down'}">${m.netPerBet > 0 ? '+' : ''}${fmt(m.netPerBet, 2)}%</span>`)
+        + (m.needWinPct === null || m.needWinPct === undefined ? ''
+          : `<br><span class="mutedsm" title="打平成本需命中：这个周期表态时段平均动 ${fmt(m.absMeanPct, 2)}%，扣 0.15% 往返成本要 ${fmt(m.needWinPct, 1)}% 才不亏">需 ${fmt(m.needWinPct, 0)}%</span>`),
       m.netSum === null || m.netSum === undefined ? '—' : `<span class="${m.netSum > 0 ? 'up' : 'down'}">${m.netSum > 0 ? '+' : ''}${fmt(m.netSum, 1)}%</span>`,
       fmt(m.mae),
       m.bias === null || m.bias === undefined ? '—'
@@ -85,16 +90,22 @@ export async function renderRank() {
     rows.push(`${title}`);
     g.forEach((m, i) => rows.push(rowOf(m, i)));
   }
-  $('rankTable').innerHTML = table(rows, ['#', '方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('netPerBet', '扣成本/笔'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('bias', '偏差'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q 值'), tp('sampleTag', '样本')]);
+  $('rankTable').innerHTML = table(rows, ['#', '方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('edge', '超额/及格线'), tp('netPerBet', '扣成本/笔·需命中'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('bias', '偏差'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q 值'), tp('sampleTag', '样本')]);
 
   const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
   const need = state.horizon === '1d' ? 120 : 380;
   const auto = state.horizon === '1d'
     ? '日线一天只出一个样本，所以门槛单独放宽到 120 天（约 4 个月）；能不能下结论仍看 95%CI 下界是否高于 50% 和 q 值，门槛低不等于放松标准。'
     : '小时线的相邻时段并不独立（一波行情能连着好几小时），所以普通置信区间偏乐观。表里方括号第一个区间是普通算法，箭头后面是"把连涨连跌一起搬进抽样"的校正区间（块自助法），箭头后的区间一般更宽（个别方法样本少时会略窄，那是抽样波动）；结论用箭头后的下界把关，并要求跨过 30 天。';
+  // 成本门槛：只由这个周期的波动和手续费决定，跟模型无关。1h 的结论是"不值得交易"，必须说出来。
+  const gateRow = list.filter((m) => !m.baseline && m.needWinPct !== null && m.absMeanPct !== null)
+    .sort((a, b) => b.dirN - a.dirN)[0];
+  const gateTxt = gateRow
+    ? ` 成本门槛：这个周期表态时段平均动 ${fmt(gateRow.absMeanPct, 2)}%（只数真的下注的那些${state.horizon === '1h' ? '小时' : '天'}），扣 0.15% 往返成本后要 ${fmt(gateRow.needWinPct, 1)}% 的命中率才打平——${gateRow.needWinPct >= 60 ? '这已经高于方向可预测的天花板（约 56%），所以这一档只适合看，不适合据此下单。' : '方向做得准才有意义。'}`
+    : '';
   $('rankSample').textContent = (maxN >= need
     ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
-    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto;
+    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto + gateTxt;
 }
 
 // L4：排行一键导出 CSV（当前窗口/口径/版本，与页面同一份数字）
@@ -102,13 +113,16 @@ export function exportRankCsv() {
   const st = state.stats;
   if (!st || !st.models || !st.models.length) { alert('排行榜还没加载好，稍等一下再导'); return; }
   const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟行';
-  const header = ['方法', '类别', '是否基线', '可判样本', '弃权率%', '方向命中率%', '超额命中pt（对同批基线）', '95%CI下界%', '95%CI上界%',
+  const header = ['方法', '类别', '是否基线', '可判样本', '可判占比%', '弃权率%', '方向命中率%', '同批最优单边%', '超额命中pt（对同批单边）', '打平成本需命中%',
+    '平均|涨跌|%', '95%CI下界%', '95%CI上界%',
     '块自助下界%', '块自助上界%', '扣成本每笔%', '累计净值%', 'q值', '备注'];
   const rows = st.models.map((m) => {
     const meta = M[m.model] || {};
     return [
       meta.name || m.model, meta.cat || '', m.baseline ? '基线' : '',
-      m.dirN, m.abstainRate, m.hitRate, m.edge, m.ciLow, m.ciHigh, m.ciLowBoot, m.ciHighBoot,
+      m.dirN, m.judgeablePct, m.abstainRate, m.hitRate,
+      m.baseline ? null : (m.baseUp === null || m.baseUp === undefined ? null : Math.max(m.baseUp, m.baseDown ?? 0)),
+      m.edge, m.needWinPct, m.absMeanPct, m.ciLow, m.ciHigh, m.ciLowBoot, m.ciHighBoot,
       m.netPerBet, m.netSum, m.qValue,
       [m.promoted ? '术数晋级' : '', m.dirN < 30 ? '样本不足' : ''].filter(Boolean).join(' '),
     ];
@@ -116,7 +130,8 @@ export function exportRankCsv() {
   const notes = [
     `口径：窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'} · ${scopeText} · 版本 ${state.ver} · ${st.targets || 0} 个时段`,
     `生成：${utcText(Date.now())} UTC（北京 +8 小时）`,
-    '及格线不是 50%：超额命中 = 本方法命中率 − 同批基线（只数它自己愿意表态的那些时段里真实涨/跌的占比）',
+    '及格线不是 50%，也不是抛硬币：超额命中 = 本方法命中率 − 同批最优单边（它自己表过态的那些时段里，"永远押涨"与"永远押跌"里较高的那个）',
+    '打平成本需命中% = (平均|涨跌| + 0.15% 往返成本) ÷ (2×平均|涨跌|)；这是周期属性，不是模型能力。小时线约需 73%，日线约需 54%',
     '可判样本 = 它真正给出方向的次数（这才是命中率的分母）；弃权率高的方法，命中率只代表它愿意说话的那几次',
   ];
   downloadCsv(`bitv-forecast-rank-${state.horizon}-${utcText(Date.now()).slice(0, 10).replace(/[-: ]/g, '')}.csv`, header, rows, notes);

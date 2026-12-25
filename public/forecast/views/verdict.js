@@ -265,34 +265,32 @@ function renderGuard(v) {
   const sub = v.state === 'ok'
     ? '区间下界高于同期瞎猜基线且扣成本为正；只用小仓位验证，别当保本收益。'
     : v.state === 'pending' ? '这一期还没收盘，等收线后再看结论。'
-      : '页面上的命中率要跟同期"抛硬币基线"比，不是跟 50% 比；样本没到判定线前，只能当趋势看。';
+      : '页面上的命中率要跟同期"最优单边"（永远押涨/押跌里较高的那个）比，不是跟 50% 比；样本没到判定线前，只能当趋势看。';
   host.className = `vd-guard ${tone}`;
   host.style.display = '';
   host.innerHTML = `${esc(main)}<small>${esc(sub)}</small>`;
 }
 
-// L1-c 首屏第 4 格 KPI：把"比瞎猜强多少"顶上来（命中率自己会骗人，超额不会）
+// L1-c 首屏第 4 格 KPI：把"比不做判断强多少"顶上来（命中率自己会骗人，超额不会）
+// 及格线 = 同批"永远押同一边"的最好成绩（baseRate）。coin 只是这条基线的一个实现，
+// 拿 coin 当分母会让"这段行情本来就是涨市"被读成"瞎猜也能中 61%"。
 function paintEdgeKpi() {
   const box = $('kHit');
   const sub = $('kHitSub');
   if (!box || !sub) return false;
   const e = state.verdict && state.verdict.evidence && state.verdict.evidence.edge;
-  if (!e || e.coinRate === null || e.coinRate === undefined) {
-    const got = (e && e.coinN) || 0;
-    const need = (e && e.coinNeed) || 30;
+  const base = e && (e.baseRate ?? null);
+  if (!e || base === null || base === undefined) {
+    const got = (e && e.baseN) || 0;
+    const need = 30;
     box.innerHTML = '<span class="badge warn">样本不足</span>';
-    sub.textContent = `同期抛硬币基线只有 ${got}/${need} 条，命中率暂不可比`;
+    sub.textContent = `同批基线的方向时段只有 ${got}/${need} 个，超额命中暂不可比`;
     return true;
   }
   const top = (e.rows || [])[0];
-  if (!top) { box.textContent = '—'; sub.textContent = `抛硬币基线 ${e.coinRate}%`; return true; }
-  if (top.model === 'coin') {
-    box.innerHTML = '<span class="down">0</span><span class="mutedsm"> 点</span>';
-    sub.textContent = `最强的一条就是抛硬币本身（${e.coinRate}%）：目前没有方法跑赢瞎猜`;
-    return true;
-  }
+  if (!top) { box.textContent = '—'; sub.textContent = `同批最优单边 ${base}%`; return true; }
   box.innerHTML = `<span class="${top.edge > 0 ? 'up' : 'down'}">${top.edge > 0 ? '+' : ''}${top.edge}</span><span class="mutedsm"> 点</span>`;
-  sub.textContent = `${top.name} ${top.hitRate}% vs 抛硬币 ${e.coinRate}%（${top.dirN}/${e.coinN} 条）`;
+  sub.textContent = `${top.name} ${top.hitRate}% vs 同批最优单边 ${base}%（押涨 ${e.baseUp}% / 押跌 ${e.baseDown}%）`;
   return true;
 }
 

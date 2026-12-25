@@ -745,7 +745,7 @@ function renderToday(st) {
   const lastCum = [...ens].reverse().find((p) => p && p.cumHitRate !== null);
   // 日线一天只出一个样本，样本 <30 时百分比只会误导人，直接说"样本不足"
   const tooFew = !isH && ens.length < 30;
-  // ---- 超额命中率（L1）：跟同期抛硬币比，不是跟 50% 比；结论还没加载时退回累计命中 ----
+  // ---- 超额命中率（L1）：跟同期最优单边比（不是跟 50%，也不是跟某条 coin 线）；结论还没加载时退回累计命中 ----
   if (!paintEdgeKpi()) {
     $('kHit').innerHTML = tooFew
       ? '<span class="badge warn">样本不足</span>'

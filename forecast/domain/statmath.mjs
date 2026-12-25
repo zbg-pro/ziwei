@@ -54,6 +54,16 @@ export function wilson(k, n) {
   return [(c - m) / d, (c + m) / d];
 }
 
+// 打平成本所需的方向命中率。
+// 一次下注的期望 = p×(a−c) − (1−p)×(a+c) = 2pa − a − c，其中 a=平均|实际涨跌|、c=往返成本。
+// 令其为 0 → p = (a+c)/(2a)。这是"这个周期值不值得做"的硬门槛，与模型好坏无关：
+// 实测 1h 的 a≈0.317%、c≈0.15% → 需要 73.7% 的命中率，而可预测性天花板在 56% 附近；
+// 日线 a≈1.649% → 只要 54.5%。因此 1h 的结论是"不值得交易"，不是"模型还不够好"。
+export function needWinRate(absMeanPct, costPct) {
+  if (!Number.isFinite(absMeanPct) || absMeanPct <= 0 || !Number.isFinite(costPct)) return null;
+  return ((absMeanPct + costPct) / (2 * absMeanPct)) * 100;
+}
+
 
 // ---------- 自相关校正：移动块自助法（moving block bootstrap）----------
 // 为什么需要：小时线的相邻时段不独立——一波行情能连着好几小时都涨，

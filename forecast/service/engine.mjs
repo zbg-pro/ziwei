@@ -15,11 +15,11 @@ import { SANCAI_VERSION } from '../domain/sancai.mjs';
 import { placeboTest } from '../domain/placebo.mjs';
 import * as q from '../infra/db.mjs';
 import * as vd from '../domain/verdict.mjs';
-import { erfc, pAboveHalf, mcnemar, bhQ, wilson, bootCI } from '../domain/statmath.mjs';
+import { erfc, pAboveHalf, mcnemar, bhQ, wilson, bootCI, needWinRate } from '../domain/statmath.mjs';
 import { persistDir } from '../domain/baselines.mjs';
 
 // 对外仍然从 engine 导出，测试和工具不用改 import 路径
-export { erfc, pAboveHalf, mcnemar, bhQ, wilson };
+export { erfc, pAboveHalf, mcnemar, bhQ, wilson, needWinRate };
 
 export const SYMBOLS = { binance: 'BTCUSDT', gate: 'BTC_USDT', bitfinex: 'BTCUSD', okx: 'BTC-USDT' };
 const HOUR = 3600e3;
@@ -950,6 +950,10 @@ export class Engine {
         };
       });
       const execN = rawBets.filter((b) => b.exec).length;
+      // 打平成本所需命中率：只用"真的下注"的时段，算平均|实际涨跌|再套 (a+c)/(2a)。
+      // 这个数跟模型好坏无关，只由周期波动和手续费决定——它是"这个周期值不值得做"的门槛。
+      const absMeanPct = bets.length ? round(bets.reduce((a, r) => a + Math.abs(r.actual_pct), 0) / bets.length, 3) : null;
+      const needWinPct = absMeanPct === null ? null : round(needWinRate(absMeanPct, COST_OPT_PCT + SLIPPAGE_PCT), 1);
       const rets = rawBets.map((b) => b.raw - COST_PCT - SLIPPAGE_PCT);
       const netSum = rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null;
       const netWin = rets.filter((v) => v > 0).length;
@@ -996,6 +1000,11 @@ export class Engine {
         netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
         netSum,
         netWinRate: rets.length ? round((netWin / rets.length) * 100, 1) : null,
+        // 幅度门槛（周期属性，和模型无关）：平均|实际|、打平成本所需命中率
+        absMeanPct,
+        needWinPct,
+        // 可判占比 = 100 − 弃权率，给页面直接显示"这条方法只对 xx% 的时段表过态"
+        judgeablePct: n ? round((dirN / n) * 100, 1) : null,
         // 净值曲线的"疼法"：赚得再多，中途回撤 15% 就不是普通人扛得住的
         maxDD: ledger.maxDD,
         maxDDAt: ledger.maxDDAt,
@@ -1074,8 +1083,12 @@ export class Engine {
       const led = ledgerOf(rb.map((b) => ({ ts: b.ts, net: b.raw - COST_OPT_PCT - SLIPPAGE_PCT })));
       const swp = costSweep(rb, [COST_OPT_PCT, COST_EXEC_PCT, 0.3], { slip: SLIPPAGE_PCT });
       const netOf = (cost) => rb.reduce((a, b) => a + b.raw - cost - SLIPPAGE_PCT, 0);
+      const baseAbsMean = slots.length ? round(slots.reduce((a, r) => a + Math.abs(r.actual_pct), 0) / slots.length, 3) : null;
       list.push({
         model, n, dirN: n, hit, abstain: 0, abstainRate: 0,
+        absMeanPct: baseAbsMean,
+        needWinPct: baseAbsMean === null ? null : round(needWinRate(baseAbsMean, COST_OPT_PCT + SLIPPAGE_PCT), 1),
+        judgeablePct: n ? 100 : null,
         hitRate: n ? round((hit / n) * 100, 1) : null,
         ciLow: ci ? round(ci[0] * 100, 1) : null,
         ciHigh: ci ? round(ci[1] * 100, 1) : null,

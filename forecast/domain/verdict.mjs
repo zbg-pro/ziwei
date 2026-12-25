@@ -309,28 +309,39 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
         ({ model, name, cat, n, dirN, hit, spanDays, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue, tier, promoted, promotion })),
   };
 
-  // ⑥b 超额命中率（edge）：同一窗口里"抛硬币"的中签率才是真正的及格线，50% 不是
+  // ⑥b 超额命中率（edge）：及格线 = 同批里"永远押同一边"的最好成绩。
+  // 为什么不再拿 coin 当分母：coin 只是这条基线的一个实现（按时间戳哈希押一边），
+  // 它押对的那一边会让命中率在 0~100 之间飘；用户看到的"抛硬币 61.3%"其实是
+  // "这段行情本来就是涨市"，而不是"瞎猜也能中 61%"。用 max(alwaysUp, alwaysDown)
+  // 才是真正的下限：任何方法都必须跑赢它，否则不如不判断。
+  // 与 engine.stats 的 edge 字段同一定义，避免同一页出现两个"超额命中"。
+  const baseReady = w.base.n >= MIN_DIR_N && w.base.alwaysUp !== null && w.base.alwaysDown !== null;
+  const baseBest = baseReady ? Math.max(w.base.alwaysUp, w.base.alwaysDown) : null;
   const coinM = w.models.find((m) => m.model === 'coin');
-  const coinReady = !!(coinM && coinM.dirN >= MIN_DIR_N && coinM.hitRate !== null);
-  const edgeRows = coinReady
+  const edgeRows = baseReady
     ? w.models.filter((m) => m.dirN >= MIN_DIR_N && m.hitRate !== null)
       .map((m) => ({ model: m.model, name: m.name, cat: m.cat, dirN: m.dirN, hitRate: m.hitRate,
-        edge: round(m.hitRate - coinM.hitRate, 1) }))
+        edge: round(m.hitRate - baseBest, 1) }))
       .sort((a, b) => b.edge - a.edge)
     : [];
   evidence.edge = {
-    coinRate: coinReady ? coinM.hitRate : null,
-    coinN: coinReady ? coinM.dirN : (coinM ? coinM.dirN : 0),
-    coinNeed: MIN_DIR_N,          // 基线自己也要够样本，才配当分母
-    basis: `同期抛硬币（coin 基线）在同一 ${w.windowDays} 天窗口里 ${coinReady ? `${coinM.hitRate}%（${coinM.dirN} 条）` : '样本不足，未算'}`,
+    baseRate: baseBest,              // 及格线：同批最优单边
+    baseUp: w.base.alwaysUp,
+    baseDown: w.base.alwaysDown,
+    baseN: w.base.n,
+    coinRate: coinM && coinM.dirN >= MIN_DIR_N ? coinM.hitRate : null,   // 保留：coin 作为一条普通方法
+    coinN: coinM ? coinM.dirN : 0,
+    basis: baseReady
+      ? `同批基线：永远押上涨 ${w.base.alwaysUp}% / 永远押下跌 ${w.base.alwaysDown}%（${w.base.n} 个有方向时段），及格线取较高者 ${baseBest}%`
+      : `同批基线的方向时段不足 ${MIN_DIR_N} 个，未算超额`,
     rows: edgeRows.slice(0, 12),
   };
-  if (coinReady && edgeRows.length) {
+  if (baseReady && edgeRows.length) {
     const topE = edgeRows[0];
     const above = edgeRows.filter((r) => r.edge > 0).length;
-    lines.push(topE.model === 'coin'
-      ? `超额命中率（比瞎猜强多少）：同一窗口抛硬币基线 ${coinM.hitRate}%（${coinM.dirN} 条），最强的方法也没跑赢它（超额 ${topE.edge} 个点）——及格线是 ${coinM.hitRate}%，不是 50%。`
-      : `超额命中率（比瞎猜强多少）：同一窗口抛硬币基线 ${coinM.hitRate}%（${coinM.dirN} 条），最强的是 ${topE.name} ${topE.hitRate}%，超额 ${topE.edge > 0 ? '+' : ''}${topE.edge} 个点；${above}/${edgeRows.length} 条方法在瞎猜之上。及格线是 ${coinM.hitRate}%，不是 50%。`);
+    lines.push(`超额命中率（比"不做判断"强多少）：同一窗口里永远押上涨能中 ${w.base.alwaysUp}%、永远押下跌能中 ${w.base.alwaysDown}%（${w.base.n} 个有方向的时段），`
+      + `及格线取高的那个 ${baseBest}%——不是 50%，也不是抛硬币。最强的是 ${topE.name} ${topE.hitRate}%，`
+      + `超额 ${topE.edge >= 0 ? '+' : ''}${topE.edge} 个点；${above}/${edgeRows.length} 条方法在这条线之上。`);
   }
 
   // ⑥c 证据成熟度：离"能下结论"还差多少样本 / 多少天（用攒得最快的那条当标尺）

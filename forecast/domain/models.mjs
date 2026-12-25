@@ -216,6 +216,16 @@ function logitPredict(model, rows, interval, mkt = null) {
 
 const dirOf = (pct) => (pct >= 0.1 ? 'up' : pct <= -0.1 ? 'down' : 'flat');
 
+// 概率 → 幅度：|pct| = |2p−1| × atr × PCT_K。
+// 为什么要有这个函数、PCT_K 为什么是 2：
+//   1) 概率模型（logit、ens）本来只有 p，"报多大"必须从 p 推，不能各写一套系数；
+//   2) 旧写法 logit 用 (p−0.5)×2×atr（等价 PCT_K=1），p 被夹在 0.65 时只能报到 0.3×atr。
+//      实测 1h 的 atr≈0.5%、|r| 均值 0.317%，旧口径上限 0.15% 只有实际均值的一半，幅度系统性欠估
+//      （历史 bias 约 −0.3%）；PCT_K=2 时 p=0.65 → 0.6×atr≈0.30%，与 |r| 均值同量级。
+//   3) p=0.5 时严格报 0（不表态），保证"方向与幅度同源"，不会出现"说涨但幅度像没把握"。
+export const PCT_K = 2;
+export const pctFromProb = (p, atr) => (2 * p - 1) * atr * PCT_K;
+
 // 时辰季节基线（baseZhi）：只回答一个问题——"历史上同一个时辰/同一个星期几，涨的概率是多少"。
 // 严格只用第 i 根之前的数据（样本外），所以它和任何模型都站在同一条起跑线上：
 // 模型赢不过它，就说明"模型学到的"还不如"这个钟点历史上爱涨"。
@@ -279,7 +289,7 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
     mom5: { pct: clamp(0.3 * r5, -8, 8), p: pMom5, dir: dirOf(clamp(0.3 * r5, -8, 8)) },
     meanrev: { pct: clamp(-0.5 * z * atr, -8, 8), p: pRev, dir: dirOf(clamp(-0.5 * z * atr, -8, 8)) },
     // 概率统一夹在 [0.35,0.65]：七条线同一把尺子，否则 logit 偶尔喊到 0.85 会把 ens 带跑
-    logit: { p: clamp(logitP, 0.35, 0.65), pct: clamp((clamp(logitP, 0.35, 0.65) - 0.5) * 2 * atr, -8, 8), cold: logitP === 0.5, mktFeat: !!mktUse },
+    logit: { p: clamp(logitP, 0.35, 0.65), pct: clamp(pctFromProb(clamp(logitP, 0.35, 0.65), atr), -8, 8), cold: logitP === 0.5, mktFeat: !!mktUse },
   };
   raw.logit.dir = dirOf(raw.logit.pct);
 
@@ -288,9 +298,14 @@ export function predictAll(rows, { interval = '1d', weights = { logit: 1, mom5: 
   const wl = wRaw.logit / wsum;
   const wm = wRaw.mom5 / wsum;
   const wr = wRaw.meanrev / wsum;
-  const pEns = wl * raw.logit.p + wm * raw.mom5.p + wr * raw.meanrev.p;
-  const pctEns = wl * raw.logit.pct + wm * raw.mom5.pct + wr * raw.meanrev.pct;
-  raw.ens = { p: clamp(pEns, 0.35, 0.65), pct: clamp(pctEns, -8, 8), dir: dirOf(pctEns) };
+  const pEns = clamp(wl * raw.logit.p + wm * raw.mom5.p + wr * raw.meanrev.p, 0.35, 0.65);
+  // 组合的方向/幅度必须从"混合后的概率"派生，不能从"混合后的幅度"派生。
+  // 旧写法是 pctEns = wl·logit.pct + wm·mom5.pct + wr·meanrev.pct，再 dir=dirOf(pctEns)：
+  // mom5 的幅度能到 ±8%，logit 最多 ±0.3×atr（≈±0.15%），差 50 倍，等权平均后
+  // 方向完全被动量独占，logit/meanrev 的概率几乎不起作用（实测 1h 上 ens 命中 40.4%，
+  // 相对同批"永远押同一边"基线 p=0.0004，是显著更差，而不是"没有优势"）。
+  const ensPct = clamp(pctFromProb(pEns, atr), -8, 8);
+  raw.ens = { p: pEns, pct: ensPct, dir: dirOf(ensPct) };
 
   // 时段季节基线：概率来自"同钟点历史涨跌比例"，幅度只是给图一个参考值
   const seas = seasonalBase(rows, i, interval);
