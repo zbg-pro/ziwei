@@ -1095,14 +1095,14 @@ if (fs.existsSync(hoFile)) {
   ok(/class="old to-old" href="\/forecast\?h=1d"/.test(liteHtml) && /a\.to-old/.test(liteJs) && /forecast\?h=\$\{horizon\}/.test(liteJs)
     && /new URLSearchParams\(location\.search\)\.get\('h'\)/.test(liteJs),
     '简洁版链接回旧页面并同步当前周期');
-  ok(['cur.state', 'last.title', 'stats.dataSpanDays', 'stats.vers', 'm.tier', 'm.dirN', 'm.hitRate', 'm.netPerBet', 'dir_pred', 'p_up', 'pct_pred']
+  ok(['cur.state', 'last.state', 'stats.dataSpanDays', 'stats.vers', 'm.tier', 'm.dirN', 'm.hitRate', 'm.netPerBet', 'dir_pred', 'p_up', 'pct_pred']
     .every((k) => liteJs.includes(k)), '简洁版取值字段与后端接口一致（含 tier/exec 口径/逐条预测字段）');
   ok(liteJs.includes('/api/fc/divine') && /id="l3divine"/.test(liteHtml) && liteJs.includes('sc.tian') && liteJs.includes('sc.di') && liteJs.includes('a.placebo'),
     '简洁版接入三才明细接口并展示天时/地利/人和与 placebo 对照');
   ok(/\.ev-item/.test(liteHtml) && /\.ev-kv/.test(liteHtml) && /class="ev-item"/.test(liteJs) && /class="ev-kv"/.test(liteJs)
     && liteJs.includes('evidence?.settlement') && liteJs.includes('单源运行，未做交叉校验')
-    && liteJs.includes('命中率暂不评（不足 30 次）') && liteJs.includes('核心组当前都还不足 30 次可判'),
-    'L1 三条依据改为结构化列表：核心组逐条状态/样本/命中/净收益，数据与结算拆键值行');
+    && liteJs.includes('方向分布') && liteJs.includes('真正表态') && liteJs.includes('核心组当前都还不足 30 次可判'),
+    'L1 三条依据改为结构化列表：本期方向分布 + 核心组逐条状态/命中/净收益，数据与结算拆键值行');
   ok(/id="promoRule"/.test(liteHtml) && /95%CI 下界 &gt; 50%/.test(liteHtml) && /q &lt; 0\.05/.test(liteHtml) && /术数晋级/.test(liteHtml),
     '简洁版有术数晋级规则说明区（解释 95%CI 下界 >50% 与 q<0.05）');
   ok(/术数晋级核心组（预注册 A 方案）/.test(oldHtml) && /95%CI 下界 &gt; 50%/.test(oldHtml) && /q &lt; 0\.05/.test(oldHtml),
@@ -1178,6 +1178,22 @@ if (fs.existsSync(hoFile)) {
   ok(bjTimeText('日期 2026-12-25 不带钟点') === '日期 2026-12-25 不带钟点', '只有日期没有钟点的句子不乱改');
 }
 
+// L6a：简洁版也要能"剥洋葱"——层级导航 + 每层一句引导 + 下一层锚点；时间同样说北京
+{
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+  const liteHtml = fs.readFileSync(path.join(root, 'public', 'forecast-lite.html'), 'utf8');
+  const liteJs = fs.readFileSync(path.join(root, 'public', 'forecast-lite.js'), 'utf8');
+  ok(/class="onion"/.test(liteHtml) && ['l0', 'l1', 'l2', 'l3'].every((id) => liteHtml.includes(`href="#${id}"`)), '顶部有 ①②③④ 层级导航，随时能跳到想看的那层');
+  ok((liteHtml.match(/class="lead"/g) || []).length === 4, '每层都有一句"这一层回答什么"的引导，不用猜');
+  ok(/30 秒看完/.test(liteHtml) && /为什么这么判断/.test(liteHtml) && /谁真的更靠谱/.test(liteHtml) && /想较真/.test(liteHtml),
+    '层级标题是递进口吻：结论 → 为什么 → 谁更靠谱 → 原始证据');
+  ok((liteHtml.match(/class="next"/g) || []).length >= 3, '每层末尾都有"往下看下一层"的锚点，不用自己翻');
+  ok(liteHtml.includes('时间一律北京时间'), '页面上明说时间口径是北京时间');
+  ok(!/UTC 这一小时|UTC 这一天/.test(liteJs), '简洁版不再出现"UTC 这一小时/这一天"的旧说法');
+  ok(liteJs.includes('bjTimeText') && liteJs.includes('bjFull') && liteJs.includes('bjText'), '简洁版时间换算复用 time.js / core.js 的北京实现');
+  ok(liteJs.includes('方向分布') && !liteJs.includes('curLines'), 'L1 第一块给方向分布，不重复 L0 那句结论');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组断言）');
 process.exit(bad ? 1 : 0);

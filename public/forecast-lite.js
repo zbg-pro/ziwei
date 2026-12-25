@@ -1,6 +1,7 @@
 // 预测台简洁版（D3）：L0 一句话结论 → L1 三条依据 → L2 横向对照 → L3 推演过程。
 // 只读现有 /api/fc/*，不改旧页；所有数字沿用后端 live 口径与门槛，不另造结论。
-import { M, esc } from '/forecast/core.js';
+import { M, esc, bjFull } from '/forecast/core.js';
+import { bjTimeText, bjText } from '/forecast/time.js';
 
 const $ = (id) => document.getElementById(id);
 const LABEL = {
@@ -11,10 +12,15 @@ const STATE_CLASS = { ok: 'ok', insufficient: '', pending: '', missing: 'bad', u
 const fmt = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? '—' : Number(v).toFixed(d));
 const signed = (v, d = 2) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? '—' : `${v > 0 ? '+' : ''}${Number(v).toFixed(d)}`);
 const nameOf = (id) => (M[id] && M[id].name) || id;
+// 时间一律北京时间（固定 UTC+8，不跟电脑时区走）；K 线本身按 UTC 切，所以日线会点明北京起算点
 const stamp = (ts, horizon) => {
   if (!Number.isFinite(ts)) return '—';
-  const s = new Date(ts).toISOString();
-  return horizon === '1h' ? `${s.slice(0, 10)} ${s.slice(11, 16)} UTC 这一小时` : `${s.slice(0, 10)} UTC 这一天`;
+  const a = bjFull(ts);
+  if (horizon === '1h') {
+    const b = bjFull(ts + 3600e3);
+    return `北京 ${a.slice(5, 16)}–${b.slice(11, 16)} 这一小时`;
+  }
+  return `北京 ${a.slice(5, 16)} 起这一天`;
 };
 
 const state = { horizon: '1d', timer: null };
@@ -37,22 +43,21 @@ function renderL0(cur, last) {
   el.textContent = cur ? `本期 · ${LABEL[cur.state] || cur.state}` : '暂无本期记录';
   el.className = `state ${STATE_CLASS[shown?.state] || ''}`;
   $('l0title').textContent = shown?.title || '暂无结论';
-  $('l0line').textContent = (shown?.lines && shown.lines[0]) || '后台还没有生成该周期的结论。';
+  $('l0line').textContent = shown?.lines?.[0] ? bjTimeText(shown.lines[0]) : '后台还没有生成该周期的结论。';
 
+  // 这行只放"哪一期、上一期怎么样"：方向分布留给 L1 第一块，别在 L0 就把下面的内容说完
   const bits = [];
   if (shown?.targetTs) bits.push(`本期：${stamp(shown.targetTs, state.horizon)}`);
-  if (shown?.lines && shown.lines[1]) bits.push(shown.lines[1]);
   if (last && last.targetTs !== cur?.targetTs) {
-    bits.push(`上一期（${stamp(last.targetTs, state.horizon)}）：${LABEL[last.state] || last.state} · ${last.title || ''}`);
+    bits.push(`上一期（${stamp(last.targetTs, state.horizon)}）：${LABEL[last.state] || last.state}`);
   }
   $('l0meta').innerHTML = bits.map((b) => `<span>${esc(b)}</span>`).join('');
 }
 
-const utcText = (v) => {
+const bjOf = (v) => {
   if (v === null || v === undefined) return '—';
   const ms = typeof v === 'number' ? v : Date.parse(v);
-  if (!Number.isFinite(ms)) return '—';
-  return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  return Number.isFinite(ms) ? bjText(ms) : '—';
 };
 
 function renderL1(verdict, stats, status) {
@@ -60,11 +65,30 @@ function renderL1(verdict, stats, status) {
   const last = verdict.last || null;
   const models = (stats.models || []);
 
-  // ① 本期怎么押：拆成短句列表，不再拼成一整段
-  const curLines = (cur.lines || []).filter(Boolean).slice(0, 2);
-  const curHtml = curLines.length
-    ? `<ul class="ev-list">${curLines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
-    : '<p>本期暂无可展示的预测。</p>';
+  // ① 本期怎么押：给"各家押了哪边"的分布（不再重复 L0 那句结论，否则剥到第二层还是同一句话）
+  const DIR_CN = { up: '看涨', down: '看跌', flat: '看平', abstain: '弃权' };
+  const nowRows = state.horizon === '1d'
+    ? (status.today || []).map((r) => ({ model: r.model, dir: r.dir }))
+    : ((status.hourCur && status.hourCur.length) ? status.hourCur : (status.hourNext || []))
+      .map((r) => ({ model: r.model, dir: r.dir_pred }));
+  const tierOfModel = new Map(models.map((m) => [m.model, m.tier]));
+  const cnt = { up: 0, down: 0, flat: 0, abstain: 0 };
+  for (const r of nowRows) if (cnt[r.dir] !== undefined) cnt[r.dir] += 1;
+  const talk = cnt.up + cnt.down;
+  const distLine = nowRows.length
+    ? `${nowRows.length} 条预测：看涨 ${cnt.up} / 看跌 ${cnt.down} / 看平 ${cnt.flat} / 弃权 ${cnt.abstain}`
+      + `（弃权占 ${Math.round((cnt.abstain / nowRows.length) * 100)}%，${talk === 0 ? '这一期集体不说话' : `真正表态 ${talk} 条`}）`
+    : '本期还没有逐条预测记录。';
+  const groupLine = (tier, label) => {
+    const xs = nowRows.filter((r) => tierOfModel.get(r.model) === tier);
+    if (!xs.length) return '';
+    return `<div class="ev-sub" style="margin-top:6px"><b>${label}</b>：${esc(xs.map((r) => `${nameOf(r.model)} ${DIR_CN[r.dir] || r.dir}`).join(' · '))}</div>`;
+  };
+  const curHtml = `<div class="ev-kv"><div><span class="k">方向分布</span><span class="v">${esc(distLine)}</span></div></div>`
+    + groupLine('core', '核心组')
+    + groupLine('baseline', '基线')
+    + groupLine('divine', '术数')
+    + `<div class="ev-note">看涨/看跌加起来才是"表态"，弃权不算猜错也不算猜对；平盘（看平）两边都不下注。</div>`;
 
   // ② 核心组：逐条列出「状态标签 + 可判次数 + 命中/置信区间 + 扣成本每笔」
   const core = models.filter((m) => m.tier === 'core');
@@ -77,14 +101,14 @@ function renderL1(verdict, stats, status) {
         : m.sample === '偏少' ? '<span class="ev-pill">偏少</span>' : '<span class="ev-pill ok">正常</span>';
       const hitTxt = m.dirN >= 30 && m.hitRate !== null
         ? `命中 ${fmt(m.hitRate, 1)}%${m.ciLow !== null && m.ciHigh !== null ? `（95%CI ${fmt(m.ciLow, 1)}–${fmt(m.ciHigh, 1)}%）` : ''}`
-        : '命中率暂不评（不足 30 次）';
+        : '';
       const netCls = m.netPerBet > 0 ? 'up' : m.netPerBet < 0 ? 'down' : 'muted';
       const netTxt = Number.isFinite(m.netPerBet) ? `每笔 <b class="${netCls}">${signed(m.netPerBet, 2)}%</b>` : '每笔 —';
       const sumTxt = Number.isFinite(m.netSum) ? ` · 累计 ${signed(m.netSum, 2)}%` : '';
       return `<li class="ev-item">
         <div class="ev-main">
           <div class="ev-name">${esc(nameOf(m.model))} ${samplePill}${m.promoted ? ' <span class="ev-pill ok">术数晋级</span>' : ''}</div>
-          <div class="ev-sub">可判 ${m.dirN} 次 · ${hitTxt}</div>
+          <div class="ev-sub">可判 ${m.dirN} 次${hitTxt ? ' · ' + hitTxt : ''}</div>
         </div>
         <div class="ev-side ev-sub">${netTxt}${sumTxt}</div>
       </li>`;
@@ -118,13 +142,13 @@ function renderL1(verdict, stats, status) {
     settleHtml = `<div class="ev-kv" style="margin-top:8px">
         <div><span class="k">来源</span><span class="v">${esc(srcTxt)}</span></div>
         <div><span class="k">校验结果</span><span class="v"><span class="ev-pill${decCls ? ' ' + decCls : ''}">${esc(decTxt)}</span></span></div>
-        <div><span class="k">上一期目标收线</span><span class="v">${esc(utcText(sm.closeTs))}</span></div>
-        <div><span class="k">结算写入</span><span class="v">${esc(utcText(sm.scoredAt))}</span></div>
+        <div><span class="k">上一期目标收线（北京）</span><span class="v">${esc(bjOf(sm.closeTs))}</span></div>
+        <div><span class="k">结算写入（北京）</span><span class="v">${esc(bjOf(sm.scoredAt))}</span></div>
       </div>
       <div class="ev-note">${esc(ruleTxt)}</div>`;
   } else {
     const lastSettle = last && (last.lines || []).find((l) => /^结算来源/.test(l));
-    settleHtml = `<div class="ev-note">${esc(lastSettle || '上一期暂无结算记录。')}</div>`;
+    settleHtml = `<div class="ev-note">${esc(bjTimeText(lastSettle || '上一期暂无结算记录。'))}</div>`;
   }
   const dataHtml = `<div class="ev-kv">
       <div><span class="k">行情跨度</span><span class="v">${esc(span)} <span class="ev-sub">（窗口 ${stats.window} 天）</span></span></div>
@@ -234,7 +258,7 @@ function renderL3(verdict, stats, status, divine) {
   for (const [tag, v] of [['本期', verdict.cur], ['上一期', verdict.last]]) {
     if (!v) continue;
     blocks.push(`<div class="hint"><b>${tag} · ${esc(stamp(v.targetTs, state.horizon))} · ${esc(LABEL[v.state] || v.state)}</b></div>`
-      + `<ul class="lines">${(v.lines || []).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`);
+      + `<ul class="lines">${(v.lines || []).map((l) => `<li>${esc(bjTimeText(l))}</li>`).join('')}</ul>`);
   }
   $('l3verdict').innerHTML = blocks.join('') || '<p class="hint">暂无结论记录。</p>';
   $('l3all').innerHTML = tableHtml(stats.models || [], true);

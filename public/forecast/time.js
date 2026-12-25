@@ -7,7 +7,12 @@ export const bjText = (ts) => new Date(ts + 8 * 3600e3).toISOString().slice(0, 1
 // 所以这里只做一件事：把这种 UTC 时刻改写成"北京 12-25 13:00–14:00"，跨日也认。
 const bjStamp = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ');
 export function bjTimeText(s) {
-  return String(s).replace(
+  // 日线文案只写日期不带钟点（"2026-12-25 UTC 这一天"）：UTC 日从北京当天 08:00 起算，直接点明
+  const dayOnly = String(s).replace(
+    /(\d{4})-(\d{2})-(\d{2})\s*UTC\s*这一天/g,
+    (m, y, mo, d) => `北京 ${mo}-${d} 08:00 起这一天`,
+  );
+  return dayOnly.replace(
     /(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?:[–-](\d{2}):(\d{2}))?\s?UTC?/g,
     (m, y, mo, d, h, mi, h2, m2) => {
       const a = Date.UTC(+y, +mo - 1, +d, +h, +mi);

@@ -21,7 +21,14 @@
   .seg button { border: 0; background: transparent; padding: 6px 12px; font-size: .82rem; color: var(--sub); cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
   .old { font-size: .8rem; color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; background: var(--card); }
-  .layer { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-top: 12px; }
+  .onion { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 10px; }
+  .onion a { font-size: .72rem; color: var(--sub); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; background: var(--card); }
+  .onion a:hover { color: var(--accent); border-color: var(--accent); }
+  .layer { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-top: 12px; scroll-margin-top: 10px; }
+  .lead { font-size: .78rem; color: var(--sub); margin: 0 0 10px; line-height: 1.6; }
+  .next { display: inline-block; margin-top: 10px; font-size: .76rem; color: var(--accent); text-decoration: none; }
+  .next:hover { text-decoration: underline; }
+  .tznote { font-size: .7rem; color: var(--sub); margin: 2px 0 0; }
   .eyebrow { font-size: .7rem; letter-spacing: .08em; color: var(--accent); font-weight: 700; margin-bottom: 6px; }
   .l0 { border-left: 4px solid var(--accent); }
   .state { display: inline-block; font-size: .72rem; padding: 2px 8px; border-radius: 999px; background: var(--soft); color: var(--warn); margin-bottom: 6px; }
@@ -83,21 +90,34 @@
     </div>
   </header>
 
+  <nav class="onion" aria-label="剥洋葱层级">
+    <a href="#l0">① 结论</a>
+    <a href="#l1">② 为什么</a>
+    <a href="#l2">③ 谁更靠谱</a>
+    <a href="#l3">④ 原始证据</a>
+  </nav>
+
   <section class="layer l0" id="l0">
-    <div class="eyebrow">L0 · 一句话结论</div>
+    <div class="eyebrow">L0 · 一句话结论（30 秒看完）</div>
+    <p class="lead">这一层只回答一件事：<b>现在能不能下判断、该往哪边押</b>。没耐心就只看这句话，看完就可以走。</p>
     <div id="l0state" class="state">读取中…</div>
     <h2 id="l0title">正在读取预测台…</h2>
     <p id="l0line"></p>
     <div id="l0meta" class="meta"></div>
+    <p class="tznote">时间一律北京时间（K 线按 UTC 切，两者差 8 小时）。</p>
+    <a class="next" href="#l1">想知道凭什么？往下看 ② 三条依据 ↓</a>
   </section>
 
   <section class="layer" id="l1">
-    <div class="eyebrow">L1 · 三条依据</div>
+    <div class="eyebrow">L1 · 三条依据（为什么这么判断）</div>
+    <p class="lead">这一层回答：<b>这句结论是拿什么推出来的</b>。三块：本期怎么押、核心组最近准不准、数据干不干净。都是大白话，不用懂算法。</p>
     <div class="cards" id="l1cards"></div>
+    <a class="next" href="#l2">想比一比谁真的准？往下看 ③ 横向对照 ↓</a>
   </section>
 
   <section class="layer" id="l2">
-    <div class="eyebrow">L2 · 横向对照</div>
+    <div class="eyebrow">L2 · 横向对照（谁真的更靠谱）</div>
+    <p class="lead">这一层回答：<b>这些方法里，哪些是真的比瞎猜强</b>。先看「可判」和「命中」，再看扣掉手续费还赚不赚。灰字和折叠区可以完全不管。</p>
     <p class="hint">只摆核心组和基线，术数收在折叠区里只作实验记录。口径：<b>赛前真实预测（live）</b>；每笔按目标 K 线开盘进、收盘出，扣 0.1% 手续费 + 0.05% 滑点。样本不够时只看数字，不评强弱。</p>
     <div class="tbl" id="l2table"></div>
     <details class="fold" id="promoRule">
@@ -109,6 +129,7 @@
         <p><b>q &lt; 0.05</b>：同时考多条方法时，总有一条“碰巧”表现好。q 值是多重比较（BH-FDR）校正后的显著性，扣掉“考了很多条”的运气；q &lt; 0.05 才表示结果不太像纯运气。它比单条方法的原始 p 值更严格。</p>
       </div>
     </details>
+    <a class="next" href="#l3">还不放心？往下看 ④ 原始证据 ↓</a>
     <details class="fold" id="l2fold">
       <summary id="l2foldSummary">观察席与术数实验组（点开查看）</summary>
       <div class="tbl" id="l2other"></div>
@@ -116,7 +137,8 @@
   </section>
 
   <section class="layer" id="l3">
-    <div class="eyebrow">L3 · 推演过程</div>
+    <div class="eyebrow">L3 · 原始证据（想较真再看）</div>
+    <p class="lead">这一层是给"要自己复核"用的：结论全文、术数三才明细、每条方法的原始指标、本期逐条预测。平时不用展开。</p>
     <details class="fold" id="l3fold">
       <summary>展开：结论全文、各方法原始指标、本期逐条预测</summary>
       <h3 class="sub">结论全文</h3>
