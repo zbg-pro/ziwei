@@ -1,0 +1,96 @@
+{
+  "interval": "1d",
+  "bars": 731,
+  "samples": 711,
+  "thresholds": {
+    "quietUnder": 0.475,
+    "normalUnder": 2.216,
+    "activeUnder": 3.798,
+    "unit": "%"
+  },
+  "envThresholds": {
+    "p25": 1.207,
+    "p75": 1.904,
+    "p90": 2.351
+  },
+  "accuracy": {
+    "hit": 38.4,
+    "baselineMode": 50.1,
+    "modeName": "平常",
+    "conf": [
+      [
+        58,
+        99,
+        13,
+        8
+      ],
+      [
+        93,
+        176,
+        58,
+        28
+      ],
+      [
+        14,
+        51,
+        22,
+        19
+      ],
+      [
+        13,
+        30,
+        12,
+        17
+      ]
+    ]
+  },
+  "perLevel": [
+    {
+      "level": "安静",
+      "n": 178,
+      "meanAbs": 0.223,
+      "needWinRate": 83.6
+    },
+    {
+      "level": "平常",
+      "n": 356,
+      "meanAbs": 1.212,
+      "needWinRate": 56.2
+    },
+    {
+      "level": "活跃",
+      "n": 105,
+      "meanAbs": 2.787,
+      "needWinRate": 52.7
+    },
+    {
+      "level": "剧烈",
+      "n": 72,
+      "meanAbs": 5.671,
+      "needWinRate": 51.3
+    }
+  ],
+  "byPred": [
+    {
+      "predLevel": "安静",
+      "n": 178,
+      "actualMeanAbs": 1.077
+    },
+    {
+      "predLevel": "平常",
+      "n": 355,
+      "actualMeanAbs": 1.529
+    },
+    {
+      "predLevel": "活跃",
+      "n": 106,
+      "actualMeanAbs": 2.267
+    },
+    {
+      "predLevel": "剧烈",
+      "n": 72,
+      "actualMeanAbs": 2.74
+    }
+  ],
+  "spreadRatio": 2.54
+}
