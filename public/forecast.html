@@ -216,6 +216,17 @@
   .vd-ops button:hover { color: var(--accent); border-color: var(--accent); }
   .vd-ev { margin-top: 10px; font-size: 13px; }
   .vd-ev summary { cursor: pointer; color: var(--sub); }
+  /* 证据成熟度：离"能下结论"还差多少，一条进度条说完 */
+  .vd-maturity { margin: 0 0 10px; font-size: 12.5px; color: var(--sub); }
+  .vd-maturity .barwrap { height: 8px; border-radius: 5px; background: #eee5d5; overflow: hidden; margin: 5px 0 4px; }
+  .vd-maturity .barwrap i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+  .vd-maturity .barwrap.done i { background: #2f7d32; }
+  .vd-maturity b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  /* 大字免责：没达标就把话说死，别让人拿 50% 当及格线自我安慰 */
+  .vd-guard { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; font-size: 15px; font-weight: 600; letter-spacing: .3px; line-height: 1.6; }
+  .vd-guard.warn { background: #fdf6e9; border: 1px solid #e6cfa6; color: #8a5a12; }
+  .vd-guard.ok { background: #eef6ee; border: 1px solid #b9d7ba; color: #1f5c23; }
+  .vd-guard small { display: block; font-weight: 400; font-size: 12px; margin-top: 3px; opacity: .85; letter-spacing: 0; }
   .vd-ev table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
   .vd-ev th, .vd-ev td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
   .vd-ev th:first-child, .vd-ev td:first-child { text-align: left; }
@@ -306,6 +317,8 @@
       <b id="vdTitle">加载中…</b>
       <span class="vd-time" id="vdTime"></span>
     </div>
+    <div class="vd-maturity" id="vdMaturity"></div>
+    <div class="vd-guard" id="vdGuard" style="display:none"></div>
     <ul class="vd-lines" id="vdLines"></ul>
     <div class="vd-actions">
       <button id="vdCopy" type="button">复制本期结论</button>
@@ -347,9 +360,9 @@
       <div class="s" id="kActualSub">收线后结算</div>
     </div>
     <div class="kpi">
-      <div class="k">统计组合 · 累计命中<i class="qq" data-tip="“统计组合”（ens）这条方法自己的<b>方向命中率</b>：它给过方向的时段里猜对的比例。低于 50% 就是不如抛硬币；样本 <30 时上下跳很正常。">?</i></div>
+      <div class="k">超额命中<i class="qq" data-tip="<b>超额命中率 = 最强方法的命中率 − 同期抛硬币基线的命中率</b>。行情一路涨的时候，瞎猜也有 60% 命中率，所以及格线不是 50% 而是同期瞎猜；这点数是正数才叫有本事。">?</i></div>
       <div class="v" id="kHit">—</div>
-      <div class="s" id="kHitSub">方向命中率（>50% 才算有本事）</div>
+      <div class="s" id="kHitSub">先看比同期瞎猜强多少</div>
     </div>
   </div>
 

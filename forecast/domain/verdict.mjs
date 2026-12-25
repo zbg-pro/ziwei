@@ -320,7 +320,8 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
     : [];
   evidence.edge = {
     coinRate: coinReady ? coinM.hitRate : null,
-    coinN: coinReady ? coinM.dirN : null,
+    coinN: coinReady ? coinM.dirN : (coinM ? coinM.dirN : 0),
+    coinNeed: MIN_DIR_N,          // 基线自己也要够样本，才配当分母
     basis: `同期抛硬币（coin 基线）在同一 ${w.windowDays} 天窗口里 ${coinReady ? `${coinM.hitRate}%（${coinM.dirN} 条）` : '样本不足，未算'}`,
     rows: edgeRows.slice(0, 12),
   };
@@ -336,19 +337,28 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
   const fastest = w.models.filter((m) => m.tier === 'core' && m.dirN > 0)
     .sort((a, b) => b.dirN - a.dirN)[0] || null;
   if (fastest) {
-    const perDay = fastest.spanDays > 0 ? fastest.dirN / fastest.spanDays : (horizon === '1h' ? 24 : 1);
+    const sched = horizon === '1h' ? 24 : 1;                                  // 调度节奏：每小时 / 每天 1 期
+    const speak = 1 - (fastest.abstainRate ?? 0) / 100;                        // 表态率：弃权的不产样本
+    const planPerDay = sched * speak;
+    const realPerDay = fastest.spanDays > 0 ? fastest.dirN / fastest.spanDays : planPerDay;
     const remainN = Math.max(0, nNeed - fastest.dirN);
     const m = evidence.maturity = {
       model: fastest.model, name: fastest.name,
       dirN: fastest.dirN, need: nNeed,
       spanDays: fastest.spanDays, spanNeed,
-      perDay: round(perDay, 1),
-      etaDays: remainN && perDay > 0 ? Math.ceil(remainN / perDay) : 0,
+      perDay: round(planPerDay, 1), realPerDay: round(realPerDay, 1),
+      etaDays: remainN ? Math.ceil(remainN / Math.max(0.1, planPerDay)) : 0,
+      etaDaysReal: remainN ? Math.ceil(remainN / Math.max(0.01, realPerDay)) : 0,
       nReady: fastest.dirN >= nNeed, spanReady: fastest.spanDays >= spanNeed,
     };
     m.ready = m.nReady && m.spanReady;
-    lines.push(`证据成熟度：攒得最快的 ${m.name} 已有 ${m.dirN}/${nNeed} 条可判样本、跨 ${m.spanDays}/${spanNeed} 天，按每天约 ${m.perDay} 条算`
-      + `${m.ready ? '，样本量与跨度都已够线。' : `，还差 ${remainN} 条 ≈ ${m.etaDays} 天。在这之前"谁更准"只能当趋势看，不能当结论用。`}`);
+    const lag = m.etaDaysReal > m.etaDays * 1.5;                               // 实际比计划慢太多，就照实说
+    lines.push(`证据成熟度：攒得最快的 ${m.name} 已有 ${m.dirN}/${nNeed} 条可判样本、跨 ${m.spanDays}/${spanNeed} 天。`
+      + (m.ready
+        ? '样本量与跨度都已够线。'
+        : `还差 ${remainN} 条：按${horizon === '1h' ? '每小时' : '每天'}都跑约 ${m.etaDays} 天`
+          + (lag ? `，按最近实际节奏（${m.realPerDay} 条/天，机器休眠或关机的时间不产样本）约 ${m.etaDaysReal} 天` : '')
+          + '。在这之前"谁更准"只能当趋势看，不能当结论用。'));
   }
 
   // 只从核心组里选最强：未晋级的术数仍单独成组，避免被同一时间盘重复投的票带偏；
@@ -401,15 +411,8 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
 
   // 不够 —— 明确"不出结论"，并写清缺什么
   lines.push(`**不下结论**：${lacks.join('；')}。`);
-  if (!nOk) {
-    const perDay = horizon === '1h' ? 24 : 1;
-    const rate = best.abstainRate === null ? 1 : 1 - best.abstainRate / 100;
-    const days = rate > 0 ? Math.ceil((nNeed - best.dirN) / (perDay * rate)) : null;
-    if (days) {
-      lines.push(`按它现在 ${best.abstainRate}% 的弃权率估算，约 ${days} 天（${horizon === '1h' ? '每小时' : '每天'} 1 期 × 表态率 ${round(rate * 100, 0)}%）能补到 ${nNeed} 条。`);
-      evidence.etaDays = days;
-    }
-  }
+  // 还差多少天统一由 ⑥c 的证据成熟度那条说，这里不再重复算一遍
+  if (!nOk && evidence.maturity) evidence.etaDays = evidence.maturity.etaDays;
   if (!spanOk) lines.push(`即便凑够条数，也要跨过 ${spanNeed} 天再判——同一波行情里的几百次不是彼此独立的证据。`);
 
   // ⑦ 交易机会：单独一句话，且只有达标才敢说"有"

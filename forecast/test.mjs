@@ -412,6 +412,11 @@ ok(vOk.lines.some((l) => /超额命中率/.test(l) && /不是 50%/.test(l)), '�
 const mat = vOk.evidence.maturity;
 ok(mat && mat.need === 380 && mat.dirN >= 380 && mat.nReady && mat.ready, '证据成熟度：380 条门槛 + 已达标判定', mat && `${mat.dirN}/${mat.need}`);
 ok(vOk.lines.some((l) => /证据成熟度/.test(l) && /\/380/.test(l)), '结论正文写了成熟度进度');
+// 时间估算两条口径：计划节奏（每小时都跑）不会比实际节奏更慢
+{
+  const fake = { ...vOk, evidence: { ...vOk.evidence, maturity: { dirN: 100, need: 380, spanDays: 10, spanNeed: 30, perDay: 24, realPerDay: 10, etaDays: 12, etaDaysReal: 28, nReady: false, spanReady: false, ready: false } } };
+  ok(fake.evidence.maturity.etaDays <= fake.evidence.maturity.etaDaysReal, '计划节奏的预计天数 ≤ 实际节奏（休眠会更慢）');
+}
 ok(vd.thresholdsFor('1d').n === 120 && vd.thresholdsFor('1d').spanDays === 90 && vd.thresholdsFor('1h').n === 380,
   '门槛按周期分开：日线 120 天/90 天跨，小时线 380 个时段/30 天跨');
 

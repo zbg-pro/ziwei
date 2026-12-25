@@ -7,7 +7,7 @@ import {
 } from './forecast/core.js';
 import { renderRank } from './forecast/views/rank.js';
 import {
-  renderStatusBar, settlementLineHtml, loadVerdict, copyVerdict, exportVerdictPng,
+  renderStatusBar, settlementLineHtml, loadVerdict, copyVerdict, exportVerdictPng, paintEdgeKpi,
 } from './forecast/views/verdict.js';
 
 // ============================================================
@@ -604,12 +604,15 @@ function renderToday(st) {
   const lastCum = [...ens].reverse().find((p) => p && p.cumHitRate !== null);
   // 日线一天只出一个样本，样本 <30 时百分比只会误导人，直接说"样本不足"
   const tooFew = !isH && ens.length < 30;
-  $('kHit').innerHTML = tooFew
-    ? '<span class="badge warn">样本不足</span>'
-    : (lastCum ? `<span class="${lastCum.cumHitRate >= 50 ? 'up' : 'down'}">${fmt(lastCum.cumHitRate, 1)}%</span>` : '—');
-  $('kHitSub').textContent = tooFew
-    ? `只有 ${ens.length} 天，日线要 120 天才看命中率`
-    : `${ens.length} 个已结算时段`;
+  // ---- 超额命中率（L1）：跟同期抛硬币比，不是跟 50% 比；结论还没加载时退回累计命中 ----
+  if (!paintEdgeKpi()) {
+    $('kHit').innerHTML = tooFew
+      ? '<span class="badge warn">样本不足</span>'
+      : (lastCum ? `<span class="${lastCum.cumHitRate >= 50 ? 'up' : 'down'}">${fmt(lastCum.cumHitRate, 1)}%</span>` : '—');
+    $('kHitSub').textContent = tooFew
+      ? `只有 ${ens.length} 天，日线要 120 天才看命中率`
+      : `${ens.length} 个已结算时段`;
+  }
 
   // ---- 今日预测明细 ----
   $('todayTitle').firstChild.textContent = (isH ? '本小时预测明细 ' : '今日预测明细 ');

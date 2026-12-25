@@ -228,11 +228,73 @@ function exportVerdictPng() {
   }, 'image/png');
 }
 
+// L1-a 证据成熟度：一条进度条说清"离能下结论还差多少"，不用翻证据区
+function renderMaturity(v) {
+  const host = $('vdMaturity');
+  if (!host) return;
+  const m = v && v.evidence && v.evidence.maturity;
+  if (!m) { host.innerHTML = ''; return; }
+  const pctN = Math.min(100, Math.round((m.dirN / m.need) * 100));
+  const done = m.ready;
+  host.innerHTML = `<div>证据成熟度：<b>${m.dirN}/${m.need}</b> 条可判样本 · 跨 <b>${m.spanDays}/${m.spanNeed}</b> 天`
+    + `　标尺：攒得最快的 ${esc(m.name)}</div>`
+    + `<div class="barwrap${done ? ' done' : ''}"><i style="width:${Math.max(2, pctN)}%"></i></div>`
+    + `<div class="mutedsm">${pctN}%　${
+      done ? '样本量与跨度都已够判定线。'
+        : `还差 ${Math.max(0, m.need - m.dirN)} 条：按调度节奏约 ${m.etaDays} 天`
+          + (m.etaDaysReal && m.etaDaysReal > m.etaDays * 1.5 ? `；按最近实际节奏（${m.realPerDay} 条/天，休眠/关机不产样本）约 ${m.etaDaysReal} 天` : '')
+    }</div>`;
+}
+
+// L1-b 大字免责：state 不是 ok 就把"不建议据此下注"摆在正文上方，别让人只记住 58%
+function renderGuard(v) {
+  const host = $('vdGuard');
+  if (!host) return;
+  if (!v) { host.style.display = 'none'; return; }
+  const tone = v.state === 'ok' ? 'ok' : 'warn';
+  const main = v.state === 'ok'
+    ? '统计上已站住：仍不构成收益承诺'
+    : '当前样本不足，不建议作为交易依据';
+  const sub = v.state === 'ok'
+    ? '区间下界高于同期瞎猜基线且扣成本为正；只用小仓位验证，别当保本收益。'
+    : v.state === 'pending' ? '这一期还没收盘，等收线后再看结论。'
+      : '页面上的命中率要跟同期"抛硬币基线"比，不是跟 50% 比；样本没到判定线前，只能当趋势看。';
+  host.className = `vd-guard ${tone}`;
+  host.style.display = '';
+  host.innerHTML = `${esc(main)}<small>${esc(sub)}</small>`;
+}
+
+// L1-c 首屏第 4 格 KPI：把"比瞎猜强多少"顶上来（命中率自己会骗人，超额不会）
+function paintEdgeKpi() {
+  const box = $('kHit');
+  const sub = $('kHitSub');
+  if (!box || !sub) return false;
+  const e = state.verdict && state.verdict.evidence && state.verdict.evidence.edge;
+  if (!e || e.coinRate === null || e.coinRate === undefined) {
+    const got = (e && e.coinN) || 0;
+    const need = (e && e.coinNeed) || 30;
+    box.innerHTML = '<span class="badge warn">样本不足</span>';
+    sub.textContent = `同期抛硬币基线只有 ${got}/${need} 条，命中率暂不可比`;
+    return true;
+  }
+  const top = (e.rows || [])[0];
+  if (!top) { box.textContent = '—'; sub.textContent = `抛硬币基线 ${e.coinRate}%`; return true; }
+  if (top.model === 'coin') {
+    box.innerHTML = '<span class="down">0</span><span class="mutedsm"> 点</span>';
+    sub.textContent = `最强的一条就是抛硬币本身（${e.coinRate}%）：目前没有方法跑赢瞎猜`;
+    return true;
+  }
+  box.innerHTML = `<span class="${top.edge > 0 ? 'up' : 'down'}">${top.edge > 0 ? '+' : ''}${top.edge}</span><span class="mutedsm"> 点</span>`;
+  sub.textContent = `${top.name} ${top.hitRate}% vs 抛硬币 ${e.coinRate}%（${top.dirN}/${e.coinN} 条）`;
+  return true;
+}
+
 function renderVerdict(v, hint) {
   const badge = $('vdState');
   if (!v) {
     state.verdict = null;
     renderStatusBar();
+    renderMaturity(null); renderGuard(null); paintEdgeKpi();
     $('vdTitle').textContent = '取不到结论';
     $('vdLines').innerHTML = '<li class="muted">接口没有返回内容，稍后再试。</li>';
     badge.textContent = '—'; badge.className = 'vd-badge';
@@ -240,6 +302,9 @@ function renderVerdict(v, hint) {
   }
   state.verdict = v;
   renderStatusBar();
+  renderMaturity(v);
+  renderGuard(v);
+  paintEdgeKpi();
   vdSlot = v.targetTs || null;
   badge.textContent = VD_LABEL[v.state] || v.state;
   badge.className = `vd-badge ${VD_CLASS[v.state] || ''}`;
@@ -250,7 +315,8 @@ function renderVerdict(v, hint) {
     ? `该小时 ${when.slice(11, 16)}–${String((Number(when.slice(11, 13)) + 1) % 24).padStart(2, '0')}:00 UTC`
     : `该日 ${when.slice(0, 10)}（UTC）`;
   $('vdTime').textContent = span;
-  $('vdLines').innerHTML = (v.lines || []).map((l) => {
+  // 成熟度已经在上面用进度条说过了，正文里不重复（复制/导出的纯文本仍保留这句）
+  $('vdLines').innerHTML = (v.lines || []).filter((l) => !/^证据成熟度：/.test(l)).map((l) => {
     // **不下结论** 这类加粗标记直接转成 <b>，其余转义
     const html = esc(l).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
     return `<li>${html}</li>`;
@@ -295,4 +361,5 @@ export {
   renderStatusBar, fmtUtcTs, settlementLineHtml, stampFull,
   VD_LABEL, VD_CLASS, fillHourSelect, vdEvidenceHtml,
   verdictPlainText, copyVerdict, exportVerdictPng, renderVerdict, loadVerdict,
+  renderMaturity, renderGuard, paintEdgeKpi,
 };
