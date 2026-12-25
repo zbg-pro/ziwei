@@ -1,0 +1,321 @@
+{
+  "generatedAt": "2026-12-25T06:49:46.203Z",
+  "costPct": 0.15,
+  "1h": {
+    "n": 8780,
+    "upShare": 49.5,
+    "alwaysUp": {
+      "name": "alwaysUp",
+      "n": 8780,
+      "usedPct": 100,
+      "hitRate": 49.5,
+      "ci": [
+        48.5,
+        50.6
+      ],
+      "upShareSample": 49.5,
+      "grossPct": -0.005,
+      "netPct": -0.155,
+      "absMeanPct": 0.317,
+      "netT": -28.81
+    },
+    "alwaysDown": {
+      "name": "alwaysDown",
+      "n": 8780,
+      "usedPct": 100,
+      "hitRate": 50.5,
+      "ci": [
+        49.4,
+        51.5
+      ],
+      "upShareSample": 49.5,
+      "grossPct": 0.005,
+      "netPct": -0.145,
+      "absMeanPct": 0.317,
+      "netT": -26.92
+    },
+    "simple": [
+      {
+        "name": "S1 连2同向反转",
+        "n": 4237,
+        "usedPct": 48.3,
+        "hitRate": 54.2,
+        "ci": [
+          52.7,
+          55.7
+        ],
+        "upShareSample": 50.1,
+        "grossPct": 0.002,
+        "netPct": -0.148,
+        "absMeanPct": 0.334,
+        "netT": -17.8
+      },
+      {
+        "name": "S2 反转+大波动",
+        "n": 2125,
+        "usedPct": 24.2,
+        "hitRate": 55.1,
+        "ci": [
+          52.9,
+          57.2
+        ],
+        "upShareSample": 50.3,
+        "grossPct": 0.002,
+        "netPct": -0.148,
+        "absMeanPct": 0.42,
+        "netT": -10.47
+      },
+      {
+        "name": "S3 前一根跟随",
+        "n": 8778,
+        "usedPct": 100,
+        "hitRate": 48.3,
+        "ci": [
+          47.2,
+          49.3
+        ],
+        "upShareSample": 49.5,
+        "grossPct": 0.007,
+        "netPct": -0.143,
+        "absMeanPct": 0.317,
+        "netT": -26.61
+      },
+      {
+        "name": "S4 高波动押涨",
+        "n": 2194,
+        "usedPct": 25,
+        "hitRate": 49.8,
+        "ci": [
+          47.7,
+          51.9
+        ],
+        "upShareSample": 49.8,
+        "grossPct": -0.004,
+        "netPct": -0.154,
+        "absMeanPct": 0.467,
+        "netT": -10.16
+      },
+      {
+        "name": "S5 连3同向反转",
+        "n": 1940,
+        "usedPct": 22.1,
+        "hitRate": 55.8,
+        "ci": [
+          53.6,
+          58
+        ],
+        "upShareSample": 49.1,
+        "grossPct": 0.015,
+        "netPct": -0.135,
+        "absMeanPct": 0.355,
+        "netT": -10.38
+      }
+    ],
+    "logit": {
+      "name": "L 多特征logit(样本外)",
+      "n": 2310,
+      "usedPct": 87.9,
+      "hitRate": 50.3,
+      "ci": [
+        48.2,
+        52.3
+      ],
+      "upShareSample": 48.5,
+      "grossPct": -0.004,
+      "netPct": -0.154,
+      "absMeanPct": 0.357,
+      "netT": -12.35,
+      "auc": 0.5008,
+      "weights": [
+        -0.034,
+        -0.128,
+        -0.036,
+        -0.063,
+        -0.022,
+        -0.041,
+        -0.01,
+        0.033
+      ]
+    },
+    "volSpread": [
+      {
+        "n": 534,
+        "absMean": 0.195,
+        "absQ90": 0.446
+      },
+      {
+        "n": 688,
+        "absMean": 0.256,
+        "absQ90": 0.574
+      },
+      {
+        "n": 446,
+        "absMean": 0.359,
+        "absQ90": 0.796
+      },
+      {
+        "n": 960,
+        "absMean": 0.509,
+        "absQ90": 1.14
+      }
+    ],
+    "volRatio": 2.62
+  },
+  "1d": {
+    "n": 730,
+    "upShare": 49,
+    "alwaysUp": {
+      "name": "alwaysUp",
+      "n": 730,
+      "usedPct": 100,
+      "hitRate": 49,
+      "ci": [
+        45.4,
+        52.7
+      ],
+      "upShareSample": 49,
+      "grossPct": -0.066,
+      "netPct": -0.216,
+      "absMeanPct": 1.649,
+      "netT": -2.44
+    },
+    "alwaysDown": {
+      "name": "alwaysDown",
+      "n": 730,
+      "usedPct": 100,
+      "hitRate": 51,
+      "ci": [
+        47.3,
+        54.6
+      ],
+      "upShareSample": 49,
+      "grossPct": 0.066,
+      "netPct": -0.084,
+      "absMeanPct": 1.649,
+      "netT": -0.94
+    },
+    "simple": [
+      {
+        "name": "D1 连1同向反转",
+        "n": 729,
+        "usedPct": 99.9,
+        "hitRate": 50.8,
+        "ci": [
+          47.1,
+          54.4
+        ],
+        "upShareSample": 49,
+        "grossPct": -0.016,
+        "netPct": -0.166,
+        "absMeanPct": 1.65,
+        "netT": -1.87
+      },
+      {
+        "name": "D2 连2同向反转",
+        "n": 359,
+        "usedPct": 49.2,
+        "hitRate": 54,
+        "ci": [
+          48.9,
+          59.1
+        ],
+        "upShareSample": 45.1,
+        "grossPct": 0.051,
+        "netPct": -0.099,
+        "absMeanPct": 1.766,
+        "netT": -0.72
+      },
+      {
+        "name": "D3 连3同向反转",
+        "n": 165,
+        "usedPct": 22.6,
+        "hitRate": 56.4,
+        "ci": [
+          48.7,
+          63.7
+        ],
+        "upShareSample": 51.5,
+        "grossPct": 0.253,
+        "netPct": 0.103,
+        "absMeanPct": 1.833,
+        "netT": 0.5
+      },
+      {
+        "name": "D1T 连1同向跟随",
+        "n": 729,
+        "usedPct": 99.9,
+        "hitRate": 49.2,
+        "ci": [
+          45.6,
+          52.9
+        ],
+        "upShareSample": 49,
+        "grossPct": 0.016,
+        "netPct": -0.134,
+        "absMeanPct": 1.65,
+        "netT": -1.51
+      },
+      {
+        "name": "D2T 连2同向跟随",
+        "n": 359,
+        "usedPct": 49.2,
+        "hitRate": 46,
+        "ci": [
+          40.9,
+          51.1
+        ],
+        "upShareSample": 45.1,
+        "grossPct": -0.051,
+        "netPct": -0.201,
+        "absMeanPct": 1.766,
+        "netT": -1.44
+      },
+      {
+        "name": "D3T 连3同向跟随",
+        "n": 165,
+        "usedPct": 22.6,
+        "hitRate": 43.6,
+        "ci": [
+          36.3,
+          51.3
+        ],
+        "upShareSample": 51.5,
+        "grossPct": -0.253,
+        "netPct": -0.403,
+        "absMeanPct": 1.833,
+        "netT": -1.96
+      }
+    ],
+    "logit": {
+      "name": "D-logit(扩窗滚动样本外)",
+      "n": 559,
+      "usedPct": 94.9,
+      "hitRate": 49.7,
+      "ci": [
+        45.6,
+        53.9
+      ],
+      "upShareSample": 49.4,
+      "grossPct": 0,
+      "netPct": -0.15,
+      "absMeanPct": 1.613,
+      "netT": -1.49,
+      "aucDiscrete": 0.487
+    },
+    "d3Big": {
+      "name": "D3(仅|r|≥0.1%)",
+      "n": 152,
+      "usedPct": 22.5,
+      "hitRate": 55.9,
+      "ci": [
+        48,
+        63.6
+      ],
+      "upShareSample": 52.6,
+      "grossPct": 0.273,
+      "netPct": 0.123,
+      "absMeanPct": 1.985,
+      "netT": 0.55
+    }
+  }
+}

@@ -1,0 +1,1267 @@
+{
+  "generatedAt": "2026-12-25T06:48:50.356Z",
+  "1h": {
+    "slots": 88,
+    "rows": 1007,
+    "spanDays": 18.8,
+    "flatSlotPct": 14.8,
+    "bestSingle": 64,
+    "upSlot": 48,
+    "downSlot": 27,
+    "perModel": [
+      {
+        "model": "naive0",
+        "n": 88,
+        "saidN": 0,
+        "abstainPct": 100,
+        "upSharePct": 0,
+        "hit": 0,
+        "hitRate": null,
+        "ci": null,
+        "pVsCoin": null,
+        "pVsHalf": null,
+        "bias": null,
+        "mae": null,
+        "slope": null,
+        "corr": null,
+        "brier": 0.25,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 75,
+            "meanP": 0.5,
+            "obsUp": 64
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.6-1",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          }
+        ]
+      },
+      {
+        "model": "coin",
+        "n": 88,
+        "saidN": 75,
+        "abstainPct": 0,
+        "upSharePct": 42,
+        "hit": 46,
+        "hitRate": 61.3,
+        "ci": [
+          50,
+          71.5
+        ],
+        "pVsCoin": 0.6304,
+        "pVsHalf": 0.0496,
+        "bias": null,
+        "mae": null,
+        "slope": null,
+        "corr": null,
+        "brier": 0.25,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 75,
+            "meanP": 0.5,
+            "obsUp": 64
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.6-1",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          }
+        ]
+      },
+      {
+        "model": "mom",
+        "n": 88,
+        "saidN": 56,
+        "abstainPct": 26.1,
+        "upSharePct": 36.4,
+        "hit": 25,
+        "hitRate": 44.6,
+        "ci": [
+          32.4,
+          57.6
+        ],
+        "pVsCoin": 0.0025,
+        "pVsHalf": 0.4227,
+        "bias": -0.167,
+        "mae": 0.811,
+        "slope": -0.079,
+        "corr": -0.034,
+        "brier": 0.2685,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 11,
+            "meanP": 0.364,
+            "obsUp": 72.7
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 12,
+            "meanP": 0.426,
+            "obsUp": 75
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 8,
+            "meanP": 0.473,
+            "obsUp": 87.5
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 11,
+            "meanP": 0.517,
+            "obsUp": 36.4
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 15,
+            "meanP": 0.577,
+            "obsUp": 66.7
+          },
+          {
+            "bin": "0.6-1",
+            "n": 18,
+            "meanP": 0.64,
+            "obsUp": 55.6
+          }
+        ]
+      },
+      {
+        "model": "mom5",
+        "n": 88,
+        "saidN": 56,
+        "abstainPct": 29.5,
+        "upSharePct": 36.4,
+        "hit": 23,
+        "hitRate": 41.1,
+        "ci": [
+          29.2,
+          54.1
+        ],
+        "pVsCoin": 0.0004,
+        "pVsHalf": 0.1815,
+        "bias": 0.01,
+        "mae": 0.651,
+        "slope": -0.064,
+        "corr": -0.028,
+        "brier": 0.2749,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 13,
+            "meanP": 0.352,
+            "obsUp": 76.9
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 12,
+            "meanP": 0.423,
+            "obsUp": 75
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 5,
+            "meanP": 0.485,
+            "obsUp": 60
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 9,
+            "meanP": 0.531,
+            "obsUp": 66.7
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 5,
+            "meanP": 0.571,
+            "obsUp": 60
+          },
+          {
+            "bin": "0.6-1",
+            "n": 31,
+            "meanP": 0.646,
+            "obsUp": 54.8
+          }
+        ]
+      },
+      {
+        "model": "meanrev",
+        "n": 88,
+        "saidN": 69,
+        "abstainPct": 9.1,
+        "upSharePct": 8,
+        "hit": 31,
+        "hitRate": 44.9,
+        "ci": [
+          33.8,
+          56.6
+        ],
+        "pVsCoin": 0.001,
+        "pVsHalf": 0.3994,
+        "bias": -0.919,
+        "mae": 1.09,
+        "slope": 0.037,
+        "corr": 0.033,
+        "brier": 0.2655,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 19,
+            "meanP": 0.368,
+            "obsUp": 52.6
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 18,
+            "meanP": 0.432,
+            "obsUp": 72.2
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 27,
+            "meanP": 0.474,
+            "obsUp": 59.3
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 9,
+            "meanP": 0.516,
+            "obsUp": 77.8
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 2,
+            "meanP": 0.552,
+            "obsUp": 100
+          },
+          {
+            "bin": "0.6-1",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          }
+        ]
+      },
+      {
+        "model": "logit",
+        "n": 88,
+        "saidN": 28,
+        "abstainPct": 64.8,
+        "upSharePct": 17,
+        "hit": 17,
+        "hitRate": 60.7,
+        "ci": [
+          42.4,
+          76.4
+        ],
+        "pVsCoin": 0.7172,
+        "pVsHalf": 0.2568,
+        "bias": -0.309,
+        "mae": 0.629,
+        "slope": -0.381,
+        "corr": -0.143,
+        "brier": 0.249,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 7,
+            "meanP": 0.365,
+            "obsUp": 57.1
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 8,
+            "meanP": 0.436,
+            "obsUp": 50
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 17,
+            "meanP": 0.478,
+            "obsUp": 58.8
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 26,
+            "meanP": 0.518,
+            "obsUp": 73.1
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 9,
+            "meanP": 0.564,
+            "obsUp": 77.8
+          },
+          {
+            "bin": "0.6-1",
+            "n": 8,
+            "meanP": 0.625,
+            "obsUp": 50
+          }
+        ]
+      },
+      {
+        "model": "ens",
+        "n": 88,
+        "saidN": 52,
+        "abstainPct": 30.7,
+        "upSharePct": 3.4,
+        "hit": 21,
+        "hitRate": 40.4,
+        "ci": [
+          28.2,
+          53.9
+        ],
+        "pVsCoin": 0.0004,
+        "pVsHalf": 0.1655,
+        "bias": -0.452,
+        "mae": 0.761,
+        "slope": -0.256,
+        "corr": -0.066,
+        "brier": 0.2578,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 4,
+            "meanP": 0.435,
+            "obsUp": 75
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 37,
+            "meanP": 0.474,
+            "obsUp": 70.3
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 32,
+            "meanP": 0.52,
+            "obsUp": 59.4
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 2,
+            "meanP": 0.554,
+            "obsUp": 0
+          },
+          {
+            "bin": "0.6-1",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          }
+        ]
+      },
+      {
+        "model": "baseZhi",
+        "n": 46,
+        "saidN": 9,
+        "abstainPct": 76.1,
+        "upSharePct": 15.2,
+        "hit": 3,
+        "hitRate": 33.3,
+        "ci": [
+          12.1,
+          64.6
+        ],
+        "pVsCoin": 0.0553,
+        "pVsHalf": 0.3173,
+        "bias": 0.093,
+        "mae": 0.485,
+        "slope": -0.925,
+        "corr": -0.294,
+        "brier": 0.2751,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 2,
+            "meanP": 0.352,
+            "obsUp": 100
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 11,
+            "meanP": 0.43,
+            "obsUp": 81.8
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 3,
+            "meanP": 0.477,
+            "obsUp": 33.3
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 4,
+            "meanP": 0.517,
+            "obsUp": 100
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 8,
+            "meanP": 0.575,
+            "obsUp": 62.5
+          },
+          {
+            "bin": "0.6-1",
+            "n": 6,
+            "meanP": 0.637,
+            "obsUp": 50
+          }
+        ]
+      },
+      {
+        "model": "mkt",
+        "n": 10,
+        "saidN": 3,
+        "abstainPct": 50,
+        "upSharePct": 30,
+        "hit": 3,
+        "hitRate": 100,
+        "ci": [
+          43.9,
+          100
+        ],
+        "pVsCoin": 0.1939,
+        "pVsHalf": 0.0833,
+        "bias": null,
+        "mae": null,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "liuyao",
+        "n": 84,
+        "saidN": 16,
+        "abstainPct": 72.6,
+        "upSharePct": 17.9,
+        "hit": 11,
+        "hitRate": 68.8,
+        "ci": [
+          44.4,
+          85.8
+        ],
+        "pVsCoin": 0.6922,
+        "pVsHalf": 0.1336,
+        "bias": -0.197,
+        "mae": 0.626,
+        "slope": null,
+        "corr": null,
+        "brier": 0.2472,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 9,
+            "meanP": 0.475,
+            "obsUp": 88.9
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 50,
+            "meanP": 0.515,
+            "obsUp": 58
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 6,
+            "meanP": 0.571,
+            "obsUp": 83.3
+          },
+          {
+            "bin": "0.6-1",
+            "n": 7,
+            "meanP": 0.608,
+            "obsUp": 57.1
+          }
+        ]
+      },
+      {
+        "model": "bazi",
+        "n": 84,
+        "saidN": 20,
+        "abstainPct": 65.5,
+        "upSharePct": 3.6,
+        "hit": 3,
+        "hitRate": 15,
+        "ci": [
+          5.2,
+          36
+        ],
+        "pVsCoin": 0,
+        "pVsHalf": 0.0017,
+        "bias": -0.253,
+        "mae": 0.253,
+        "slope": null,
+        "corr": null,
+        "brier": 0.2795,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 13,
+            "meanP": 0.354,
+            "obsUp": 84.6
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 4,
+            "meanP": 0.424,
+            "obsUp": 100
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 17,
+            "meanP": 0.476,
+            "obsUp": 58.8
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 36,
+            "meanP": 0.521,
+            "obsUp": 58.3
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 2,
+            "meanP": 0.574,
+            "obsUp": 0
+          },
+          {
+            "bin": "0.6-1",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          }
+        ]
+      },
+      {
+        "model": "ziwei",
+        "n": 84,
+        "saidN": 17,
+        "abstainPct": 72.6,
+        "upSharePct": 17.9,
+        "hit": 9,
+        "hitRate": 52.9,
+        "ci": [
+          31,
+          73.8
+        ],
+        "pVsCoin": 0.3422,
+        "pVsHalf": 0.8084,
+        "bias": -0.015,
+        "mae": 0.67,
+        "slope": null,
+        "corr": null,
+        "brier": 0.249,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 3,
+            "meanP": 0.445,
+            "obsUp": 100
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 15,
+            "meanP": 0.486,
+            "obsUp": 73.3
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 41,
+            "meanP": 0.515,
+            "obsUp": 58.5
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 13,
+            "meanP": 0.565,
+            "obsUp": 61.5
+          },
+          {
+            "bin": "0.6-1",
+            "n": 0,
+            "meanP": null,
+            "obsUp": null
+          }
+        ]
+      },
+      {
+        "model": "cezi",
+        "n": 83,
+        "saidN": 43,
+        "abstainPct": 33.7,
+        "upSharePct": 28.9,
+        "hit": 25,
+        "hitRate": 58.1,
+        "ci": [
+          43.3,
+          71.6
+        ],
+        "pVsCoin": 0.4234,
+        "pVsHalf": 0.2858,
+        "bias": -0.179,
+        "mae": 0.661,
+        "slope": 1.478,
+        "corr": 0.264,
+        "brier": 0.2514,
+        "calib": [
+          {
+            "bin": "0-0.4",
+            "n": 4,
+            "meanP": 0.35,
+            "obsUp": 75
+          },
+          {
+            "bin": "0.4-0.45",
+            "n": 7,
+            "meanP": 0.411,
+            "obsUp": 71.4
+          },
+          {
+            "bin": "0.45-0.5",
+            "n": 23,
+            "meanP": 0.466,
+            "obsUp": 56.5
+          },
+          {
+            "bin": "0.5-0.55",
+            "n": 14,
+            "meanP": 0.519,
+            "obsUp": 64.3
+          },
+          {
+            "bin": "0.55-0.6",
+            "n": 19,
+            "meanP": 0.563,
+            "obsUp": 68.4
+          },
+          {
+            "bin": "0.6-1",
+            "n": 4,
+            "meanP": 0.65,
+            "obsUp": 75
+          }
+        ]
+      }
+    ],
+    "recalc": [
+      {
+        "model": "coin",
+        "strictN": 75,
+        "strictRate": 61.3,
+        "signN": 87,
+        "signRate": 62.1,
+        "deltaPt": 0.8
+      },
+      {
+        "model": "mom",
+        "strictN": 56,
+        "strictRate": 44.6,
+        "signN": 64,
+        "signRate": 43.8,
+        "deltaPt": -0.9
+      },
+      {
+        "model": "mom5",
+        "strictN": 56,
+        "strictRate": 41.1,
+        "signN": 62,
+        "signRate": 41.9,
+        "deltaPt": 0.8
+      },
+      {
+        "model": "meanrev",
+        "strictN": 69,
+        "strictRate": 44.9,
+        "signN": 79,
+        "signRate": 41.8,
+        "deltaPt": -3.1
+      },
+      {
+        "model": "logit",
+        "strictN": 28,
+        "strictRate": 60.7,
+        "signN": 31,
+        "signRate": 58.1,
+        "deltaPt": -2.6
+      },
+      {
+        "model": "ens",
+        "strictN": 52,
+        "strictRate": 40.4,
+        "signN": 61,
+        "signRate": 37.7,
+        "deltaPt": -2.7
+      },
+      {
+        "model": "baseZhi",
+        "strictN": 9,
+        "strictRate": 33.3,
+        "signN": 11,
+        "signRate": 36.4,
+        "deltaPt": 3.1
+      },
+      {
+        "model": "mkt",
+        "strictN": 3,
+        "strictRate": 100,
+        "signN": 5,
+        "signRate": 80,
+        "deltaPt": -20
+      },
+      {
+        "model": "liuyao",
+        "strictN": 16,
+        "strictRate": 68.8,
+        "signN": 22,
+        "signRate": 63.6,
+        "deltaPt": -5.2
+      },
+      {
+        "model": "bazi",
+        "strictN": 20,
+        "strictRate": 15,
+        "signN": 28,
+        "signRate": 32.1,
+        "deltaPt": 17.1
+      },
+      {
+        "model": "ziwei",
+        "strictN": 17,
+        "strictRate": 52.9,
+        "signN": 23,
+        "signRate": 52.2,
+        "deltaPt": -0.7
+      },
+      {
+        "model": "cezi",
+        "strictN": 43,
+        "strictRate": 58.1,
+        "signN": 54,
+        "signRate": 53.7,
+        "deltaPt": -4.4
+      }
+    ],
+    "abstQuality": [
+      {
+        "model": "logit",
+        "abstN": 57,
+        "abstAbsMean": 0.571,
+        "actN": 31,
+        "actAbsMean": 0.549
+      },
+      {
+        "model": "ens",
+        "abstN": 27,
+        "abstAbsMean": 0.533,
+        "actN": 61,
+        "actAbsMean": 0.576
+      },
+      {
+        "model": "baseZhi",
+        "abstN": 35,
+        "abstAbsMean": 0.38,
+        "actN": 11,
+        "actAbsMean": 0.349
+      }
+    ],
+    "cov": [
+      {
+        "model": "ens",
+        "n": 88,
+        "cover": 80.7,
+        "widthMean": 1.976
+      },
+      {
+        "model": "logit",
+        "n": 88,
+        "cover": 85.2,
+        "widthMean": 1.889
+      }
+    ],
+    "ensRuns": {
+      "n": 52,
+      "runs": 21,
+      "expRuns": 26,
+      "z": -1.47
+    },
+    "power": [
+      {
+        "trueRate": 0.53,
+        "n380": 0.21,
+        "n800": 0.4,
+        "n2000": 0.77
+      },
+      {
+        "trueRate": 0.55,
+        "n380": 0.5,
+        "n800": 0.81,
+        "n2000": 0.99
+      },
+      {
+        "trueRate": 0.58,
+        "n380": 0.88,
+        "n800": 1,
+        "n2000": 1
+      }
+    ]
+  },
+  "1d": {
+    "slots": 4,
+    "rows": 42,
+    "spanDays": 18,
+    "flatSlotPct": 0,
+    "bestSingle": 75,
+    "upSlot": 3,
+    "downSlot": 1,
+    "perModel": [
+      {
+        "model": "naive0",
+        "n": 4,
+        "saidN": 0,
+        "abstainPct": 100,
+        "upSharePct": 0,
+        "hit": 0,
+        "hitRate": null,
+        "ci": null,
+        "pVsCoin": null,
+        "pVsHalf": null,
+        "bias": null,
+        "mae": null,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "coin",
+        "n": 4,
+        "saidN": 4,
+        "abstainPct": 0,
+        "upSharePct": 50,
+        "hit": 1,
+        "hitRate": 25,
+        "ci": [
+          4.6,
+          69.9
+        ],
+        "pVsCoin": 0.0209,
+        "pVsHalf": 0.3173,
+        "bias": null,
+        "mae": null,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "mom",
+        "n": 4,
+        "saidN": 4,
+        "abstainPct": 0,
+        "upSharePct": 0,
+        "hit": 1,
+        "hitRate": 25,
+        "ci": [
+          4.6,
+          69.9
+        ],
+        "pVsCoin": 0.0209,
+        "pVsHalf": 0.3173,
+        "bias": -5.906,
+        "mae": 6.161,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "mom5",
+        "n": 4,
+        "saidN": 4,
+        "abstainPct": 0,
+        "upSharePct": 25,
+        "hit": 2,
+        "hitRate": 50,
+        "ci": [
+          15,
+          85
+        ],
+        "pVsCoin": 0.2482,
+        "pVsHalf": 1,
+        "bias": -5.915,
+        "mae": 6.738,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "meanrev",
+        "n": 4,
+        "saidN": 4,
+        "abstainPct": 0,
+        "upSharePct": 75,
+        "hit": 2,
+        "hitRate": 50,
+        "ci": [
+          15,
+          85
+        ],
+        "pVsCoin": 0.2482,
+        "pVsHalf": 1,
+        "bias": -1.274,
+        "mae": 3.54,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "logit",
+        "n": 4,
+        "saidN": 3,
+        "abstainPct": 25,
+        "upSharePct": 25,
+        "hit": 2,
+        "hitRate": 66.7,
+        "ci": [
+          20.8,
+          93.9
+        ],
+        "pVsCoin": 0.7389,
+        "pVsHalf": 0.5637,
+        "bias": -4.46,
+        "mae": 5.377,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "ens",
+        "n": 4,
+        "saidN": 4,
+        "abstainPct": 0,
+        "upSharePct": 75,
+        "hit": 2,
+        "hitRate": 50,
+        "ci": [
+          15,
+          85
+        ],
+        "pVsCoin": 0.2482,
+        "pVsHalf": 1,
+        "bias": -3.745,
+        "mae": 5.048,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "baseZhi",
+        "n": 2,
+        "saidN": 1,
+        "abstainPct": 50,
+        "upSharePct": 0,
+        "hit": 1,
+        "hitRate": 100,
+        "ci": [
+          20.7,
+          100
+        ],
+        "pVsCoin": 0.5637,
+        "pVsHalf": 0.3173,
+        "bias": 1.395,
+        "mae": 1.395,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "liuyao",
+        "n": 3,
+        "saidN": 3,
+        "abstainPct": 0,
+        "upSharePct": 100,
+        "hit": 2,
+        "hitRate": 66.7,
+        "ci": [
+          20.8,
+          93.9
+        ],
+        "pVsCoin": 0.7389,
+        "pVsHalf": 0.5637,
+        "bias": -2.051,
+        "mae": 4.371,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "bazi",
+        "n": 3,
+        "saidN": 3,
+        "abstainPct": 0,
+        "upSharePct": 66.7,
+        "hit": 1,
+        "hitRate": 33.3,
+        "ci": [
+          6.1,
+          79.2
+        ],
+        "pVsCoin": 0.0956,
+        "pVsHalf": 0.5637,
+        "bias": -2.057,
+        "mae": 4.421,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "ziwei",
+        "n": 3,
+        "saidN": 2,
+        "abstainPct": 33.3,
+        "upSharePct": 33.3,
+        "hit": 2,
+        "hitRate": 100,
+        "ci": [
+          34.2,
+          100
+        ],
+        "pVsCoin": 0.4142,
+        "pVsHalf": 0.1573,
+        "bias": -2.453,
+        "mae": 4.05,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      },
+      {
+        "model": "cezi",
+        "n": 3,
+        "saidN": 3,
+        "abstainPct": 0,
+        "upSharePct": 100,
+        "hit": 2,
+        "hitRate": 66.7,
+        "ci": [
+          20.8,
+          93.9
+        ],
+        "pVsCoin": 0.7389,
+        "pVsHalf": 0.5637,
+        "bias": -1.876,
+        "mae": 4.32,
+        "slope": null,
+        "corr": null,
+        "brier": null,
+        "calib": []
+      }
+    ],
+    "recalc": [
+      {
+        "model": "coin",
+        "strictN": 4,
+        "strictRate": 25,
+        "signN": 4,
+        "signRate": 25,
+        "deltaPt": 0
+      },
+      {
+        "model": "mom",
+        "strictN": 4,
+        "strictRate": 25,
+        "signN": 4,
+        "signRate": 25,
+        "deltaPt": 0
+      },
+      {
+        "model": "mom5",
+        "strictN": 4,
+        "strictRate": 50,
+        "signN": 4,
+        "signRate": 50,
+        "deltaPt": 0
+      },
+      {
+        "model": "meanrev",
+        "strictN": 4,
+        "strictRate": 50,
+        "signN": 4,
+        "signRate": 50,
+        "deltaPt": 0
+      },
+      {
+        "model": "logit",
+        "strictN": 3,
+        "strictRate": 66.7,
+        "signN": 3,
+        "signRate": 66.7,
+        "deltaPt": 0
+      },
+      {
+        "model": "ens",
+        "strictN": 4,
+        "strictRate": 50,
+        "signN": 4,
+        "signRate": 50,
+        "deltaPt": 0
+      },
+      {
+        "model": "baseZhi",
+        "strictN": 1,
+        "strictRate": 100,
+        "signN": 1,
+        "signRate": 100,
+        "deltaPt": 0
+      },
+      {
+        "model": "liuyao",
+        "strictN": 3,
+        "strictRate": 66.7,
+        "signN": 3,
+        "signRate": 66.7,
+        "deltaPt": 0
+      },
+      {
+        "model": "bazi",
+        "strictN": 3,
+        "strictRate": 33.3,
+        "signN": 3,
+        "signRate": 33.3,
+        "deltaPt": 0
+      },
+      {
+        "model": "ziwei",
+        "strictN": 2,
+        "strictRate": 100,
+        "signN": 2,
+        "signRate": 100,
+        "deltaPt": 0
+      },
+      {
+        "model": "cezi",
+        "strictN": 3,
+        "strictRate": 66.7,
+        "signN": 3,
+        "signRate": 66.7,
+        "deltaPt": 0
+      }
+    ],
+    "abstQuality": [],
+    "cov": [],
+    "ensRuns": {
+      "n": 4,
+      "runs": 2,
+      "expRuns": 3,
+      "z": -1.22
+    },
+    "power": [
+      {
+        "trueRate": 0.53,
+        "n380": 0.21,
+        "n800": 0.4,
+        "n2000": 0.77
+      },
+      {
+        "trueRate": 0.55,
+        "n380": 0.5,
+        "n800": 0.81,
+        "n2000": 0.99
+      },
+      {
+        "trueRate": 0.58,
+        "n380": 0.88,
+        "n800": 1,
+        "n2000": 1
+      }
+    ]
+  }
+}
