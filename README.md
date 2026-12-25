@@ -343,6 +343,13 @@ node forecast/backfill.mjs 240 1h  # 回填最近 240 小时
 - `netPerBet = mean(±实际涨跌% − 0.1)`，`netSum = Σ(±实际涨跌% − 0.1)`；净值曲线就是 `netSum` 的累计轨迹，0 线以上才是真的赚。
 - 为什么有用：赢一次赚 0.2%、输一次亏 0.9%，胜率 60% 照样是负的。方向对了也不代表能吃下这段行情。
 
+**数据也进版本库**：`data/forecast.db`（活库，目前 ~4MB）和 `data/{walkforward,holdout}-*.json`、`data/ablation.json` 是跟着代码一起提交的——预测样本攒得慢，丢了比代码丢了更疼。`data/backups/`（自动备份）、`data/.cache/`、`-wal/-shm` 不入库。
+提交前不用手工做什么：`.git/hooks/pre-commit` 会调 `node tools/freeze-db.mjs` 把 WAL 落进主库，保证提交的那份包含到提交时刻为止的全部数据。换机器 clone 后 hook 不会跟过来，重建一次即可：
+
+```sh
+printf '#!/bin/sh\n[ -f data/forecast.db ] && node tools/freeze-db.mjs >/dev/null 2>&1\nexit 0\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+```
+
 **版本号怎么来的**：启动时读 `git rev-parse --short HEAD`，工作区有未提交改动就加 `-dirty`（见 `forecast/version.mjs`）。每条预测写入 `forecasts.code_ver`，加这一列之前的历史数据统一标 `legacy`。页面「方法成绩排行」的版本下拉和脚注会说明当前版本、各版本样本数。
 
 **滚动回测（walk-forward）**

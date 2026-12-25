@@ -1,0 +1,91 @@
+{
+  "codeVer": "2e4d39c-dirty",
+  "generatedAt": "2026-12-23T07:54:35.287Z",
+  "horizon": "1d",
+  "from": "2026-08-24T00:00:00.000Z",
+  "to": "2026-12-22T00:00:00.000Z",
+  "steps": 120,
+  "divine": false,
+  "models": [
+    {
+      "model": "meanrev",
+      "n": 120,
+      "dirN": 108,
+      "abstainRate": 10,
+      "hitRate": 50,
+      "mae": 3.7,
+      "brier": 0.2331,
+      "coverage": 45.8
+    },
+    {
+      "model": "logit",
+      "n": 120,
+      "dirN": 100,
+      "abstainRate": 16.7,
+      "hitRate": 50,
+      "mae": 2.1,
+      "brier": 0.2417,
+      "coverage": 78.3
+    },
+    {
+      "model": "baseZhi",
+      "n": 120,
+      "dirN": 48,
+      "abstainRate": 60,
+      "hitRate": 50,
+      "mae": 2,
+      "brier": 0.2301,
+      "coverage": 80.8
+    },
+    {
+      "model": "ens",
+      "n": 120,
+      "dirN": 98,
+      "abstainRate": 18.3,
+      "hitRate": 49,
+      "mae": 2.18,
+      "brier": 0.2344,
+      "coverage": 75
+    },
+    {
+      "model": "mom5",
+      "n": 120,
+      "dirN": 99,
+      "abstainRate": 17.5,
+      "hitRate": 44.4,
+      "mae": 2.26,
+      "brier": 0.2507,
+      "coverage": 75
+    },
+    {
+      "model": "mom",
+      "n": 120,
+      "dirN": 93,
+      "abstainRate": 22.5,
+      "hitRate": 44.1,
+      "mae": 2.27,
+      "brier": 0.25,
+      "coverage": 71.7
+    },
+    {
+      "model": "naive0",
+      "n": 120,
+      "dirN": 0,
+      "abstainRate": 100,
+      "hitRate": null,
+      "mae": 2.01,
+      "brier": 0.2271,
+      "coverage": 80
+    },
+    {
+      "model": "coin",
+      "n": 120,
+      "dirN": 0,
+      "abstainRate": 100,
+      "hitRate": null,
+      "mae": 2.01,
+      "brier": 0.2271,
+      "coverage": 80
+    }
+  ]
+}

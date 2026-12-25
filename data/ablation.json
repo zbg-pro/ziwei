@@ -1,0 +1,182 @@
+{
+  "ready": true,
+  "horizon": "1h",
+  "steps": 395,
+  "generatedAt": "2026-12-24T03:12:32.808Z",
+  "codeVer": "7bb2554",
+  "fromTs": 1796050800000,
+  "toTs": 1798077600000,
+  "baseline": {
+    "drop": [],
+    "scored": 395,
+    "dirN": 195,
+    "hit": 104,
+    "hitRate": 53.3333,
+    "brier": 0.2202,
+    "logLoss": 0.706
+  },
+  "rows": [
+    {
+      "feature": "r3",
+      "label": "3根涨跌",
+      "dirN": 180,
+      "hit": 93,
+      "hitRate": 51.6667,
+      "brier": 0.2201,
+      "logLoss": 0.7058,
+      "deltaBrier": -0.0001,
+      "deltaHit": 1.7
+    },
+    {
+      "feature": "r14",
+      "label": "14根涨跌",
+      "dirN": 194,
+      "hit": 104,
+      "hitRate": 53.6082,
+      "brier": 0.22,
+      "logLoss": 0.7057,
+      "deltaBrier": -0.0002,
+      "deltaHit": -0.3
+    },
+    {
+      "feature": "ma20dev",
+      "label": "20均线偏离",
+      "dirN": 194,
+      "hit": 104,
+      "hitRate": 53.6082,
+      "brier": 0.22,
+      "logLoss": 0.7056,
+      "deltaBrier": -0.0002,
+      "deltaHit": -0.3
+    },
+    {
+      "feature": "rsi14",
+      "label": "RSI14",
+      "dirN": 194,
+      "hit": 104,
+      "hitRate": 53.6082,
+      "brier": 0.2199,
+      "logLoss": 0.7054,
+      "deltaBrier": -0.0003,
+      "deltaHit": -0.3
+    },
+    {
+      "feature": "r7",
+      "label": "7根涨跌",
+      "dirN": 193,
+      "hit": 105,
+      "hitRate": 54.4041,
+      "brier": 0.2194,
+      "logLoss": 0.7045,
+      "deltaBrier": -0.0008,
+      "deltaHit": -1.1
+    },
+    {
+      "feature": "volz",
+      "label": "成交量 Z 值",
+      "dirN": 179,
+      "hit": 93,
+      "hitRate": 51.9553,
+      "brier": 0.2194,
+      "logLoss": 0.7043,
+      "deltaBrier": -0.0008,
+      "deltaHit": 1.4
+    },
+    {
+      "feature": "cyc_cos",
+      "label": "时辰 cos",
+      "dirN": 195,
+      "hit": 98,
+      "hitRate": 50.2564,
+      "brier": 0.2192,
+      "logLoss": 0.704,
+      "deltaBrier": -0.001,
+      "deltaHit": 3.1
+    },
+    {
+      "feature": "r1",
+      "label": "1根涨跌",
+      "dirN": 185,
+      "hit": 98,
+      "hitRate": 52.973,
+      "brier": 0.2186,
+      "logLoss": 0.7027,
+      "deltaBrier": -0.0016,
+      "deltaHit": 0.4
+    },
+    {
+      "feature": "cyc_sin",
+      "label": "时辰 sin",
+      "dirN": 187,
+      "hit": 100,
+      "hitRate": 53.4759,
+      "brier": 0.2185,
+      "logLoss": 0.7026,
+      "deltaBrier": -0.0017,
+      "deltaHit": -0.1
+    },
+    {
+      "feature": "range_atr",
+      "label": "当根振幅",
+      "dirN": 188,
+      "hit": 102,
+      "hitRate": 54.2553,
+      "brier": 0.218,
+      "logLoss": 0.7016,
+      "deltaBrier": -0.0022,
+      "deltaHit": -0.9
+    }
+  ],
+  "coef": [
+    {
+      "feature": "r3",
+      "label": "3根涨跌",
+      "weight": -0.13
+    },
+    {
+      "feature": "range_atr",
+      "label": "当根振幅",
+      "weight": 0.115
+    },
+    {
+      "feature": "r1",
+      "label": "1根涨跌",
+      "weight": -0.097
+    },
+    {
+      "feature": "ma20dev",
+      "label": "20均线偏离",
+      "weight": -0.091
+    },
+    {
+      "feature": "cyc_sin",
+      "label": "时辰 sin",
+      "weight": 0.063
+    },
+    {
+      "feature": "r7",
+      "label": "7根涨跌",
+      "weight": -0.039
+    },
+    {
+      "feature": "rsi14",
+      "label": "RSI14",
+      "weight": 0.037
+    },
+    {
+      "feature": "volz",
+      "label": "成交量 Z 值",
+      "weight": 0.034
+    },
+    {
+      "feature": "cyc_cos",
+      "label": "时辰 cos",
+      "weight": 0.012
+    },
+    {
+      "feature": "r14",
+      "label": "14根涨跌",
+      "weight": 0.011
+    }
+  ]
+}

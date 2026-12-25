@@ -1,6 +1,13 @@
 node_modules/
-data/
+# data 下：只提交"活库 + 评估产物"，备份与缓存不入库
+data/*
 data/.cache/
+!data/forecast.db
+!data/walkforward-1d.json
+!data/walkforward-1h.json
+!data/holdout-1d.json
+!data/holdout-1h.json
+!data/ablation.json
 dist/
 *.log
 .DS_Store

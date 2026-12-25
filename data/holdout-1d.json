@@ -1,0 +1,270 @@
+{
+  "ready": true,
+  "horizon": "1d",
+  "steps": 256,
+  "generatedAt": "2026-12-24T02:42:21.476Z",
+  "codeVer": "14da0e0",
+  "splitTs": 1791417600000,
+  "splitLabel": "2026-10-08 00:00",
+  "fromLabel": "2026-04-12 00:00",
+  "toLabel": "2026-12-23 00:00",
+  "models": [
+    {
+      "model": "naive0",
+      "train": {
+        "dirN": 0,
+        "hit": 0,
+        "hitRate": null,
+        "bets": 0,
+        "net": 0,
+        "netPerBet": null
+      },
+      "holdout": {
+        "dirN": 0,
+        "hit": 0,
+        "hitRate": null,
+        "bets": 0,
+        "net": 0,
+        "netPerBet": null
+      }
+    },
+    {
+      "model": "coin",
+      "train": {
+        "dirN": 0,
+        "hit": 0,
+        "hitRate": null,
+        "bets": 0,
+        "net": 0,
+        "netPerBet": null
+      },
+      "holdout": {
+        "dirN": 0,
+        "hit": 0,
+        "hitRate": null,
+        "bets": 0,
+        "net": 0,
+        "netPerBet": null
+      }
+    },
+    {
+      "model": "mom",
+      "train": {
+        "dirN": 144,
+        "hit": 75,
+        "hitRate": 52.08,
+        "bets": 144,
+        "net": 17.43,
+        "netPerBet": 0.121
+      },
+      "holdout": {
+        "dirN": 62,
+        "hit": 29,
+        "hitRate": 46.77,
+        "bets": 62,
+        "net": -3.17,
+        "netPerBet": -0.051
+      }
+    },
+    {
+      "model": "mom5",
+      "train": {
+        "dirN": 149,
+        "hit": 74,
+        "hitRate": 49.66,
+        "bets": 149,
+        "net": -22.18,
+        "netPerBet": -0.149
+      },
+      "holdout": {
+        "dirN": 64,
+        "hit": 30,
+        "hitRate": 46.88,
+        "bets": 64,
+        "net": 7.07,
+        "netPerBet": 0.11
+      }
+    },
+    {
+      "model": "meanrev",
+      "train": {
+        "dirN": 161,
+        "hit": 77,
+        "hitRate": 47.83,
+        "bets": 161,
+        "net": -49.63,
+        "netPerBet": -0.308
+      },
+      "holdout": {
+        "dirN": 71,
+        "hit": 34,
+        "hitRate": 47.89,
+        "bets": 71,
+        "net": -38.74,
+        "netPerBet": -0.546
+      }
+    },
+    {
+      "model": "logit",
+      "train": {
+        "dirN": 134,
+        "hit": 68,
+        "hitRate": 50.75,
+        "bets": 134,
+        "net": -1.95,
+        "netPerBet": -0.015
+      },
+      "holdout": {
+        "dirN": 63,
+        "hit": 29,
+        "hitRate": 46.03,
+        "bets": 63,
+        "net": 1.97,
+        "netPerBet": 0.031
+      }
+    },
+    {
+      "model": "ens",
+      "train": {
+        "dirN": 146,
+        "hit": 74,
+        "hitRate": 50.68,
+        "bets": 146,
+        "net": -9.04,
+        "netPerBet": -0.062
+      },
+      "holdout": {
+        "dirN": 64,
+        "hit": 27,
+        "hitRate": 42.19,
+        "bets": 64,
+        "net": -57.42,
+        "netPerBet": -0.897
+      }
+    },
+    {
+      "model": "baseZhi",
+      "train": {
+        "dirN": 110,
+        "hit": 54,
+        "hitRate": 49.09,
+        "bets": 110,
+        "net": -23.99,
+        "netPerBet": -0.218
+      },
+      "holdout": {
+        "dirN": 24,
+        "hit": 14,
+        "hitRate": 58.33,
+        "bets": 24,
+        "net": 8.48,
+        "netPerBet": 0.353
+      }
+    }
+  ],
+  "skipped": [
+    "liuyao",
+    "bazi",
+    "ziwei",
+    "cezi"
+  ],
+  "best": {
+    "model": "mom",
+    "trainHit": 52.08,
+    "holdoutHit": 46.77,
+    "holdoutRank": 4,
+    "pool": 6
+  },
+  "gate": [
+    {
+      "model": "ens",
+      "scan": [
+        {
+          "gate": 0,
+          "trainNet": -9.04,
+          "trainBets": 146,
+          "trainNetPerBet": -0.062
+        },
+        {
+          "gate": 0.05,
+          "trainNet": -1.98,
+          "trainBets": 43,
+          "trainNetPerBet": -0.046
+        },
+        {
+          "gate": 0.1,
+          "trainNet": -0.59,
+          "trainBets": 1,
+          "trainNetPerBet": -0.593
+        },
+        {
+          "gate": 0.15,
+          "trainNet": 0,
+          "trainBets": 0,
+          "trainNetPerBet": null
+        },
+        {
+          "gate": 0.2,
+          "trainNet": 0,
+          "trainBets": 0,
+          "trainNetPerBet": null
+        }
+      ],
+      "chosen": 0.05,
+      "trainNet": -1.98,
+      "trainNetPerBet": -0.046,
+      "trainBets": 43,
+      "holdoutNet": -9.77,
+      "holdoutNetPerBet": -1.954,
+      "holdoutBets": 5,
+      "holdoutNetGate0": -57.42,
+      "holdoutNetPerBetGate0": -0.897,
+      "holdoutBetsGate0": 64
+    },
+    {
+      "model": "logit",
+      "scan": [
+        {
+          "gate": 0,
+          "trainNet": -1.95,
+          "trainBets": 134,
+          "trainNetPerBet": -0.015
+        },
+        {
+          "gate": 0.05,
+          "trainNet": -1.91,
+          "trainBets": 98,
+          "trainNetPerBet": -0.019
+        },
+        {
+          "gate": 0.1,
+          "trainNet": 16.42,
+          "trainBets": 58,
+          "trainNetPerBet": 0.283
+        },
+        {
+          "gate": 0.15,
+          "trainNet": 1.12,
+          "trainBets": 30,
+          "trainNetPerBet": 0.037
+        },
+        {
+          "gate": 0.2,
+          "trainNet": 0,
+          "trainBets": 0,
+          "trainNetPerBet": null
+        }
+      ],
+      "chosen": 0.1,
+      "trainNet": 16.42,
+      "trainNetPerBet": 0.283,
+      "trainBets": 58,
+      "holdoutNet": -28.98,
+      "holdoutNetPerBet": -1.705,
+      "holdoutBets": 17,
+      "holdoutNetGate0": 1.97,
+      "holdoutNetPerBetGate0": 0.031,
+      "holdoutBetsGate0": 63
+    }
+  ]
+}
