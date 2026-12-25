@@ -46,7 +46,7 @@ export async function renderRank() {
     const crosses = m.ciLow !== null && m.ciLow <= 50 && m.ciHigh >= 50;
     return [
       `<b>${m.baseline ? '·' : i + 1}</b>`,
-      `<span style="color:${meta.color}">●</span> ${meta.name} ${m.baseline ? '<span class="badge">基线</span>' : ''}`,
+      `<span style="color:${meta.color}">●</span> ${meta.name} ${m.baseline ? '<span class="badge">基线</span>' : ''}${m.promoted ? ' <span class="badge">术数晋级</span>' : ''}`,
       String(m.dirN),
       m.abstainRate === null ? '—' : `${fmt(m.abstainRate, 0)}%`,
       (hr === null || (state.horizon === '1d' && m.dirN < 30))
@@ -71,11 +71,11 @@ export async function renderRank() {
       flag[m.sample] || '',
     ];
   };
-  // 分组显示：核心组才评强弱，观察席和术数只摆出来看，不和核心混排
+  // 分组显示：核心组才评强弱；术数默认实验组，达到预注册门槛（样本/跨度 + 95%CI 下界>50% + q<0.05）自动晋级核心组
   const GROUPS = [
-    ['core', '核心策略 —— 评强弱只看这三条（趋势 / 反转 / 概率模型彼此不重复）'],
+    ['core', '核心策略 —— 评强弱只看核心组（趋势 / 反转 / 概率模型；达到晋级门槛的术数会加入并标注「术数晋级」）'],
     ['watch', '观察席 —— 同族重复的算法（跟核心用同一批价重算），只记录、不参评'],
-    ['divine', '术数实验组 —— 另一个体系，单独看，不抢结论'],
+    ['divine', '术数实验组 —— 未达晋级门槛时另一个体系单独看，不抢结论（达标自动晋级核心组）'],
     ['baseline', '零信息对照 —— 任何方法赢不过它们，就说明没本事'],
   ];
   const rows = [];

@@ -58,6 +58,28 @@ export const TIER = {
 };
 export const tierOf = (m) => TIER[m] || 'watch';
 export const CORE = Object.keys(TIER).filter((m) => TIER[m] === 'core');
+// 术数晋级核心组（A 方案，2026-12-25 预注册）：默认术数归实验组；达到 live 门槛并同时过
+// 「95%CI 下界 > 50%」「q < 0.05」后自动晋级核心组，参与"最强方法"评选。
+export const PROMOTION_RULE = Object.freeze({ ciLowMin: 50, qMax: 0.05 });
+export function promotionOf(model, metrics, horizon) {
+  if (TIER[model] !== 'divine') return { eligible: false, promoted: false, missing: ['只有术数实验组走晋级规则'] };
+  const need = thresholdsFor(horizon);
+  const m = metrics || {};
+  const missing = [];
+  if (!(Number.isFinite(m.dirN) && m.dirN >= need.n)) missing.push(`可判样本 ${m.dirN ?? 0}/${need.n} 条`);
+  if (!(Number.isFinite(m.spanDays) && m.spanDays >= need.spanDays)) missing.push(`跨度 ${m.spanDays ?? 0}/${need.spanDays} 天`);
+  if (!(Number.isFinite(m.ciLow) && m.ciLow > PROMOTION_RULE.ciLowMin)) missing.push(`95%CI 下界 ${Number.isFinite(m.ciLow) ? m.ciLow + '%' : '—'} 未高于 ${PROMOTION_RULE.ciLowMin}%`);
+  if (!(Number.isFinite(m.qValue) && m.qValue < PROMOTION_RULE.qMax)) missing.push(`q 值 ${Number.isFinite(m.qValue) ? m.qValue : '—'} 未小于 ${PROMOTION_RULE.qMax}`);
+  return {
+    eligible: true,
+    promoted: missing.length === 0,
+    missing,
+    criteria: { dirN: need.n, spanDays: need.spanDays, ciLowMin: PROMOTION_RULE.ciLowMin, qMax: PROMOTION_RULE.qMax },
+  };
+}
+export function tierFor(model, metrics, horizon) {
+  return promotionOf(model, metrics, horizon).promoted ? 'core' : tierOf(model);
+}
 const CAT = (m) => (DIVINE.has(m) ? '术数' : MARKET.has(m) ? '市场' : '统计');
 const nameOf = (m) => NAMES[m] || m;
 
@@ -124,8 +146,11 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
       const ex = execRawOf(r.dir_pred, r.entry_open, r.exit_close);
       return (ex === null ? (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct : ex) - COST_PCT - SLIPPAGE_PCT;
     });
+    const dirTs = xs.filter((r) => r.hit_dir !== null).map((r) => r.target_ts);
+    const spanDays = dirTs.length ? round((Math.max(...dirTs) - Math.min(...dirTs)) / DAY, 1) : 0;
     return {
-      model, name: nameOf(model), cat: CAT(model), n, dirN, hit,
+      model, name: nameOf(model), cat: CAT(model), n, dirN, hit, spanDays,
+      tier: tierOf(model), promoted: false, promotion: null,
       hitRate: dirN ? round((hit / dirN) * 100, 1) : null,
       ciLow: ci ? round(ci[0] * 100, 1) : null,
       ciHigh: ci ? round(ci[1] * 100, 1) : null,
@@ -148,6 +173,14 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
     m.pValue = pmap.has(m.model) ? round(pmap.get(m.model), 4) : null;
     m.qValue = qmap.has(m.model) ? round(qmap.get(m.model), 4) : null;
     m.significant = m.qValue !== null && m.qValue < 0.05;
+  }
+  // 术数晋级核心组（A）：只用 live 窗口内算出的样本/CI/q 判定，未达标保持 divine 实验组
+  for (const m of models) {
+    if (!DIVINE.has(m.model)) continue;
+    const p = promotionOf(m.model, m, horizon);
+    m.promotion = p;
+    m.promoted = p.promoted;
+    if (p.promoted) m.tier = 'core';
   }
 
   // 两条零信息基线：同一批已结算时段里"永远押涨/押跌"的中签率
@@ -272,21 +305,25 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
     base: w.base,
     models: w.models.filter((m) => m.dirN > 0)
       .sort((a, b) => (b.ciLow ?? -1) - (a.ciLow ?? -1))
-      .map(({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue }) =>
-        ({ model, name, cat, n, dirN, hit, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue })),
+      .map(({ model, name, cat, n, dirN, hit, spanDays, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue, tier, promoted, promotion }) =>
+        ({ model, name, cat, n, dirN, hit, spanDays, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue, tier, promoted, promotion })),
   };
 
-  // 只从核心组里选最强：观察席与术数是别的组，硬塞进来会让结论被重复投的票带偏
-  const cands = w.models.filter((m) => m.dirN >= MIN_DIR_N && tierOf(m.model) === 'core');
+  // 只从核心组里选最强：未晋级的术数仍单独成组，避免被同一时间盘重复投的票带偏；
+  // 达到预注册晋级条件（样本/跨度/CI 下界/q）的术数已动态标成 tier='core'，可参与评选。
+  const coreNow = w.models.filter((m) => m.tier === 'core');
+  const coreNames = coreNow.map((m) => m.name);
+  const cands = coreNow.filter((m) => m.dirN >= MIN_DIR_N);
   if (!cands.length) {
-    const maxCore = Math.max(0, ...w.models.filter((m) => tierOf(m.model) === 'core').map((m) => m.dirN));
-    lines.push(`强弱不下结论：窗口 ${w.windowDays} 天里，核心组（${CORE.map(nameOf).join('、')}）没有一条攒到 ${MIN_DIR_N} 个可判样本（最多 ${maxCore} 条）。观察席和术数的样本不参与评选。`);
+    const maxCore = Math.max(0, ...coreNow.map((m) => m.dirN));
+    lines.push(`强弱不下结论：窗口 ${w.windowDays} 天里，核心组（${coreNames.join('、') || CORE.map(nameOf).join('、')}）没有一条攒到 ${MIN_DIR_N} 个可判样本（最多 ${maxCore} 条）。观察席和未晋级的术数样本不参与评选。`);
     return out('insufficient', '样本太少，不下强弱结论');
   }
   // 排序与判门槛都用"自相关校正后"的下界（没有就退回 Wilson）：宁可保守，不要假装很准
   const lowOf = (m) => (m.ciLowBoot ?? m.ciLow);
   const best = [...cands].sort((a, b) => (lowOf(b) ?? 0) - (lowOf(a) ?? 0))[0];
-  lines.push(`评强弱只在核心组（${CORE.map(nameOf).join('、')}）里选：5日动量和逻辑回归跟动量/组合是同一批价的重算，四条术数另算一组，混在一起等于同一个观点投多票。`);
+  const promotedNames = coreNow.filter((m) => m.promoted).map((m) => m.name);
+  lines.push(`评强弱只在核心组（${coreNames.join('、')}）里选：5日动量和逻辑回归跟动量/组合是同一批价的重算；达到预注册门槛（样本/跨度、95%CI 下界 > 50%、q < 0.05）的术数自动晋级核心组${promotedNames.length ? `（本期：${promotedNames.join('、')}）` : ''}，未晋级的术数仍单独成组，混在一起等于同一个观点投多票。`);
   const baseHit = dirActual === 'up' ? w.base.alwaysUp : w.base.alwaysDown;
   const spanOk = w.spanDays >= spanNeed;
   const nOk = best.dirN >= nNeed;

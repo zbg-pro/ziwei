@@ -88,9 +88,9 @@ function tableHtml(models, withTier = false) {
   const head = ['方法', '可判', '命中 [95%CI]', '扣成本/笔', '累计%', ...(withTier ? ['分组'] : []), '样本'];
   const rows = models.map((m) => {
     const netCls = m.netPerBet > 0 ? 'up' : m.netPerBet < 0 ? 'down' : 'muted';
-    const tierTxt = m.tier === 'core' ? '核心组' : m.tier === 'baseline' ? '基线' : m.tier === 'divine' ? '术数实验' : '观察席';
+    const tierTxt = m.tier === 'core' ? (m.promoted ? '核心组（术数晋级）' : '核心组') : m.tier === 'baseline' ? '基线' : m.tier === 'divine' ? '术数实验' : '观察席';
     return `<tr>
-      <td>${esc(nameOf(m.model))}</td>
+      <td>${esc(nameOf(m.model))}${m.promoted ? ' <span class="muted" style="font-size:.68rem">术数晋级</span>' : ''}</td>
       <td>${m.dirN}</td>
       <td>${fmtHit(m)}</td>
       <td class="${netCls}">${signed(m.netPerBet, 3)}</td>
@@ -154,7 +154,8 @@ function renderDivine(d) {
         <td>${cmp(a.baseZhi)}</td>
         <td>${cmp(a.coin)}</td>
         <td>${a.placebo ? fmt(a.placebo.pValue, 3) : '—'}</td>
-        <td class="muted">${esc(a.sample || '')}${a.ready ? '' : ' · 不下结论'}</td>
+        <td class="muted">${esc(a.sample || '')}${a.promoted ? ' · 已晋级核心组' : ' · 未晋级核心组'}
+          ${!a.promoted && a.promotion?.missing?.length ? `<br><span style="font-size:.68rem">缺：${esc(a.promotion.missing.join('；'))}</span>` : ''}</td>
       </tr>`;
     }).join('');
     html += '<h3 class="sub">预注册对照（live · 仅 sancai-v1 赛前行）</h3>'

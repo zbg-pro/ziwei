@@ -804,7 +804,10 @@ export class Engine {
       if (!by.has(r.model)) by.set(r.model, new Map());
       if (!by.get(r.model).has(r.ts)) by.get(r.model).set(r.ts, r.hit === 1);
     }
-    const pool = group === 'core' ? vd.CORE : group === 'divine' ? ['liuyao', 'bazi', 'ziwei', 'cezi'] : MODELS;
+    const promotedCore = group === 'core'
+      ? [...this.promotionMap(horizon, window).values()].filter((p) => p.promoted).map((p) => p.model)
+      : [];
+    const pool = group === 'core' ? [...vd.CORE, ...promotedCore] : group === 'divine' ? ['liuyao', 'bazi', 'ziwei', 'cezi'] : MODELS;
     const ids = pool.filter((m) => by.has(m) && by.get(m).size >= vd.MIN_DIR_N);
     const pairs = [];
     for (let i = 0; i < ids.length; i++) {
@@ -842,6 +845,47 @@ export class Engine {
     return { horizon, window, scope, group, codeVer: CODE_VER, slots,
       models: ids.map((m) => ({ model: m, name: vd.NAMES[m] || m, n: by.get(m).size })),
       pairs: pairs.sort((x, y) => (x.p ?? 1) - (y.p ?? 1)) };
+  }
+
+  // 术数晋级判定（A 方案）：始终用 live 赛前数据（与 scope/ver 展示筛选无关）算样本、跨度、CI、q，
+  // 再交给 vd.promotionOf 判断是否达到核心组门槛；返回 Map(model -> { promoted, missing, ... }).
+  promotionMap(horizon = '1d', window = 90) {
+    const since = Date.now() - window * DAY;
+    const rows = this.db.prepare(`SELECT f.model, f.target_ts, f.rerun, f.sim, s.dir_actual, s.hit_dir, s.suspicious
+      FROM forecasts f JOIN scores s ON s.forecast_id = f.id
+      WHERE f.horizon=? AND f.target_ts>=?`).all(horizon, since)
+      .filter((r) => !r.rerun && !r.sim && !r.suspicious && r.dir_actual);
+    const modelList = [...MODELS, ...BENCH_MODELS.filter((m) => rows.some((r) => r.model === m))];
+    const metrics = new Map();
+    for (const model of modelList) {
+      const xs = rows.filter((r) => r.model === model);
+      const dirs = xs.filter((r) => r.hit_dir !== null);
+      const dirN = dirs.length;
+      const hit = dirs.filter((r) => r.hit_dir === 1).length;
+      const ci = dirN ? wilson(hit, dirN) : null;
+      const ts = dirs.map((r) => r.target_ts);
+      metrics.set(model, {
+        model, dirN, hit,
+        ciLow: ci ? round(ci[0] * 100, 1) : null,
+        spanDays: dirN ? round((Math.max(...ts) - Math.min(...ts)) / DAY, 1) : 0,
+      });
+    }
+    const tested = modelList.filter((m) => metrics.get(m).dirN >= 30)
+      .map((m) => ({ model: m, p: pAboveHalf(metrics.get(m).hit, metrics.get(m).dirN) }));
+    const qmap = bhQ(tested);
+    for (const t of tested) {
+      const m = metrics.get(t.model);
+      m.qValue = qmap.has(t.model) ? round(qmap.get(t.model), 4) : null;
+    }
+    const out = new Map();
+    for (const model of DIVINE_MODELS) {
+      const m = metrics.get(model) || { model, dirN: 0, hit: 0, ciLow: null, spanDays: 0, qValue: null };
+      out.set(model, {
+        ...vd.promotionOf(model, m, horizon),
+        dirN: m.dirN, spanDays: m.spanDays, ciLow: m.ciLow, qValue: m.qValue ?? null,
+      });
+    }
+    return out;
   }
 
   // ---------- 统计 ----------
@@ -914,8 +958,11 @@ export class Engine {
       // D2：每档再扣 SLIPPAGE_PCT 滑点
       const ledger = ledgerOf(rawBets.map((b) => ({ ts: b.ts, net: b.raw - COST_OPT_PCT - SLIPPAGE_PCT })));
       const sweep = costSweep(rawBets, [COST_OPT_PCT, COST_EXEC_PCT, 0.3], { slip: SLIPPAGE_PCT });
+      const dirTs = xs.filter((r) => r.hit_dir !== null).map((r) => r.target_ts);
+      const spanDays = dirTs.length ? round((Math.max(...dirTs) - Math.min(...dirTs)) / DAY, 1) : 0;
       return {
-        model, n, dirN, hit,
+        model, n, dirN, hit, spanDays,
+        promoted: false, promotion: null,
         abstain: n - dirN,                                        // 弃权（含平盘）
         abstainRate: n ? round(((n - dirN) / n) * 100, 1) : null,
         hitRate: rate === null ? null : round(rate * 100, 1),
@@ -1060,6 +1107,16 @@ export class Engine {
     pushBase('alwaysUp', base, () => 'up');
     pushBase('alwaysDown', base, () => 'down');
     pushBase('persist', persistSlots, (r) => r.pick);
+    // 术数晋级（A 方案）：达到预注册门槛的术数动态升为核心组，参与最强结论评选；
+    // 判定只看 live 数据（与当前展示 scope/ver 无关），未达标的继续留在 divine 实验组。
+    const promos = this.promotionMap(horizon, window);
+    for (const m of list) {
+      const p = promos.get(m.model);
+      if (!p) continue;
+      m.promotion = p;
+      m.promoted = p.promoted;
+      if (p.promoted) m.tier = 'core';
+    }
     // 版本分布：成绩好坏必须先分清"模型变强"还是"换了口径"，否则会把版本差异读成效果
     // 版本分布必须和历史成绩单同一口径：原来这里不带 scope 过滤，
     // 于是"只看赛前"的成绩单里会冒出几千条回填行的版本，读者会误以为口径混了 9 版。
@@ -1161,11 +1218,23 @@ export class Engine {
         placebo,
       };
     });
+    // 把晋级状态与缺口挂到每条审计行（样本门槛达标后再看 95%CI 下界 > 50%、q < 0.05）
+    const promos = this.promotionMap(horizon, window);
+    for (const a of audit) {
+      const p = promos.get(a.model);
+      if (p) {
+        a.promotion = p;
+        a.promoted = p.promoted;
+      }
+    }
     const anyReady = audit.some((a) => a.ready);
+    const promotedAudit = audit.filter((a) => a.promoted);
     const needTxt = horizon === '1d' ? `${need.n} 天可判并跨 ${need.spanDays} 天` : `${need.n} 次可判并跨 ${need.spanDays} 天`;
-    const note = anyReady
-      ? `已达到 pre-registered live 门槛（${needTxt}）；仍需结合 95%CI / q 值判断，不单看命中率。`
-      : `未达到 pre-registered live 门槛（${needTxt}）；当前只展示实验记录，不下强弱结论，不事后调参。`;
+    const note = promotedAudit.length
+      ? `已晋级核心组：${promotedAudit.map((a) => a.name).join('、')}（达到 live 门槛且 95%CI 下界 > 50%、q < 0.05）。`
+      : anyReady
+        ? `已达到 pre-registered live 门槛（${needTxt}）；还需 95%CI 下界 > 50%、q < 0.05 才晋级核心组，当前只展示实验记录。`
+        : `未达到 pre-registered live 门槛（${needTxt}）；当前只展示实验记录，不下强弱结论，不事后调参。`;
     return {
       horizon, window, codeVer: CODE_VER, version: SANCAI_VERSION,
       targetTs: items.length ? items[0].targetTs : null,

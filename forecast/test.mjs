@@ -6,7 +6,7 @@ import path from 'node:path';
 import { predictAll, trainLogit, featuresAt, atrPct, MODELS, STAT_MODELS, marketP } from './models.mjs';
 import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, upsertCandles } from './db.mjs';
 import { Engine, pAboveHalf, bhQ, mcnemar, CANDLE_RETENTION_DAYS } from './engine.mjs';
-import { tierOf, CORE } from './verdict.mjs';
+import { tierOf, CORE, promotionOf, tierFor, PROMOTION_RULE } from './verdict.mjs';
 import { ledgerOf, costSweep, execRawOf, SLIPPAGE_PCT } from './ledger.mjs';
 import { diScore, renScore, sancaiScore, SANCAI_VERSION, SANCAI_WEIGHTS } from './sancai.mjs';
 import { placeboTest } from './placebo.mjs';
@@ -1000,6 +1000,56 @@ if (fs.existsSync(hoFile)) {
   mdb.close();
 }
 
+// ㉔ 术数晋级核心组规则 A：样本/跨度 + 95%CI 下界 > 50% + q < 0.05
+{
+  ok(PROMOTION_RULE.ciLowMin === 50 && PROMOTION_RULE.qMax === 0.05, '晋级规则常量冻结：CI 下界 50%、q 0.05');
+  ok(promotionOf('mom', { dirN: 500, spanDays: 60, ciLow: 60, qValue: 0.001 }, '1h').eligible === false, '非术数不走晋级规则');
+  const ok1d = promotionOf('liuyao', { dirN: 120, spanDays: 90, ciLow: 50.1, qValue: 0.049 }, '1d');
+  ok(ok1d.promoted === true && ok1d.missing.length === 0 && tierFor('liuyao', { dirN: 120, spanDays: 90, ciLow: 50.1, qValue: 0.049 }, '1d') === 'core',
+    '日线达标（120 天/跨度 90 天/CI 下界 >50%/q<0.05）→ 晋级 core');
+  const noSpan = promotionOf('liuyao', { dirN: 120, spanDays: 89.9, ciLow: 60, qValue: 0.001 }, '1d');
+  ok(noSpan.promoted === false && noSpan.missing.some((x) => /跨度/.test(x)), '跨度不足不晋级并说明缺口');
+  const noCi = promotionOf('liuyao', { dirN: 120, spanDays: 90, ciLow: 50, qValue: 0.001 }, '1d');
+  ok(noCi.promoted === false && noCi.missing.some((x) => /95%CI 下界/.test(x)), '95%CI 下界必须严格 >50%（=50 不晋级）');
+  const noQ = promotionOf('liuyao', { dirN: 120, spanDays: 90, ciLow: 60, qValue: 0.05 }, '1d');
+  ok(noQ.promoted === false && noQ.missing.some((x) => /q 值/.test(x)), 'q 必须严格 <0.05（=0.05 不晋级）');
+  const h1No = promotionOf('liuyao', { dirN: 379, spanDays: 31, ciLow: 60, qValue: 0.001 }, '1h');
+  ok(h1No.promoted === false && h1No.missing.some((x) => /380/.test(x)), '小时线样本门槛 380 次，379 不晋级');
+
+  // 引擎集成：造 380 个跨 31.6 天的 1h 赛前行，统计里 liuyao 自动晋级 core
+  const pFile = path.join(tmp, 'promo.db');
+  const pdb = openDb(pFile);
+  const peng = new Engine(pdb, pFile, bkDir);
+  const anchor2 = Math.floor(Date.now() / 3600e3) * 3600e3 - 40 * 86400e3;
+  const pFeat = JSON.stringify({
+    atr: 0.5, score: 0.4, detail: '天时（六爻）：测试；地利：测试；人和：测试。',
+    sancai: { version: SANCAI_VERSION, tian: 0.5, di: 0.3, ren: 0.2, renAvailable: true, weights: SANCAI_WEIGHTS.full, diRaw: {}, renRaw: {} },
+  });
+  const insF = pdb.prepare(`INSERT INTO forecasts (made_at,horizon,target_ts,model,symbol,pct_pred,p_up,dir_pred,lo,hi,features,hash,rerun,sim,code_ver)
+    VALUES ('x','1h',?,'liuyao','BTC',NULL,0.65,'up',NULL,NULL,?,?,0,0,'t-promo')`);
+  const insS = pdb.prepare(`INSERT INTO scores (forecast_id, actual_pct, dir_actual, hit_dir, brier, suspicious, scored_at)
+    VALUES (?, 0.5, 'up', 1, 0.1225, 0, 'x')`);
+  pdb.exec('BEGIN');
+  for (let i = 0; i < 380; i++) {
+    const r = insF.run(anchor2 + i * 2 * 3600e3, pFeat, `promo-${i}`);
+    insS.run(r.lastInsertRowid);
+  }
+  pdb.exec('COMMIT');
+  const pst = peng.stats('1h', 365, { scope: 'live' });
+  const pl = pst.models.find((m) => m.model === 'liuyao');
+  ok(pl && pl.dirN === 380 && pl.spanDays >= 30 && pl.promoted === true && pl.tier === 'core'
+    && pl.promotion && pl.promotion.missing.length === 0,
+    '引擎 stats：达标术数自动晋级核心组（tier=core, promoted=true）',
+    JSON.stringify(pl && { dirN: pl.dirN, span: pl.spanDays, tier: pl.tier, promoted: pl.promoted, q: pl.qValue }));
+  const pboard = peng.divineBoard('1h', 365);
+  const pa = pboard.audit.find((a) => a.model === 'liuyao');
+  ok(pa && pa.promoted === true && /已晋级核心组/.test(pboard.note), 'divineBoard 同步显示晋级状态与说明', pboard.note);
+  const wf = (await import('./verdict.mjs')).windowFacts(pdb, '1h', 365);
+  const wl = wf.models.find((m) => m.model === 'liuyao');
+  ok(wl && wl.promoted === true && wl.tier === 'core', 'windowFacts 同样把达标术数标成 core');
+  pdb.close();
+}
+
 // ⑳ D3 剥洋葱新页：旧 /forecast 不动，新增 /forecast/lite（L0→L1→L2→L3）
 {
   const root = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -1025,8 +1075,12 @@ if (fs.existsSync(hoFile)) {
     .every((k) => liteJs.includes(k)), '简洁版取值字段与后端接口一致（含 tier/exec 口径/逐条预测字段）');
   ok(liteJs.includes('/api/fc/divine') && /id="l3divine"/.test(liteHtml) && liteJs.includes('sc.tian') && liteJs.includes('sc.di') && liteJs.includes('a.placebo'),
     '简洁版接入三才明细接口并展示天时/地利/人和与 placebo 对照');
+  ok(/id="promoRule"/.test(liteHtml) && /95%CI 下界 &gt; 50%/.test(liteHtml) && /q &lt; 0\.05/.test(liteHtml) && /术数晋级/.test(liteHtml),
+    '简洁版有术数晋级规则说明区（解释 95%CI 下界 >50% 与 q<0.05）');
+  ok(/术数晋级核心组（预注册 A 方案）/.test(oldHtml) && /95%CI 下界 &gt; 50%/.test(oldHtml) && /q &lt; 0\.05/.test(oldHtml),
+    '旧版口径词典同步补充晋级规则与名词解释');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组断言）');
 process.exit(bad ? 1 : 0);
