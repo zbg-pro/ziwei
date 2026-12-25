@@ -1,0 +1,79 @@
+{
+  "horizon": "1d",
+  "rows": 42,
+  "span": {
+    "from": 1796515200000,
+    "to": 1798070400000
+  },
+  "models": [
+    "baseZhi",
+    "bazi",
+    "cezi",
+    "coin",
+    "ens",
+    "liuyao",
+    "logit",
+    "meanrev",
+    "mom",
+    "mom5",
+    "naive0",
+    "ziwei"
+  ],
+  "parts": {
+    "timeline": {
+      "days": 0,
+      "top1Flips": 0,
+      "top1FlipsPerDay": 0,
+      "distinctTop1": [],
+      "distinctBot": [],
+      "last10": []
+    },
+    "windows": {
+      "7d": null,
+      "30d": null,
+      "60d": null,
+      "90d": null,
+      "365d": null,
+      "distinctTop": [],
+      "distinctBot": []
+    },
+    "bootstrap": {
+      "note": "样本不足（每模型需≥10 条可判），1d 暂时算不了"
+    },
+    "magnitude": {
+      "n": 30,
+      "corrPredVsActual": 0.001,
+      "r2": 0,
+      "mae": 4.912,
+      "bias": -3.526,
+      "buckets": [
+        {
+          "predAvg": -2.298,
+          "absAvg": 5.552,
+          "n": 6
+        },
+        {
+          "predAvg": -0.512,
+          "absAvg": 3.975,
+          "n": 6
+        },
+        {
+          "predAvg": -0.032,
+          "absAvg": 5.169,
+          "n": 6
+        },
+        {
+          "predAvg": 0.369,
+          "absAvg": 4.166,
+          "n": 6
+        },
+        {
+          "predAvg": 2.473,
+          "absAvg": 5.472,
+          "n": 6
+        }
+      ],
+      "monotone": false
+    }
+  }
+}

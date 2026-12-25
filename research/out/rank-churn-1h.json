@@ -1,0 +1,213 @@
+{
+  "horizon": "1h",
+  "rows": 1033,
+  "span": {
+    "from": 1796551200000,
+    "to": 1798182000000
+  },
+  "models": [
+    "baseZhi",
+    "bazi",
+    "cezi",
+    "coin",
+    "ens",
+    "liuyao",
+    "logit",
+    "meanrev",
+    "mkt",
+    "mom",
+    "mom5",
+    "naive0",
+    "ziwei"
+  ],
+  "parts": {
+    "timeline": {
+      "days": 6,
+      "top1Flips": 1,
+      "top1FlipsPerDay": 0.2,
+      "distinctTop1": [
+        "coin",
+        "liuyao"
+      ],
+      "distinctBot": [
+        "mom",
+        "mom5",
+        "baseZhi",
+        "bazi"
+      ],
+      "last10": [
+        "12-06 coin 84.6%",
+        "12-07 coin 85.7%",
+        "12-22 coin 74.3%",
+        "12-23 coin 69.2%",
+        "12-24 liuyao 66.7%",
+        "12-25 liuyao 68.8%"
+      ]
+    },
+    "windows": {
+      "7d": {
+        "top": "liuyao 69.2% (n=13)",
+        "bot": "bazi 15.0% (n=20)",
+        "rank": [
+          "liuyao:69.2/13",
+          "logit:68.8/16",
+          "cezi:61.8/34",
+          "ziwei:55.6/18",
+          "coin:54.8/62",
+          "mom:51.1/45",
+          "meanrev:42.9/56",
+          "mom5:42.2/45",
+          "ens:37.5/40",
+          "baseZhi:33.3/9",
+          "bazi:15.0/20"
+        ]
+      },
+      "30d": {
+        "top": "liuyao 68.8% (n=16)",
+        "bot": "bazi 15.0% (n=20)",
+        "rank": [
+          "liuyao:68.8/16",
+          "logit:60.7/28",
+          "coin:60.5/76",
+          "cezi:59.1/44",
+          "ziwei:55.6/18",
+          "mom:45.6/57",
+          "meanrev:44.3/70",
+          "mom5:42.1/57",
+          "ens:39.6/53",
+          "baseZhi:33.3/9",
+          "bazi:15.0/20"
+        ]
+      },
+      "60d": {
+        "top": "liuyao 68.8% (n=16)",
+        "bot": "bazi 15.0% (n=20)",
+        "rank": [
+          "liuyao:68.8/16",
+          "logit:60.7/28",
+          "coin:60.5/76",
+          "cezi:59.1/44",
+          "ziwei:55.6/18",
+          "mom:45.6/57",
+          "meanrev:44.3/70",
+          "mom5:42.1/57",
+          "ens:39.6/53",
+          "baseZhi:33.3/9",
+          "bazi:15.0/20"
+        ]
+      },
+      "90d": {
+        "top": "liuyao 68.8% (n=16)",
+        "bot": "bazi 15.0% (n=20)",
+        "rank": [
+          "liuyao:68.8/16",
+          "logit:60.7/28",
+          "coin:60.5/76",
+          "cezi:59.1/44",
+          "ziwei:55.6/18",
+          "mom:45.6/57",
+          "meanrev:44.3/70",
+          "mom5:42.1/57",
+          "ens:39.6/53",
+          "baseZhi:33.3/9",
+          "bazi:15.0/20"
+        ]
+      },
+      "365d": {
+        "top": "liuyao 68.8% (n=16)",
+        "bot": "bazi 15.0% (n=20)",
+        "rank": [
+          "liuyao:68.8/16",
+          "logit:60.7/28",
+          "coin:60.5/76",
+          "cezi:59.1/44",
+          "ziwei:55.6/18",
+          "mom:45.6/57",
+          "meanrev:44.3/70",
+          "mom5:42.1/57",
+          "ens:39.6/53",
+          "baseZhi:33.3/9",
+          "bazi:15.0/20"
+        ]
+      },
+      "distinctTop": [
+        "liuyao"
+      ],
+      "distinctBot": [
+        "bazi"
+      ]
+    },
+    "bootstrap": {
+      "windowDays": 90,
+      "pools": [
+        "bazi n=20",
+        "cezi n=44",
+        "coin n=76",
+        "ens n=53",
+        "liuyao n=16",
+        "logit n=28",
+        "meanrev n=70",
+        "mom n=57",
+        "mom5 n=57",
+        "ziwei n=18"
+      ],
+      "top1Prob": [
+        [
+          "liuyao",
+          56
+        ],
+        [
+          "logit",
+          14.8
+        ],
+        [
+          "ziwei",
+          10.7
+        ],
+        [
+          "coin",
+          9.4
+        ],
+        [
+          "cezi",
+          9
+        ]
+      ]
+    },
+    "magnitude": {
+      "n": 634,
+      "corrPredVsActual": -0.007,
+      "r2": 0,
+      "mae": 0.671,
+      "bias": -0.274,
+      "buckets": [
+        {
+          "predAvg": -0.689,
+          "absAvg": 0.61,
+          "n": 126
+        },
+        {
+          "predAvg": -0.134,
+          "absAvg": 0.594,
+          "n": 126
+        },
+        {
+          "predAvg": -0.008,
+          "absAvg": 0.583,
+          "n": 126
+        },
+        {
+          "predAvg": 0.059,
+          "absAvg": 0.549,
+          "n": 126
+        },
+        {
+          "predAvg": 0.286,
+          "absAvg": 0.547,
+          "n": 130
+        }
+      ],
+      "monotone": false
+    }
+  }
+}
