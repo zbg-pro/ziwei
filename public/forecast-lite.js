@@ -117,7 +117,7 @@ function renderL1(verdict, stats, status) {
     const ruleTxt = `分歧规则：有第二源时最大价差 > ${sm.thresholdPct}% 标数据可疑、不计成绩${sm.legacy ? '；历史记录未单独登记来源' : ''}`;
     settleHtml = `<div class="ev-kv" style="margin-top:8px">
         <div><span class="k">来源</span><span class="v">${esc(srcTxt)}</span></div>
-        <div><span class="k">校验结果</span><span class="v"><span class="ev-pill ${decCls}">${esc(decTxt)}</span></span></div>
+        <div><span class="k">校验结果</span><span class="v"><span class="ev-pill${decCls ? ' ' + decCls : ''}">${esc(decTxt)}</span></span></div>
         <div><span class="k">上一期目标收线</span><span class="v">${esc(utcText(sm.closeTs))}</span></div>
         <div><span class="k">结算写入</span><span class="v">${esc(utcText(sm.scoredAt))}</span></div>
       </div>
