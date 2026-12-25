@@ -1229,11 +1229,22 @@ if (fs.existsSync(hoFile)) {
 
   ok(/tp\('edge', '超额\/及格线'\)/.test(rankSrc) && /tp\('netPerBet', '扣成本\/笔·需命中'\)/.test(rankSrc),
     '排行表把"及格线（同批最优单边）"和"需命中%"并入超额/扣成本两列，不再多加两列把表挤烂');
+  // 1d 页的时区切换必须真的改页面（以前只改按钮文案，内容纹丝不动）
+  const coreSrc = fs.readFileSync(path.join(root, 'public', 'forecast', 'core.js'), 'utf8');
+  const fcSrc = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8');
+  const vdSrc = fs.readFileSync(path.join(root, 'public', 'forecast', 'views', 'verdict.js'), 'utf8');
+  ok(/北京时段 · 次日 08:00 收/.test(coreSrc) && /UTC 日 · 00:00 收/.test(coreSrc),
+    '日线的时区标签随切换变（UTC 日 00:00 收 / 北京次日 08:00 收）');
+  ok(/export const daySpan/.test(coreSrc) && /daySpan\(t\.ts\)/.test(fcSrc) && /daySpan\(r\.target_ts\)/.test(fcSrc),
+    '脉动表与明细表的日线时段列改用 daySpan，跟随 state.tz');
+  ok(!/'UTC 日' : state\.tz/.test(fcSrc) && !/d\.horizon === '1d' \? 'UTC 日'/.test(fcSrc), '不再有把日线时段写死成"UTC 日"的分支');
+  ok(/北京 \$\{bjFull\(v\.targetTs\)/.test(vdSrc), '结论卡的日线时段在北京模式下以北京时间为准');
+  ok(/bjFull\(endTs \+ 600e3\)\.slice\(5, 16\)\} 北京/.test(fcSrc), '待结算的预计时刻也随切换（UTC 00:10 / 北京 08:10）');
   ok(/同批最优单边：在这些时段里永远押涨/.test(rankSrc) && /打平成本需命中：这个周期表态时段平均动/.test(rankSrc),
     '两个小字数值都带悬停解释（及格线怎么取、需命中怎么算）');
   ok(/成本门槛：这个周期表态时段平均动/.test(rankSrc) && /不适合据此下单/.test(rankSrc), '排行底部按周期报成本门槛（口径=表态时段），1h 明说不适合下单');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 15 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 20 组断言）');
 process.exit(bad ? 1 : 0);

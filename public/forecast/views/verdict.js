@@ -319,8 +319,11 @@ function renderVerdict(v, hint) {
   const span = state.horizon === '1h'
     ? `该小时 <b>北京 ${bjFull(v.targetTs).slice(11, 16)}–${bjFull(v.targetTs + 3600e3).slice(11, 16)}</b>`
       + `<span class="mutedsm"> · UTC ${stampFull(v.targetTs).slice(11, 16)}–${stampFull(v.targetTs + 3600e3).slice(11, 16)}</span>`
-    : `该日 <b>${stampFull(v.targetTs).slice(0, 10)}（UTC 日）</b>`
-      + `<span class="mutedsm"> ＝ 北京 ${bjFull(v.targetTs).slice(5, 16)} → ${bjFull(v.targetTs + 86400e3).slice(5, 16)}</span>`;
+    : (state.tz === 'utc'
+      ? `该日 <b>${stampFull(v.targetTs).slice(0, 10)}（UTC 日，00:00 收）</b>`
+        + `<span class="mutedsm"> ＝ 北京 ${bjFull(v.targetTs).slice(5, 16)} → ${bjFull(v.targetTs + 86400e3).slice(5, 16)}</span>`
+      : `该日 <b>北京 ${bjFull(v.targetTs).slice(5, 16)} → ${bjFull(v.targetTs + 86400e3).slice(5, 16)}</b>`
+        + `<span class="mutedsm"> ＝ UTC 日 ${stampFull(v.targetTs).slice(0, 10)}（08:00 北京时间收线）</span>`);
   $('vdTime').innerHTML = span;
   // 成熟度已经在上面用进度条说过了，正文里不重复（复制/导出的纯文本仍保留这句）
   $('vdLines').innerHTML = (v.lines || []).filter((l) => !/^证据成熟度：/.test(l)).map((l) => {

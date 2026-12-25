@@ -2,8 +2,8 @@
 // 业务主线：今天怎么看 → 逐期谁对谁错 → 长期谁靠谱 → 原始明细/运维。
 import {
   $, METHODS, BASELINES, MARKET, M, CAT_LABEL, DASH, dashOf, ALL_IDS,
-  state, fmt, signed, cls, arrow, pad2, dayOf, hourOf, stampOf, tzTag, esc, BJ_OFF,
-  api, msg, table, TIPS, tp, whyOf, downloadCsv, utcText, bjText,
+  state, fmt, signed, cls, arrow, pad2, dayOf, hourOf, stampOf, tzTag, daySpan, esc, BJ_OFF,
+  api, msg, table, TIPS, tp, whyOf, downloadCsv, utcText, bjText, bjFull,
 } from './forecast/core.js';
 import { renderRank } from './forecast/views/rank.js';
 import {
@@ -1187,16 +1187,18 @@ async function renderPulse() {
         // 日线的 K 线按 UTC 日切，所以结算时刻也说 UTC：次日 00:10
         : `<span class="muted">待结算</span> <span class="mutedsm">约 ${d.horizon === '1h'
           ? hmOf(endTs + leadMin * 60e3)
-          : `${new Date(endTs).toISOString().slice(5, 10)} 00:10 UTC`}</span>`;
+          : (state.tz === 'utc'
+            ? `${new Date(endTs).toISOString().slice(5, 10)} 00:10 UTC`
+            : `${bjFull(endTs + 600e3).slice(5, 16)} 北京`)}</span>`;
     const actual = t.actual === null || t.actual === undefined ? '—' : `<span class="${cls(t.actual)}">${signed(t.actual)}</span>`;
     const span1 = d.horizon === '1h'
       ? `${dayOfTz(t.ts)} ${hmOf(t.ts)}<span class="mutedsm">–${hmOf(endTs)}</span>`
-      : `${stampOf(t.ts)}<span class="mutedsm">（UTC 日 00:00–24:00）</span>`;
+      : daySpan(t.ts);
     return [span1, kind, String(t.n), when, settled, actual, `<span class="mutedsm">${t.codeVer}</span>`];
   });
   $('pulseTargets').innerHTML = rows.length
-    ? table(rows, [`时段（${d.horizon === '1d' ? 'UTC 日' : state.tz === 'utc' ? 'UTC' : '北京时间'}）`, '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
-      + `<p class="hint mutedsm" style="margin:6px 0 0">一行是一个时段：建仓机会来自"这个时段往哪走"，时段收线后才能对答案。小时线 11:00 那行＝11:00–12:00 这一小时，12:00 收线、12:05 结算，所以 11:20 看到"待结算"是正常的。</p>`
+    ? table(rows, [`时段（${tzTag()}）`, '类型', '预测条数', '落库时机', '结算', '实际涨跌', '代码版本'])
+      + `<p class="hint mutedsm" style="margin:6px 0 0">一行是一个时段：建仓机会来自"这个时段往哪走"，时段收线后才能对答案。小时线 11:00 那行＝11:00–12:00 这一小时，12:00 收线、12:05 结算，所以 11:20 看到"待结算"是正常的。日线的日期永远按 UTC 日标（K 线就按 UTC 切），切到北京后时段列给你的是这一期对应的北京 24 小时。</p>`
     : '<div class="muted">最近没有预测记录。</div>';
 
   const nameCn = { fetch: '抓行情', verify: '行情校验', predict: '预测', settle: '结算', wait: '等收线', market: '市场快照', backup: '备份', push: '每日信', verdict: '结论推送', move: '异动快报', tick: '心跳', alert: '掉线告警' };
@@ -1226,7 +1228,7 @@ async function renderDetail() {
   const rowsHtml = rows.map((r) => {
     const m = M[r.model] || { name: r.model, color: '#888' };
     return [
-      stampOf(r.target_ts),
+      state.horizon === '1d' ? daySpan(r.target_ts) : stampOf(r.target_ts),
       `<span style="color:${m.color}">●</span> ${m.name}`,
       `<span class="${cls(r.pct_pred)}">${signed(r.pct_pred)}</span>`,
       r.actual_pct === null ? '<span class="muted">未结算</span>' : `<span class="${cls(r.actual_pct)}">${signed(r.actual_pct)}</span>`,
@@ -1236,7 +1238,7 @@ async function renderDetail() {
       r.suspicious ? '<span class="badge warn">可疑</span>' : '',
     ];
   });
-  $('detailTable').innerHTML = table(rowsHtml, [`时段（${state.horizon === '1d' ? 'UTC 日' : tzTag()}）`, '方法', '预测', '实际', '方向', '误差', '', '']);
+  $('detailTable').innerHTML = table(rowsHtml, [`时段（${tzTag()}）`, '方法', '预测', '实际', '方向', '误差', '', '']);
 }
 
 // L4：明细一键导出 CSV（当前周期 + 当前筛选，最多 500 条）

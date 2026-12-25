@@ -97,7 +97,15 @@ export const hourOf = (ts) => hm00(state.tz === 'utc' ? ts : ts + BJ_OFF);      
 export const bjFull = (ts) => new Date(ts + BJ_OFF).toISOString().slice(0, 16).replace('T', ' ');
 export const stampOf = (ts) => (state.horizon === '1h' ? hourOf(ts) : dayOf(ts));
 // 坐标轴/浮层里标注“这是哪个时区的时间”
-export const tzTag = () => (state.horizon === '1h' ? (state.tz === 'utc' ? 'UTC' : '北京时间') : 'UTC 日');
+// 日线这一档：K 线永远按 UTC 日切（数据就是这么存的，不能平移），
+// 所以切换时区不改日期，只改“这一期在本地是几点开盘/收线”——UTC 是 00:00 收，北京是 08:00 收。
+export const tzTag = () => (state.horizon === '1h'
+  ? (state.tz === 'utc' ? 'UTC' : '北京时间')
+  : (state.tz === 'utc' ? 'UTC 日 · 00:00 收' : '北京时段 · 次日 08:00 收'));
+// 日线的“这一期占哪段时间”，跟着时区切换走（明细/脉动表的时段列用）
+export const daySpan = (ts) => (state.tz === 'utc'
+  ? `${dayOf(ts)}<span class="mutedsm"> 00:00–24:00 UTC</span>`
+  : `${bjFull(ts).slice(5, 16)}<span class="mutedsm"> → ${bjFull(ts + 86400e3).slice(5, 16)}（北京）</span>`);
 export const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 export async function api(path, body) {
