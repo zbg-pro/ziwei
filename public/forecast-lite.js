@@ -39,15 +39,32 @@ async function api(path) {
 function renderL0(cur, last) {
   // 本期还未收盘时，先给"本期怎么押"的一句话；上一期已结算结论放进小字，不抢主线。
   const shown = cur || last;
-  const el = $('l0state');
-  el.textContent = cur ? `本期 · ${LABEL[cur.state] || cur.state}` : '暂无本期记录';
-  el.className = `state ${STATE_CLASS[shown?.state] || ''}`;
-  $('l0title').textContent = shown?.title || '暂无结论';
-  $('l0line').textContent = shown?.lines?.[0] ? bjTimeText(shown.lines[0]) : '后台还没有生成该周期的结论。';
+  const pending = shown?.state === 'pending';
+  const span = shown?.targetTs ? stamp(shown.targetTs, state.horizon) : '';
+  const ls = shown?.lines || [];
 
-  // 这行只放"哪一期、上一期怎么样"：方向分布留给 L1 第一块，别在 L0 就把下面的内容说完
+  // 未收盘时"未收盘"三个字以前会在徽章/标题/正文里各出现一次，等于三行都在说"还没收盘"，
+  // 读者得不到任何信息。所以：徽章只说状态，标题点明是哪一期，正文换成"各家怎么押"这条真内容。
+  const el = $('l0state');
+  el.textContent = shown ? (LABEL[shown.state] || shown.state) : '暂无本期记录';
+  el.className = `state ${STATE_CLASS[shown?.state] || ''}`;
+  $('l0title').textContent = pending
+    ? `本期${span ? `（${span}）` : ''}还没收盘，先看各家怎么押`
+    : (shown?.title || '暂无结论');
+  const dirLine = pending ? ls.find((l) => /条预测|看涨/.test(l)) : null;
+  // L1 会把"看涨/看跌/看平/弃权"逐项铺开，这一层只给一句能当结论读的话：多空有没有拉开
+  const duo = dirLine && dirLine.match(/看涨\s*(\d+)\s*\/\s*看跌\s*(\d+)/);
+  let brief = dirLine ? bjTimeText(dirLine) : '';
+  if (duo) {
+    const d = Number(duo[1]) - Number(duo[2]);
+    brief = `这一小时 ${duo[1]} 条押涨、${duo[2]} 条押跌`
+      + `${Math.abs(d) <= 1 ? '——多空几乎对半，各家没拉开分歧' : d > 0 ? '——押涨的占多数' : '——押跌的占多数'}`
+      + '，收盘后自动换成谁对谁错。';
+  }
+  $('l0line').textContent = brief || (ls[0] ? bjTimeText(ls[0]) : '后台还没有生成该周期的结论。');
+
+  // 这一行只补"上一期怎么样"：本期的时段已经在标题里，别重复
   const bits = [];
-  if (shown?.targetTs) bits.push(`本期：${stamp(shown.targetTs, state.horizon)}`);
   if (last && last.targetTs !== cur?.targetTs) {
     bits.push(`上一期（${stamp(last.targetTs, state.horizon)}）：${LABEL[last.state] || last.state}`);
   }

@@ -1102,8 +1102,9 @@ if (fs.existsSync(hoFile)) {
   ok(/class="old to-old" href="\/forecast\?h=1d"/.test(liteHtml) && /a\.to-old/.test(liteJs) && /forecast\?h=\$\{horizon\}/.test(liteJs)
     && /new URLSearchParams\(location\.search\)\.get\('h'\)/.test(liteJs),
     '简洁版链接回旧页面并同步当前周期');
-  ok(['cur.state', 'last.state', 'stats.dataSpanDays', 'stats.vers', 'm.tier', 'm.dirN', 'm.hitRate', 'm.netPerBet', 'dir_pred', 'p_up', 'pct_pred']
-    .every((k) => liteJs.includes(k)), '简洁版取值字段与后端接口一致（含 tier/exec 口径/逐条预测字段）');
+  ok(['last.state', 'stats.dataSpanDays', 'stats.vers', 'm.tier', 'm.dirN', 'm.hitRate', 'm.netPerBet', 'dir_pred', 'p_up', 'pct_pred']
+    .every((k) => liteJs.includes(k)) && /\.state\b/.test(liteJs) && /verdict\.cur/.test(liteJs),
+    '简洁版取值字段与后端接口一致（含 state/tier/exec 口径/逐条预测字段）');
   ok(liteJs.includes('/api/fc/divine') && /id="l3divine"/.test(liteHtml) && liteJs.includes('sc.tian') && liteJs.includes('sc.di') && liteJs.includes('a.placebo'),
     '简洁版接入三才明细接口并展示天时/地利/人和与 placebo 对照');
   ok(/\.ev-item/.test(liteHtml) && /\.ev-kv/.test(liteHtml) && /class="ev-item"/.test(liteJs) && /class="ev-kv"/.test(liteJs)
@@ -1244,11 +1245,21 @@ if (fs.existsSync(hoFile)) {
     const vs = fs.readFileSync(path.join(root, 'forecast', 'version.mjs'), 'utf8');
     ok(/\(exclude\)data/.test(vs), '版本号 -dirty 只看代码，不被每分钟都在变的 data/ 污染');
   }
+  // L0 未收盘时不能三行都在说"还没收盘"（旧写法徽章/标题/正文各说一次，等于没给信息）
+  {
+    const liteSrc2 = fs.readFileSync(path.join(root, 'public', 'forecast-lite.js'), 'utf8');
+    ok(/本期\$\{span \? `（\$\{span\}）` : ''\}还没收盘，先看各家怎么押/.test(liteSrc2),
+      '简洁版 L0 未收盘时标题点明"是哪一期"，不只报三个字"未收盘"');
+    ok(/ls\.find\(\(l\) => \/条预测\|看涨\//.test(liteSrc2) && /收盘后自动换成谁对谁错/.test(liteSrc2) && /各家没拉开分歧/.test(liteSrc2),
+      '简洁版 L0 未收盘时正文给"各家怎么押"的分布，而不是一句空话');
+    ok(/el\.textContent = shown \? \(LABEL\[shown\.state\]/.test(liteSrc2),
+      '徽章只说状态，不再重复"本期 ·"三个字');
+  }
   ok(/同批最优单边：在这些时段里永远押涨/.test(rankSrc) && /打平成本需命中：这个周期表态时段平均动/.test(rankSrc),
     '两个小字数值都带悬停解释（及格线怎么取、需命中怎么算）');
   ok(/成本门槛：这个周期表态时段平均动/.test(rankSrc) && /不适合据此下单/.test(rankSrc), '排行底部按周期报成本门槛（口径=表态时段），1h 明说不适合下单');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组断言）');
 process.exit(bad ? 1 : 0);
