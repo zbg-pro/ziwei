@@ -36,7 +36,23 @@ async function api(path) {
   return res.json();
 }
 
-function renderL0(cur, last) {
+// 波动档位：只说"现在风多大"，不说"会动多少"。口径见 forecast/domain/vol.mjs
+function renderVol(v) {
+  const el = $('l0vol');
+  if (!el) return;
+  if (!v || v.error || !v.env || v.env.idx === null || v.env.idx === undefined) { el.hidden = true; return; }
+  const lv = v.levels[v.env.idx];
+  const quiet = v.levels[0];
+  const ratio = (lv.meanAbs && quiet.meanAbs && quiet.meanAbs > 0)
+    ? `，是安静档（${fmt(quiet.meanAbs, 2)}%）的 ${(lv.meanAbs / quiet.meanAbs).toFixed(1)} 倍` : '';
+  const segs = v.levels.map((l, i) => `<span class="vb-seg${i === v.env.idx ? ' on' : ''}">${esc(l.level)}</span>`).join('');
+  el.innerHTML = `<div class="vb-row"><span class="vb-k">风级</span><span class="vb-bar">${segs}</span></div>`
+    + `<div class="vb-txt">现在处在 <b>${esc(v.env.level)}</b>：这一档历史上平均动 ${fmt(lv.meanAbs, 2)}%${ratio}。</div>`
+    + `<div class="vb-note">${esc(v.note || '')}</div>`;
+  el.hidden = false;
+}
+
+function renderL0(cur, last, vol) {
   // 本期还未收盘时，先给"本期怎么押"的一句话；上一期已结算结论放进小字，不抢主线。
   const shown = cur || last;
   const pending = shown?.state === 'pending';
@@ -70,6 +86,7 @@ function renderL0(cur, last) {
     bits.push(`上一期（${stamp(last.targetTs, state.horizon)}）：${LABEL[last.state] || last.state}`);
   }
   $('l0meta').innerHTML = bits.map((b) => `<span>${esc(b)}</span>`).join('');
+  renderVol(vol);
 }
 
 const bjOf = (v) => {
@@ -317,13 +334,14 @@ async function load(horizon, silent) {
   } catch {}
   const windowDays = horizon === '1d' ? 365 : 90;
   try {
-    const [verdict, stats, status, divine] = await Promise.all([
+    const [verdict, stats, status, divine, vol] = await Promise.all([
       api(`/api/fc/verdict?horizon=${horizon}`),
       api(`/api/fc/stats?horizon=${horizon}&window=${windowDays}&scope=live`),
       api('/api/fc/status'),
       api(`/api/fc/divine?horizon=${horizon}&window=${windowDays}`),
+      api(`/api/fc/vol?horizon=${horizon}`),
     ]);
-    renderL0(verdict.cur, verdict.last);
+    renderL0(verdict.cur, verdict.last, vol);
     renderL1(verdict, stats, status);
     renderL2(stats);
     renderL3(verdict, stats, status, divine);

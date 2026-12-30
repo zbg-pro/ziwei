@@ -37,6 +37,15 @@
   .state.bad { background: #f6ded6; color: var(--bad); }
   #l0title { font-size: 1.28rem; margin: 2px 0 6px; line-height: 1.35; }
   #l0line { margin: 0; color: var(--ink); }
+  .vol { margin: 10px 0 2px; padding: 8px 10px; background: var(--soft); border-radius: 10px; }
+  .vb-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .vb-k { font-size: .74rem; color: var(--sub); letter-spacing: .04em; }
+  .vb-bar { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--card); }
+  .vb-seg { padding: 2px 10px; font-size: .74rem; color: var(--sub); border-right: 1px solid var(--line); }
+  .vb-seg:last-child { border-right: 0; }
+  .vb-seg.on { background: var(--accent); color: #fff; font-weight: 600; }
+  .vb-txt { font-size: .86rem; color: var(--ink); margin-top: 6px; }
+  .vb-note { font-size: .76rem; color: var(--sub); margin-top: 3px; }
   .meta { margin-top: 8px; font-size: .76rem; color: var(--sub); display: flex; gap: 12px; flex-wrap: wrap; }
   .cards { display: grid; grid-template-columns: 1fr; gap: 10px; }
   @media (min-width: 720px) { .cards { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); } }
@@ -104,6 +113,7 @@
     <div id="l0state" class="state">读取中…</div>
     <h2 id="l0title">正在读取预测台…</h2>
     <p id="l0line"></p>
+    <div id="l0vol" class="vol" hidden></div>
     <div id="l0meta" class="meta"></div>
     <p class="tznote">时间一律北京时间（K 线按 UTC 切，两者差 8 小时）。<span id="fresh" title="页面每 60 秒自己检查一次；有新预测/新结算才重绘">自动更新中…</span></p>
     <a class="next" href="#l1">想知道凭什么？往下看 ② 三条依据 ↓</a>

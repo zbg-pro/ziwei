@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import * as q from './infra/db.mjs';
 import * as vd from './domain/verdict.mjs';
+import * as vol from './domain/vol.mjs';
 import { SETTLE_PRIMARY, SETTLE_RULE, SETTLE_SPREAD_MAX_PCT, settlementOf } from './domain/settlement.mjs';
 import { CODE_VER } from './version.mjs';
 
@@ -29,6 +30,7 @@ export function createRoutes(ctx) {
   const windowOf = (v) => Math.max(1, Math.min(3650, Number(v) || 30));
   // 口径：live=只看赛前真实预测（默认，唯一能当成绩的）；rerun=赛前+补算；all=再加模拟
   const scopeOf = (v) => (v === 'all' || v === 'rerun' ? v : 'live');
+  const volCache = {};
 
   return async function handle(req, res, url) {
     const p = url.pathname;
@@ -233,6 +235,18 @@ export function createRoutes(ctx) {
       const h = horizonOf(url.searchParams.get('horizon'));
       const limit = Math.min(60, Number(url.searchParams.get('limit')) || 14);
       return json(res, e.pulse(h, limit));
+    }
+
+    // 波动档位：只描述"现在风多大"（当前档位 + 各档历史均值 + 打平门槛），不猜单根涨跌幅。
+    // 8900 根 1h 全量扫一遍约几毫秒，60 秒内存缓存足够，别每次请求都读库。
+    if (p === '/api/fc/vol') {
+      const h = horizonOf(url.searchParams.get('horizon'));
+      const hit = volCache[h];
+      if (!hit || Date.now() - hit.at > 60e3) {
+        const rows = db.prepare(`SELECT close FROM candles WHERE exchange='binance' AND symbol='BTCUSDT' AND interval=? ORDER BY ts`).all(h);
+        volCache[h] = { at: Date.now(), data: vol.buildVol(vol.absSeries(rows), h) };
+      }
+      return json(res, { ...(volCache[h].data || { horizon: h, error: '样本不足' }), codeVer: CODE_VER });
     }
 
     // 结论：默认给"当前这一期"+"最近一期已结算"，也可以按 ts / date+hour 指定，或列历史

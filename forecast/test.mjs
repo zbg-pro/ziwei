@@ -8,6 +8,7 @@ import { openDb, saveForecast, recentScores, backup, listBackups, pruneBackups, 
 import { Engine, pAboveHalf, bhQ, mcnemar, CANDLE_RETENTION_DAYS, needWinRate } from './engine.mjs';
 import { tierOf, CORE, promotionOf, tierFor, PROMOTION_RULE } from './verdict.mjs';
 import { ledgerOf, costSweep, execRawOf, SLIPPAGE_PCT } from './ledger.mjs';
+import { needWinOf, breakEvenOf, buildVol, absSeries, ROUND_COST_PCT } from './vol.mjs';
 import { diScore, renScore, sancaiScore, SANCAI_VERSION, SANCAI_WEIGHTS } from './sancai.mjs';
 import { placeboTest } from './placebo.mjs';
 import { parseCandles } from './sources.mjs';
@@ -1219,6 +1220,33 @@ if (fs.existsSync(hoFile)) {
   ok(Math.abs(needWinRate(1.649, 0.15) - 54.55) < 0.05, '日线打平门槛 ≈54.5%（平均|r| 1.649%）', String(needWinRate(1.649, 0.15)));
   ok(needWinRate(0, 0.15) === null && needWinRate(null, 0.15) === null, '没有波动数据时门槛给 null，不瞎算');
 
+  // 波动档位（状态牌）：打平公式与档位单调性
+  ok(ROUND_COST_PCT === 0.15, '往返成本 0.15%（0.1 手续费 + 0.05 滑点）', String(ROUND_COST_PCT));
+  ok(Math.abs(needWinOf(0.15, 0.15) - 100) < 1e-9, '平均|r| 正好等于成本 → 打平需 100% 命中', String(needWinOf(0.15, 0.15)));
+  ok(breakEvenOf(0.5) === null, '胜率 50%（含以下）时加成本永远打不平，返回 null 不瞎给数');
+  ok(Math.abs(breakEvenOf(0.56) - 1.25) < 1e-9, '胜率 56% → 打平需单根动 1.25%（8.3 倍成本）', String(breakEvenOf(0.56)));
+  ok(Math.abs(breakEvenOf(0.6) - 0.75) < 1e-9, '胜率越高需要的行情越小：60% → 0.75%');
+  {
+    // 造一组已知分布：25% 很静、50% 中间、15% 活跃、10% 剧烈
+    const xs = [];
+    for (let i = 0; i < 250; i++) xs.push(0.03);
+    for (let i = 0; i < 500; i++) xs.push(0.21);
+    for (let i = 0; i < 150; i++) xs.push(0.53);
+    for (let i = 0; i < 100; i++) xs.push(1.2);
+    const v1 = buildVol(xs, '1h');
+    ok(v1 && v1.levels.map((l) => l.n).join(',') === '250,500,150,100', '1h 成本锚按 0.15/0.30/0.60 切档', v1 && v1.levels.map((l) => l.n).join(','));
+    ok(v1.levels.every((l) => l.meanAbs === null || Number.isFinite(l.meanAbs)), '每档都给出历史均值');
+    ok(v1.levels[0].meanAbs < v1.levels[1].meanAbs && v1.levels[1].meanAbs < v1.levels[2].meanAbs && v1.levels[2].meanAbs < v1.levels[3].meanAbs,
+      '档位越高实际平均|涨跌|越大（单调，这是"状态牌"唯一成立的前提）');
+    ok(v1.levels[0].needWinPct > 100 && v1.levels[3].needWinPct < 60, '安静档打平需 >100% 命中、剧烈档 <60%', `${v1.levels[0].needWinPct}/${v1.levels[3].needWinPct}`);
+    ok(Math.abs(v1.edges[0] - 0.15) < 1e-9 && Math.abs(v1.edges[2] - 0.6) < 1e-9, '1h 边界 = 1×/2×/4× 成本');
+    const v2 = buildVol(xs, '1d');
+    ok(v2.anchor === 'quantile' && Math.abs(v2.edges[1] - 0.21) < 1e-9, '日线改用分位锚（75% 分位），不用成本锚', JSON.stringify(v2.edges));
+    ok(buildVol(xs.slice(0, 50), '1h') === null, '样本 <100 根直接返回 null，不硬撑');
+    const series = absSeries([{ close: 100 }, { close: 101 }, { close: 99.99 }]);
+    ok(series.length === 2 && Math.abs(series[0] - 1) < 1e-6, 'absSeries 逐根算 |涨跌|%，跳过第一根', JSON.stringify(series));
+  }
+
   // 组合必须"概率 → 幅度"，不能再对三个模型的幅度直接加权（量级差 50 倍会垄断方向）
   ok(/raw\.ens = \{ p: pEns, pct: ensPct, dir: dirOf\(ensPct\) \}/.test(modelsSrc), 'ens 的方向/幅度从混合概率派生');
   ok(!/pctEns = wl \* raw\.logit\.pct/.test(modelsSrc), 'ens 不再对量级不同的幅度直接加权');
@@ -1283,5 +1311,5 @@ if (fs.existsSync(hoFile)) {
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组 + 自动更新 10 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组 + 自动更新 10 组 + 波动档位 12 组断言）');
 process.exit(bad ? 1 : 0);
