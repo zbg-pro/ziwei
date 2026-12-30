@@ -174,10 +174,17 @@ export function saveScore(db, forecastId, s) {
       s.sourceMeta ? JSON.stringify(s.sourceMeta) : null);
 }
 
-// 某模型最近 N 条已结算记录的 Brier / 命中，用于组合权重和成绩单
-export function recentScores(db, model, horizon, n = 60) {
+// 某模型最近 N 条已结算记录的 Brier / 命中，用于组合权重和成绩单。
+// beforeTs 必须传"正在预测的那一期"：补跑（rerun）时如果不加这条，
+// 就会拿目标时刻之后才结算的成绩去决定当时的组合权重 —— 那是前视泄漏，补出来的线会假性好看。
+export function recentScores(db, model, horizon, n = 60, beforeTs = null) {
+  if (beforeTs === null || beforeTs === undefined) {
+    return db.prepare(`SELECT s.* FROM scores s JOIN forecasts f ON f.id = s.forecast_id
+      WHERE f.model=? AND f.horizon=? AND f.sim=0 ORDER BY f.target_ts DESC LIMIT ?`).all(model, horizon, n);
+  }
   return db.prepare(`SELECT s.* FROM scores s JOIN forecasts f ON f.id = s.forecast_id
-    WHERE f.model=? AND f.horizon=? AND f.sim=0 ORDER BY f.target_ts DESC LIMIT ?`).all(model, horizon, n);
+    WHERE f.model=? AND f.horizon=? AND f.sim=0 AND f.target_ts<? ORDER BY f.target_ts DESC LIMIT ?`)
+    .all(model, horizon, beforeTs, n);
 }
 
 // ---------- 备份 ----------

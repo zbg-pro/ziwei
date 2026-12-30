@@ -153,7 +153,7 @@ export class Engine {
       q.logJob(this.db, 'predict', horizon, false, `K 线不足（${rows.length}）`);
       return { ok: false, reason: `K 线不足（${rows.length}）` };
     }
-    const weights = this.ensWeights(horizon);
+    const weights = this.ensWeights(horizon, targetTs);
     // 区间宽度按各模型自己的历史残差 80 分位来定（只看本期之前已结算的行，绝不看未来）
     const residQ = this.residQuantiles(horizon, targetTs);
     // 市场线（B1）：拿不到就返回 null，predictAll 里就不出这一条，不插废票
@@ -246,10 +246,10 @@ export class Engine {
   // ens 的权重：近 60 条已结算 Brier 的"技能分"，再压到 [0.3, 1.7]。
   // 原来直接用 1/Brier：只要某个模型最近几十次运气好（Brier 0.20），权重就 5 倍于别人，
   // 组合被单一模型绑走，等于"追着最近手气好的跑"。现在改成线性技能 + 上下限。
-  ensWeights(horizon) {
+  ensWeights(horizon, targetTs = null) {
     const w = {};
     for (const m of ['logit', 'mom5', 'meanrev']) {
-      const rows = q.recentScores(this.db, m, horizon, 60).filter((r) => Number.isFinite(r.brier));
+      const rows = q.recentScores(this.db, m, horizon, 60, targetTs).filter((r) => Number.isFinite(r.brier));
       if (!rows.length) { w[m] = 1; continue; }
       const b = rows.reduce((s, r) => s + r.brier, 0) / rows.length;
       // 0.25 = 抛硬币水平；比它好 → 加权，比它差 → 减权，幅度锁死在 ±0.7
@@ -937,6 +937,20 @@ export class Engine {
           const p = Math.min(0.99, Math.max(0.01, r.p_up));
           return -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
         });
+      // ① 全量口径的 Brier：所有非平盘时段都算，弃权按 p=0.5 记。
+      // 现在页面用的 brier 只在"真表态"的行上算，各模型分母不同 → 0.26 与 0.27 不可比，
+      // 换个口径 Top3 就会翻（2026-12-30 实测：baseZhi 表态口径第一，全量口径掉出前三）。
+      const nonFlat = xs.filter((r) => Number.isFinite(r.p_up) && r.dir_actual !== 'flat');
+      const brierFull = nonFlat.length
+        ? round(nonFlat.reduce((a, r) => a + (r.p_up - (r.dir_actual === 'up' ? 1 : r.dir_actual === 'down' ? 0 : 0.5)) ** 2, 0) / nonFlat.length, 4)
+        : null;
+      // ⑤ 对照"永远押涨"：在它自己表过态的时段上配对，数"模型对基线错"(b) 与"基线对模型错"(c)。
+      // 为什么必须有这一条：只问"命中率是否 >50%"的话，牛市里 55% 的全押涨基线会让所有模型显得有意义。
+      // 2026-12-30 实测 1h：10 个模型命中 32.6%~51.6%，全低于 alwaysUp 的 55.4%，bazi/ens 显著更差。
+      const basePairs = xs.filter((r) => r.hit_dir !== null && r.dir_actual !== 'flat');
+      const upOnlyModel = basePairs.filter((r) => r.hit_dir === 1 && r.dir_actual !== 'up').length;
+      const upOnlyBase = basePairs.filter((r) => r.hit_dir === 0 && r.dir_actual === 'up').length;
+      const mcUp = basePairs.length ? mcnemar(upOnlyModel, upOnlyBase) : null;
       const bets = xs.filter((r) => r.hit_dir !== null && Number.isFinite(r.actual_pct) && (r.dir_pred === 'up' || r.dir_pred === 'down'));
       // 逐笔"毛收益"：D2 起新结算行按目标 K 线「开盘进 → 收盘出」算（真实可成交口径），
       // 旧行没有 actual_open 时回退 close-to-close（actual_pct）——不从可变的 candles 表补算，
@@ -985,6 +999,13 @@ export class Engine {
         })(),
         probN: probRows.length,
         brier: avgOf(probRows, 'brier', 4),
+        brierFull,                                                   // 全量口径（弃权按 0.5）—— 页面默认展示这个
+        probCoveragePct: nonFlat.length ? round((probRows.length / nonFlat.length) * 100, 1) : null,
+        // vs 永远押涨：差几个点 + 配对 p。正值且 q<0.05 才算"真的赢过闭眼押涨"
+        vsUpPt: basePairs.length ? round(((upOnlyModel - upOnlyBase) / basePairs.length) * 100, 1) : null,
+        vsUpP: mcUp && Number.isFinite(mcUp.p) ? round(mcUp.p, 4) : null,
+        vsUpB: upOnlyModel,
+        vsUpC: upOnlyBase,
         logLoss: lls.length ? round(lls.reduce((a, b) => a + b, 0) / lls.length, 4) : null,
         coverage: pctOf(xs, 'in_interval'),
         hitRateStrict: n ? round((hit / n) * 100, 1) : null,   // 严口径：弃权也当错
@@ -1045,6 +1066,16 @@ export class Engine {
       m.pValue = pmap.has(m.model) ? round(pmap.get(m.model), 4) : null;
       m.qValue = qmap.has(m.model) ? round(qmap.get(m.model), 4) : null;
       m.significant = m.qValue !== null && m.qValue < 0.05;
+    }
+    // 第二组校正：相对"永远押涨"的配对检验。两组分开校正，因为问的是两个不同的问题
+    // （"比瞎猜好吗" vs "比闭眼押涨好吗"），混在一起会把真信号摊薄。
+    const upPairs = list.filter((m) => !m.baseline && m.dirN >= 30 && m.vsUpP !== null)
+      .map((m) => ({ model: m.model, p: m.vsUpP }));
+    const qUpMap = bhQ(upPairs);
+    for (const m of list) {
+      m.qVsUp = qUpMap.has(m.model) ? round(qUpMap.get(m.model), 4) : null;
+      m.beatsUp = m.vsUpPt !== null && m.vsUpPt > 0 && m.qVsUp !== null && m.qVsUp < 0.05;
+      m.losesToUp = m.vsUpPt !== null && m.vsUpPt < 0 && m.qVsUp !== null && m.qVsUp < 0.05;
     }
 
     // 两条"零信息"基线：算出同一批时段里，永远押涨 / 永远押跌 各能中多少
@@ -1114,6 +1145,7 @@ export class Engine {
         baseline: true, tier: 'baseline',
         // 基线行本身没有"同批基线"的概念（它就是基线），字段留 null 保持形状一致
         baseUp: null, baseDown: null, edge: null, bias: null, probN: null,
+        brierFull: null, probCoveragePct: null, vsUpPt: null, vsUpP: null, vsUpB: null, vsUpC: null,
       });
     };
     pushBase('alwaysUp', base, () => 'up');

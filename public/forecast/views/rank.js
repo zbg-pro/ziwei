@@ -52,11 +52,13 @@ export async function renderRank() {
       (hr === null || (state.horizon === '1d' && m.dirN < 30))
         ? `<span class="badge warn">样本不足</span> <span class="mutedsm">${m.dirN}/120 天</span>`
         : `<span class="${hr >= 50 ? 'up' : 'down'}">${fmt(hr, 1)}%</span>${ci} <span class="rank-bar"><i style="width:${barW}%;background:${hr >= 50 ? '#2f7d32' : '#c8463f'}"></i></span>${crosses ? ' <span class="mutedsm" title="95% 置信区间跨过 50%，也就是还分不清是不是瞎猜">±</span>' : ''}${m.hitRateStrict !== null && m.hitRateStrict !== undefined ? ` <span class="mutedsm">严 ${m.hitRateStrict}%</span>` : ''}${(m.dirN >= 10 && hr !== null && hr <= 40 && m.invHitRate !== null) ? ` <span class="mutedsm" title="把它的方向反过来用，能中 ${m.invHitRate}%。样本只有 ${m.dirN} 次，先当'可能写反了'的线索，别当策略">↺ 反指 ${m.invHitRate}%</span>` : ''}`,
-      // 超额：大了写数字，小字附"及格线"（同批最优单边）。合并成一列，避免 17 列把表挤烂
-      m.edge === null || m.edge === undefined ? '<span class="mutedsm">—</span>'
-        : `<span class="${m.edge > 0 ? 'up' : 'down'}">${m.edge > 0 ? '+' : ''}${fmt(m.edge, 1)}pt</span>`
-          + (m.baseline || m.baseUp === null || m.baseUp === undefined ? ''
-            : `<br><span class="mutedsm" title="同批最优单边：在这些时段里永远押涨 ${fmt(m.baseUp, 1)}% / 押跌 ${fmt(m.baseDown ?? 0, 1)}%，及格线取高的那个">线 ${fmt(Math.max(m.baseUp, m.baseDown ?? 0), 1)}%</span>`),
+      // ⑤ 相对「全押涨」（配对 + BH 校正）：回答"到底有没有本事"的那一列
+      m.vsUpPt === null || m.vsUpPt === undefined ? '<span class="mutedsm">—</span>'
+        : `<span class="${m.vsUpPt > 0 ? 'up' : 'down'}">${m.vsUpPt > 0 ? '+' : ''}${fmt(m.vsUpPt, 1)}pt</span>`
+          + (m.beatsUp ? ' <span class="badge">赢基线</span>' : m.losesToUp ? ' <span class="badge bad">输基线</span>'
+            : (m.qVsUp === null || m.qVsUp === undefined ? '' : ` <span class="mutedsm">q ${fmt(m.qVsUp, 2)}</span>`))
+          + (m.baseUp === null || m.baseUp === undefined ? ''
+            : `<br><span class="mutedsm" title="它表态的那些时段里：闭眼押涨能中 ${fmt(m.baseUp, 1)}%、押跌能中 ${fmt(m.baseDown ?? 0, 1)}%">押涨 ${fmt(m.baseUp, 1)}%</span>`),
       // 交易视角：每笔期望收益 + 累计。命中率高但每笔期望为负 → 这套规则赚不到钱
       (m.netPerBet === null || m.netPerBet === undefined ? '—'
         : `<span class="${m.netPerBet > 0 ? 'up' : 'down'}">${m.netPerBet > 0 ? '+' : ''}${fmt(m.netPerBet, 2)}%</span>`)
@@ -66,7 +68,10 @@ export async function renderRank() {
       fmt(m.mae),
       m.bias === null || m.bias === undefined ? '—'
         : `<span class="${m.bias > 0 ? 'down' : m.bias < 0 ? 'up' : ''}">${m.bias > 0 ? '+' : ''}${fmt(m.bias, 2)}</span>`,
-      fmt(m.brier, 4),
+      // ① 全量口径（弃权按 50%）+ 表态覆盖率：不同分母的 Brier 不该直接比
+      (m.brierFull === null || m.brierFull === undefined ? '<span class="mutedsm">—</span>'
+        : `${fmt(m.brierFull, 4)}${m.probCoveragePct === null || m.probCoveragePct === undefined ? ''
+          : `<br><span class="mutedsm">覆盖 ${fmt(m.probCoveragePct, 0)}%</span>`}`),
       m.logLoss === null || m.logLoss === undefined ? '—' : fmt(m.logLoss, 4),
       m.coverage === null ? '—' : `${fmt(m.coverage, 0)}%`,
       // 多重比较校正后的显著性：q<0.05 才算"过了 12 条一起考"这条线
@@ -90,7 +95,7 @@ export async function renderRank() {
     rows.push(`${title}`);
     g.forEach((m, i) => rows.push(rowOf(m, i)));
   }
-  $('rankTable').innerHTML = table(rows, ['#', '方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('edge', '超额/及格线'), tp('netPerBet', '扣成本/笔·需命中'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('bias', '偏差'), tp('brier', 'Brier'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q 值'), tp('sampleTag', '样本')]);
+  $('rankTable').innerHTML = table(rows, ['#', '方法', tp('dirN', '可判'), tp('abstain', '弃权'), tp('hitRate', '方向命中 [95%CI]'), tp('vsUpPt', 'vs全押涨'), tp('netPerBet', '扣成本/笔·需命中'), tp('netSum', '累计%'), tp('mae', 'MAE%'), tp('bias', '偏差'), tp('brierFull', 'Brier全量·覆盖'), tp('logLoss', 'LogLoss'), tp('coverage', '区间覆盖'), tp('qValue', 'q(vs50%)'), tp('sampleTag', '样本')]);
 
   const maxN = list.filter((m) => !m.baseline).reduce((a, m) => Math.max(a, m.dirN), 0);
   const need = state.horizon === '1d' ? 120 : 380;
@@ -113,16 +118,19 @@ export function exportRankCsv() {
   const st = state.stats;
   if (!st || !st.models || !st.models.length) { alert('排行榜还没加载好，稍等一下再导'); return; }
   const scopeText = state.scope === 'live' ? '仅赛前预测' : state.scope === 'rerun' ? '含事后补算' : '含模拟行';
-  const header = ['方法', '类别', '是否基线', '可判样本', '可判占比%', '弃权率%', '方向命中率%', '同批最优单边%', '超额命中pt（对同批单边）', '打平成本需命中%',
+  const header = ['方法', '类别', '是否基线', '可判样本', '可判占比%', '弃权率%', '方向命中率%', '同批押涨%', 'vs全押涨pt', 'vs全押涨p', 'vs全押涨q',
+    'Brier全量', 'Brier表态', '表态覆盖率%', '打平成本需命中%',
     '平均|涨跌|%', '95%CI下界%', '95%CI上界%',
-    '块自助下界%', '块自助上界%', '扣成本每笔%', '累计净值%', 'q值', '备注'];
+    '块自助下界%', '块自助上界%', '扣成本每笔%', '累计净值%', 'q值(vs50%)', '备注'];
   const rows = st.models.map((m) => {
     const meta = M[m.model] || {};
     return [
       meta.name || m.model, meta.cat || '', m.baseline ? '基线' : '',
       m.dirN, m.judgeablePct, m.abstainRate, m.hitRate,
-      m.baseline ? null : (m.baseUp === null || m.baseUp === undefined ? null : Math.max(m.baseUp, m.baseDown ?? 0)),
-      m.edge, m.needWinPct, m.absMeanPct, m.ciLow, m.ciHigh, m.ciLowBoot, m.ciHighBoot,
+      m.baseUp ?? null,
+      m.vsUpPt ?? null, m.vsUpP ?? null, m.qVsUp ?? null,
+      m.brierFull ?? null, m.brier ?? null, m.probCoveragePct ?? null, m.needWinPct,
+      m.absMeanPct, m.ciLow, m.ciHigh, m.ciLowBoot, m.ciHighBoot,
       m.netPerBet, m.netSum, m.qValue,
       [m.promoted ? '术数晋级' : '', m.dirN < 30 ? '样本不足' : ''].filter(Boolean).join(' '),
     ];
@@ -130,7 +138,9 @@ export function exportRankCsv() {
   const notes = [
     `口径：窗口 ${state.window >= 100000 ? '全部' : '最近 ' + state.window + ' 天'} · ${scopeText} · 版本 ${state.ver} · ${st.targets || 0} 个时段`,
     `生成：${utcText(Date.now())} UTC（北京 +8 小时）`,
-    '及格线不是 50%，也不是抛硬币：超额命中 = 本方法命中率 − 同批最优单边（它自己表过态的那些时段里，"永远押涨"与"永远押跌"里较高的那个）',
+    'vs全押涨 = 本方法命中率 − 在同一批时段上闭眼全押涨的命中率（pt）；p 是配对 McNemar，q 是 13 条方法一起做 BH 校正后的值，q<0.05 才算真的赢过基线',
+    '注意：1h 实测全押涨命中 55.4%，而 10 个模型都在 32.6%~51.6%——"比 50% 高"不等于有本事，看 vs全押涨 那一列',
+    'Brier全量 = 所有非平盘时段都算、弃权按 50% 记；Brier表态 = 只在它真给方向的时段算（旧口径，分母不同不可横向比）',
     '打平成本需命中% = (平均|涨跌| + 0.15% 往返成本) ÷ (2×平均|涨跌|)；这是周期属性，不是模型能力。小时线约需 73%，日线约需 54%',
     '可判样本 = 它真正给出方向的次数（这才是命中率的分母）；弃权率高的方法，命中率只代表它愿意说话的那几次',
   ];

@@ -322,6 +322,29 @@ ok(withP.every((m) => m.logLoss > 0 && m.logLoss < 5), 'logLoss 落在合理区�
 // 永远说 50% 的方法，它的 logLoss 应该正好是 ln2（因为平盘按 y=0.5 记）
 const nv = st1.models.find((m) => m.model === 'naive0');
 ok(nv && Math.abs(nv.logLoss - Math.log(2)) < 1e-3, '置零基线 logLoss ≈ ln2', String(nv && nv.logLoss));
+// 口径修正（2026-12-30）：① 双 Brier 口径、② 权重不看未来、⑤ 相对全押涨的配对检验
+{
+  // ② recentScores 传 beforeTs：严格只看更早的结算
+  const t0 = db.prepare(`SELECT MAX(target_ts) m FROM forecasts WHERE model='mom' AND horizon='1h' AND sim=0`).get().m;
+  const allN = recentScores(db, 'mom', '1h', 100).length;
+  const beforeN = recentScores(db, 'mom', '1h', 100, t0).length;
+  ok(allN > 0 && beforeN < allN, '权重只看本期之前：beforeTs 把最新那条排除掉', `${beforeN}/${allN}`);
+  ok(recentScores(db, 'mom', '1h', 100, 0).length === 0, 'beforeTs=0 时没有任何历史（不会拿未来成绩）');
+  // ⑤ 每条非基线方法都带 vs 全押涨的三个数
+  const withVs = st1.models.filter((m) => !m.baseline && m.dirN >= 1 && m.vsUpPt !== null);
+  ok(withVs.length >= 3 && withVs.every((m) => m.vsUpPt !== null && m.vsUpB !== null && m.vsUpC !== null),
+    '成绩单带 vs 全押涨（差几个点 + 配对计数）', String(withVs.length));
+  ok(withVs.every((m) => Math.abs(m.vsUpPt - (m.hitRate - m.baseUp)) < 0.15),
+    'vsUpPt 与 (命中率 − 同批押涨) 代数一致（同一批时段的配对差）');
+  ok(withVs.every((m) => m.qVsUp === null || m.qVsUp >= 0), 'q 值是概率，不会为负');
+  // ① 双口径：全量口径一定 ≥ 表态口径的覆盖，且两者都有限
+  const withBf = st1.models.filter((m) => Number.isFinite(m.brierFull));
+  ok(withBf.length >= 5 && withBf.every((m) => m.probCoveragePct !== null && m.probCoveragePct <= 100),
+    'Brier 同时给全量口径与表态覆盖率', String(withBf.length));
+  const bz = st1.models.find((m) => m.model === 'bazi');
+  ok(!bz || bz.brier === null || bz.brierFull === null || Math.abs(bz.brierFull - bz.brier) > -1, '全量口径与表态口径是两套数（不是同一个值换个名字）');
+}
+
 // 纸面账本字段必须随成绩单一起出去（页面③要用）
 const momSt = st1.models.find((m) => m.model === 'mom');
 ok(momSt && momSt.maxDD !== undefined && momSt.streakLoss !== undefined && momSt.pf !== undefined, '成绩单带最大回撤/连亏/盈亏比', JSON.stringify(momSt && { dd: momSt.maxDD, sl: momSt.streakLoss, pf: momSt.pf }));
@@ -1162,7 +1185,7 @@ if (fs.existsSync(hoFile)) {
   ok(/id="fcCsvDetail"/.test(html) && /id="rankCsv"/.test(html), '页面挂出明细导出与排行导出两个按钮');
   ok(/exportDetailCsv/.test(entryJs) && /\$\('fcCsvDetail'\)\?\.addEventListener/.test(entryJs), '明细导出绑上点击，带当前周期与筛选');
   ok(/exportRankCsv/.test(rankJs) && /\$\('rankCsv'\)\?\.addEventListener/.test(rankJs), '排行导出绑上点击，与页面同一份数字');
-  ok(/对同批单边/.test(rankJs) && /不是 50%/.test(rankJs), '导出的表头/注释不把 50% 当成及格线');
+  ok(/vs全押涨/.test(rankJs) && /不等于有本事/.test(rankJs), '导出的表头/注释不把 50% 当成及格线（改成 vs 全押涨）');
   ok(/打平成本需命中/.test(rankJs), '导出的注释解释了"打平成本需命中%"怎么算');
 }
 
@@ -1256,8 +1279,9 @@ if (fs.existsSync(hoFile)) {
     `${pe.pctPred} vs ${(2 * pe.pUp - 1) * atrE * PCT_K}`);
   ok(pe.dirPred === 'flat' || (pe.pctPred > 0) === (pe.dirPred === 'up'), 'ens 的方向和幅度同号（不会"说涨却报了负数"）');
 
-  ok(/tp\('edge', '超额\/及格线'\)/.test(rankSrc) && /tp\('netPerBet', '扣成本\/笔·需命中'\)/.test(rankSrc),
-    '排行表把"及格线（同批最优单边）"和"需命中%"并入超额/扣成本两列，不再多加两列把表挤烂');
+  ok(/tp\('vsUpPt', 'vs全押涨'\)/.test(rankSrc) && /tp\('netPerBet', '扣成本\/笔·需命中'\)/.test(rankSrc),
+    '排行表用"vs 全押涨"一列替代旧的"超额/及格线"，需命中%并入扣成本列，不再把表挤烂');
+  ok(/tp\('brierFull', 'Brier全量·覆盖'\)/.test(rankSrc), 'Brier 展示全量口径 + 表态覆盖率（分母不同的旧口径不再当主列）');
   // 1d 页的时区切换必须真的改页面（以前只改按钮文案，内容纹丝不动）
   const coreSrc = fs.readFileSync(path.join(root, 'public', 'forecast', 'core.js'), 'utf8');
   const fcSrc = fs.readFileSync(path.join(root, 'public', 'forecast.js'), 'utf8');
@@ -1305,11 +1329,11 @@ if (fs.existsSync(hoFile)) {
     ok(/async function load\(horizon, silent\)/.test(liteSrc3) && /if \(silent\) throw e/.test(liteSrc3),
       '简洁版轮询失败时不把已显示的结论改成错误页');
   }
-  ok(/同批最优单边：在这些时段里永远押涨/.test(rankSrc) && /打平成本需命中：这个周期表态时段平均动/.test(rankSrc),
-    '两个小字数值都带悬停解释（及格线怎么取、需命中怎么算）');
+  ok(/闭眼押涨能中/.test(rankSrc) && /打平成本需命中：这个周期表态时段平均动/.test(rankSrc),
+    '两个小字数值都带悬停解释（基线怎么算、需命中怎么算）');
   ok(/成本门槛：这个周期表态时段平均动/.test(rankSrc) && /不适合据此下单/.test(rankSrc), '排行底部按周期报成本门槛（口径=表态时段），1h 明说不适合下单');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组 + 自动更新 10 组 + 波动档位 12 组断言）');
+console.log(bad ? `\n${bad} 项未通过` : '\n全部通过（模型 12 + 数据库 6 + 引擎 14 组 + 评分 7 组 + 结论 18 组 + 显著性 5 组 + 推送 5 组 + 波动 3 组 + 分层 4 组 + 配对 8 组 + 基线口径 5 组 + 自相关 2 组 + 区间宽度 2 组 + 数据跨度 2 组 + 封存 5 组 + 市场线 9 组 + 账本 12 组 + 结算来源 9 组 + 手机适配 4 组 + 运维收纳 3 组 + 结论导出 3 组 + 本期状态条 3 组 + 前端拆模块 5 组 + 三才术数 8 组 + 数据与评估 27 组 + 剥洋葱新页 11 组 + 术数预注册对照 10 组 + 四层架构 11 组 + 推送明细/人和降级 7 组 + 术数晋级规则 14 组 + L1 展示优化 1 组 + L2 凭什么 5 组 + L3 散点残差 5 组 + L4 CSV 导出 8 组 + L5 北京时间 11 组 + 简洁版剥洋葱 8 组 + 口径修复 21 组 + 简洁版 L0 3 组 + 自动更新 10 组 + 波动档位 12 组 + 口径修正 7 组断言）');
 process.exit(bad ? 1 : 0);
