@@ -108,9 +108,15 @@ export async function renderRank() {
   const gateTxt = gateRow
     ? ` 成本门槛：这个周期表态时段平均动 ${fmt(gateRow.absMeanPct, 2)}%（只数真的下注的那些${state.horizon === '1h' ? '小时' : '天'}），扣 0.15% 往返成本后要 ${fmt(gateRow.needWinPct, 1)}% 的命中率才打平——${gateRow.needWinPct >= 60 ? '这已经高于方向可预测的天花板（约 56%），所以这一档只适合看，不适合据此下单。' : '方向做得准才有意义。'}`
     : '';
+  // ④ 分数能不能当概率读：这里只放一句结论，图表在第 ② 节已有的「概率校准」卡里（不重复造表）
+  const cal = st.calib || [];
+  const spread = cal.length >= 2 ? cal[cal.length - 1].upRatePct - cal[0].upRatePct : null;
+  const calLine = (cal.length >= 2 && spread !== null && spread < -2)
+    ? ` 信心分怎么读：全模型合并看，分最低那档（${cal[0].range}）实际涨 ${fmt(cal[0].upRatePct, 1)}%，分最高那档（${cal[cal.length - 1].range}）只涨 ${fmt(cal[cal.length - 1].upRatePct, 1)}%——差了 ${fmt(Math.abs(spread), 1)}pt、方向还反着，说明这套分数读的是"已经涨了多少"（热度），不能当"会涨的概率"用；单条方法的校准图见下方「概率校准」那张卡。`
+    : (cal.length >= 2 ? ` 信心分怎么读：全模型合并，分最低那档实际涨 ${fmt(cal[0].upRatePct, 1)}%、最高那档 ${fmt(cal[cal.length - 1].upRatePct, 1)}%，基本同向，可以按概率粗读。` : '');
   $('rankSample').textContent = (maxN >= need
     ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
-    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto + gateTxt;
+    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto + gateTxt + calLine;
 }
 
 // L4：排行一键导出 CSV（当前窗口/口径/版本，与页面同一份数字）

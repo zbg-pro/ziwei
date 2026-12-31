@@ -214,6 +214,11 @@ function logitPredict(model, rows, interval, mkt = null) {
   return sigmoid(x.reduce((acc, v, k) => acc + v * model.w[k], model.b));
 }
 
+// 平盘死区：固定 ±0.1%。这个数不是随便取的，也不是"通用常数"，别拿 ATR 比例想当然去改：
+// 1h 的 ATR 中位是 0.825%，所以 0.1% ≈ 0.12×ATR（判平约 18%）；1d 的 ATR≈2.5%，0.1% ≈ 0.04×ATR（几乎不判平）。
+// 2026-12-31 实测过 k×ATR 归一（k=0.10/0.15/0.25）：k=0.25 反而把死区放大到 0.21%、判平升到 40%，
+// 而命中率只在 47.0%~48.2% 之间晃——改阈值不值得（详见 research/信心分校准-2026-12-31.md 第七节）。
+// engine.mjs 的结算处（dirActual）必须与此处一致，改一处就要改两处。
 const dirOf = (pct) => (pct >= 0.1 ? 'up' : pct <= -0.1 ? 'down' : 'flat');
 
 // 概率 → 幅度：|pct| = |2p−1| × atr × PCT_K。

@@ -259,7 +259,7 @@ function renderDivine(d) {
       return `<div class="card" style="margin-top:8px">
         <h3>${esc(x.name)} · ${esc(dirTxt[x.dirPred] || x.dirPred || '—')} · 合分 ${x.score === null ? '—' : signed(x.score, 2)}</h3>
         <p><b>天时</b> ${sc ? signed(sc.tian, 2) : '—'} · <b>地利</b> ${sc ? signed(sc.di, 2) : '—'} · <b>人和</b> ${sc ? ren : '—'}
-          ${x.pUp !== null && x.pUp !== undefined ? ` · 上涨概率 ${fmt(Number(x.pUp) * 100, 1)}%` : ''}</p>
+          ${x.pUp !== null && x.pUp !== undefined ? ` · 信心分 ${fmt(Number(x.pUp) * 100, 1)}%` : ''}</p>
         <p>${esc(x.detail || '')}</p>
         <p class="hint" style="margin:4px 0 0">${x.rerun ? '补算' : '赛前'} · ${esc(x.codeVer || '')}</p>
       </div>`;
@@ -307,7 +307,7 @@ function renderL3(verdict, stats, status, divine) {
   }
   const dirTxt = { up: '看涨', down: '看跌', flat: '看平', abstain: '弃权' };
   $('l3pred').innerHTML = rows.length
-    ? `<table><thead><tr><th>方法</th><th>方向</th><th>上涨概率</th><th>预测幅度%</th><th>80%区间</th><th>时机</th></tr></thead><tbody>${rows.map((r) => `<tr>
+    ? `<table><thead><tr><th>方法</th><th>方向</th><th>信心分</th><th>预测幅度%</th><th>80%区间</th><th>时机</th></tr></thead><tbody>${rows.map((r) => `<tr>
         <td>${esc(nameOf(r.model))}</td>
         <td>${dirTxt[r.dir] || esc(r.dir || '—')}</td>
         <td>${r.pUp === null || r.pUp === undefined ? '—' : fmt(Number(r.pUp) * 100, 1) + '%'}</td>

@@ -289,6 +289,9 @@ export class Engine {
       return { ok: false, reason: '目标 K 线还没收线' };
     }
     const actualPct = (close.close / prev.close - 1) * 100;
+    // 平盘死区 ±0.1%，与 models.mjs 的 dirOf 同一口径（改一处必须改两处）。
+    // 实测过按 ATR 归一（k×ATR）：对 1h 反而把死区从 0.1% 放大到 0.21%、判平从 18% 到 40%，命中率只差 1.2pt，
+    // 所以维持固定值。理由见 research/信心分校准-2026-12-31.md 第七节。
     const dirActual = actualPct >= 0.1 ? 'up' : actualPct <= -0.1 ? 'down' : 'flat';
     const rowOf = (ex, sym) => q.getCandleRow(this.db, ex, sym, horizon, targetTs);
     const gRow = rowOf('gate', SYMBOLS.gate);
@@ -1176,10 +1179,29 @@ export class Engine {
     }
     const vers = [...vmap.values()].map((v) => ({ ver: v.ver, n: v.n, targets: v.ts.size }))
       .sort((a, b) => b.n - a.n);
+    // ④ 校准表：把"报出来的分数"和"实际上涨率"摆在一起。
+    // 为什么必须有：规则模型的 p 是拍的系数（0.5 + r/(4·ATR)）再硬夹到 [0.35,0.65]，
+    // mom5 有 49.3% 的样本顶在边界；2026-12-30 实测 logit 报 0.622 时实际只涨 44.4%（n=18）。
+    // 它更像"信心分"，不是概率。摊开给人看，比在页面上直接写"上涨概率 65%"诚实。
+    const calibRows = rows.filter((r) => Number.isFinite(r.p_up) && r.dir_actual !== 'flat' && !r.baseline);
+    const calib = [];
+    for (const [lo, hi] of [[0.35, 0.40], [0.40, 0.45], [0.45, 0.50], [0.50, 0.55], [0.55, 0.60], [0.60, 0.651]]) {
+      const xs = calibRows.filter((r) => r.p_up >= lo - 1e-9 && r.p_up < hi - 1e-9);
+      if (!xs.length) continue;
+      calib.push({
+        range: `${lo.toFixed(2)}–${hi > 0.65 ? '0.65' : hi.toFixed(2)}`,
+        n: xs.length,
+        avgP: round(xs.reduce((a, r) => a + r.p_up, 0) / xs.length, 3),
+        upRatePct: round((xs.filter((r) => r.dir_actual === 'up').length / xs.length) * 100, 1),
+      });
+    }
+    const calibNote = '所有方法合并，只数非平盘时段：左边是报出来的分数，右边是实际涨的占比。'
+      + (horizon === '1h' ? '桶内几十条，能看趋势，别当精确值。' : '日线桶内只是个位数，只能当占位。');
+
     // 真实数据跨度：窗口写 90 天，但库里可能只有 20 天行情——不说明就会把"样本少"看成"样本够"
     const cc = this.db.prepare(`SELECT MIN(ts) a, MAX(ts) b FROM candles WHERE exchange='binance' AND interval=? AND ts>=?`).get(horizon, since);
     const dataSpanDays = cc && cc.a ? round((cc.b - cc.a) / DAY, 1) : 0;
-    return { horizon, window, scope, ver: want, codeVer: CODE_VER, vers, dataSpanDays,
+    return { horizon, window, scope, ver: want, codeVer: CODE_VER, vers, dataSpanDays, calib, calibNote,
       total: rows.length, simCount, all: rows.length, targets: bn, models: list };
   }
 

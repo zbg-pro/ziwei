@@ -764,7 +764,7 @@ function renderToday(st) {
     $('todayTable').innerHTML = `<div class="muted">还没有${isH ? '本小时' : '今日'}预测。${isH ? '每小时 :05 自动生成' : '每日 UTC 01:00 自动生成'}，也可点「立即预测」。</div>`;
   } else {
     const map = new Map(preds.map((p) => [p.model, p]));
-    const cols = ['方法', `类别`, tp('dir', '方向'), tp('predPct', '预测幅度'), tp('pUp', '上涨概率'), tp('range80', '80% 区间'), '怎么赌'];
+    const cols = ['方法', `类别`, tp('dir', '方向'), tp('predPct', '预测幅度'), tp('pUp', '信心分'), tp('range80', '80% 区间'), '怎么赌'];
     const list = [...METHODS, MARKET].filter((m) => map.has(m.id));
     // 每行方法后面紧跟一行"凭什么"，默认收起（cell 数组 + {raw} 整行，两种形态都交给 table() 拼）
     const entries = [];
@@ -1253,7 +1253,7 @@ async function exportDetailCsv() {
   try {
     const list = await api(`/api/fc/detail?horizon=${state.horizon}&limit=500${only ? `&only=${only}` : ''}`);
     if (!list.length) { alert('这个筛选下没有可导出的记录'); return; }
-    const header = ['时段（UTC）', '时段（北京）', '周期', '方法', '类别', '方向', '预测幅度%', '上涨概率', '区间下沿%', '区间上沿%',
+    const header = ['时段（UTC）', '时段（北京）', '周期', '方法', '类别', '方向', '预测幅度%', '信心分', '区间下沿%', '区间上沿%',
       '实际涨跌%', '方向对错', '幅度误差', '口径', '数据可疑'];
     const rows = list.map((r) => {
       const m = M[r.model] || {};
