@@ -147,6 +147,10 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
       return (ex === null ? (r.dir_pred === 'up' ? 1 : -1) * r.actual_pct : ex) - COST_PCT - SLIPPAGE_PCT;
     });
     const dirTs = xs.filter((r) => r.hit_dir !== null).map((r) => r.target_ts);
+    // 与第 ② 节排行表同口径的「vs全押涨」：只在这条方法自己表态的时段上数"闭眼押涨"能中多少。
+    // 分母必须与它自己的命中率一致，否则又回到"分母不同不可比"的老坑。
+    const dirRows = xs.filter((r) => r.hit_dir !== null);
+    const upInSelf = dirRows.length ? dirRows.filter((r) => r.dir_actual === 'up').length / dirRows.length : null;
     const spanDays = dirTs.length ? round((Math.max(...dirTs) - Math.min(...dirTs)) / DAY, 1) : 0;
     return {
       model, name: nameOf(model), cat: CAT(model), n, dirN, hit, spanDays,
@@ -160,6 +164,8 @@ export function windowFacts(db, horizon, windowDays = winDaysOf(horizon), { ver 
       bets: bets.length,
       netPerBet: rets.length ? round(rets.reduce((a, b) => a + b, 0) / rets.length, 3) : null,
       netSum: rets.length ? round(rets.reduce((a, b) => a + b, 0), 2) : null,
+      vsUpPt: dirN && upInSelf !== null ? round(((hit / dirN) - upInSelf) * 100, 1) : null,
+      selfUpRate: upInSelf !== null ? round(upInSelf * 100, 1) : null,
       pValue: null, qValue: null, significant: false,
     };
   });
@@ -305,8 +311,8 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
     base: w.base,
     models: w.models.filter((m) => m.dirN > 0)
       .sort((a, b) => (b.ciLow ?? -1) - (a.ciLow ?? -1))
-      .map(({ model, name, cat, n, dirN, hit, spanDays, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue, tier, promoted, promotion }) =>
-        ({ model, name, cat, n, dirN, hit, spanDays, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue, tier, promoted, promotion })),
+      .map(({ model, name, cat, n, dirN, hit, spanDays, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue, vsUpPt, selfUpRate, tier, promoted, promotion }) =>
+        ({ model, name, cat, n, dirN, hit, spanDays, hitRate, ciLow, ciHigh, ciLowBoot, ciHighBoot, abstainRate, bets, netPerBet, netSum, qValue, vsUpPt, selfUpRate, tier, promoted, promotion })),
   };
 
   // ⑥b 超额命中率（edge）：及格线 = 同批里"永远押同一边"的最好成绩。
@@ -321,7 +327,8 @@ export function buildVerdict(db, horizon, targetTs, opts = {}) {
   const edgeRows = baseReady
     ? w.models.filter((m) => m.dirN >= MIN_DIR_N && m.hitRate !== null)
       .map((m) => ({ model: m.model, name: m.name, cat: m.cat, dirN: m.dirN, hitRate: m.hitRate,
-        edge: round(m.hitRate - baseBest, 1) }))
+        edge: round(m.hitRate - baseBest, 1),
+        vsUpPt: m.vsUpPt, selfUpRate: m.selfUpRate }))
       .sort((a, b) => b.edge - a.edge)
     : [];
   evidence.edge = {

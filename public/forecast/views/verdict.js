@@ -289,8 +289,18 @@ function paintEdgeKpi() {
   }
   const top = (e.rows || [])[0];
   if (!top) { box.textContent = '—'; sub.textContent = `同批最优单边 ${base}%`; return true; }
+  // 主数字用"全批及格线"口径，副标题同时给出排行表用的「vs全押涨」。
+  // 两个口径必须一起出现：否则同一页会有两个数字都叫"超额命中"，读者只会觉得系统在自相矛盾。
+  // 注意两者分母不同、方向不定：及格线用全批时段（55.6%），vs全押涨只用本方法表态的时段——
+  // 如果它专挑涨市说话，本时段押涨率可能高到 61%，此时 vs全押涨 反而比主数字更难看。
+  // 2026-12-31 实测：测字·天干 edge −3.7 / vsUpPt −9.3 / 自身时段押涨 61.1% / 全批 55.6%。
+  const vsUp = top.vsUpPt;
+  const hasVsUp = typeof vsUp === 'number';
   box.innerHTML = `<span class="${top.edge > 0 ? 'up' : 'down'}">${top.edge > 0 ? '+' : ''}${top.edge}</span><span class="mutedsm"> 点</span>`;
-  sub.textContent = `${top.name} ${top.hitRate}% vs 同批最优单边 ${base}%（押涨 ${e.baseUp}% / 押跌 ${e.baseDown}%）`;
+  sub.innerHTML = `${esc(top.name)} ${top.hitRate}% vs 及格线 ${base}%`
+    + (hasVsUp
+      ? `<br>全押涨口径 <span class="${vsUp > 0 ? 'up' : 'down'}">${vsUp > 0 ? '+' : ''}${vsUp} 点</span>`
+      : '');
   return true;
 }
 
