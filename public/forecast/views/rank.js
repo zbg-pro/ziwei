@@ -114,9 +114,19 @@ export async function renderRank() {
   const calLine = (cal.length >= 2 && spread !== null && spread < -2)
     ? ` 信心分怎么读：全模型合并看，分最低那档（${cal[0].range}）实际涨 ${fmt(cal[0].upRatePct, 1)}%，分最高那档（${cal[cal.length - 1].range}）只涨 ${fmt(cal[cal.length - 1].upRatePct, 1)}%——差了 ${fmt(Math.abs(spread), 1)}pt、方向还反着，说明这套分数读的是"已经涨了多少"（热度），不能当"会涨的概率"用；单条方法的校准图见下方「概率校准」那张卡。`
     : (cal.length >= 2 ? ` 信心分怎么读：全模型合并，分最低那档实际涨 ${fmt(cal[0].upRatePct, 1)}%、最高那档 ${fmt(cal[cal.length - 1].upRatePct, 1)}%，基本同向，可以按概率粗读。` : '');
+  // 行情方向提示：vs全押涨 的符号会随趋势整体翻——涨市里"看跌"的方法必然为负，
+  // 跌市里才说明真不行。不写清这一点，读者会把"行情换向"读成"模型突然变强/变弱"。
+  const bu = list.find((m) => m.model === 'alwaysUp');
+  const trendTip = bu && bu.hitRate !== null
+    ? (bu.hitRate >= 52
+      ? ` 这段窗口是涨市（全押涨能中 ${fmt(bu.hitRate, 1)}%）："vs全押涨"为负多数是它在押跌，不等于模型废了。`
+      : bu.hitRate <= 48
+        ? ` 这段窗口是跌市（全押涨只能中 ${fmt(bu.hitRate, 1)}%）：此时"vs全押涨"为负才是真的不行。`
+        : ` 这段窗口几乎没有趋势（全押涨 ${fmt(bu.hitRate, 1)}%）：两个方向差不多，看差值即可。`)
+    : '';
   $('rankSample').textContent = (maxN >= need
     ? `样本量：可判最多的方法已有 ${maxN} 个时段，达到 95% 置信下分辨 55% vs 50% 所需的约 ${need} 个，可以开始当真看。`
-    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto + gateTxt + calLine;
+    : `样本量：可判最多的方法只有 ${maxN} 个时段；要在 95% 置信下分辨 55% vs 50% 约需 ${need} 个（按 n≈(1.96×0.5/0.05)² 估），还差 ${need - maxN} 个——这期间命中率上下跳是正常的，别急着下结论。`) + auto + gateTxt + calLine + trendTip;
 }
 
 // L4：排行一键导出 CSV（当前窗口/口径/版本，与页面同一份数字）

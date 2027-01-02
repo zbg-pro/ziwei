@@ -83,7 +83,20 @@ function renderL0(cur, last, vol) {
   // 这一行只补"上一期怎么样"：本期的时段已经在标题里，别重复
   const bits = [];
   if (last && last.targetTs !== cur?.targetTs) {
-    bits.push(`上一期（${stamp(last.targetTs, state.horizon)}）：${LABEL[last.state] || last.state}`);
+    // 上一期只要结算完了，就把"涨跌多少、几条表态、对几错几"摆出来。
+    // 以前这里只印状态标签，于是明明算出了 -0.6%、对 2 错 4，读者只看到"样本不足"——信息断裂。
+    // "样本不足"指的是"谁更准"下不了结论，不是"这一期没结果"，两件事不能混。
+    const sl = (last.evidence && last.evidence.slot) || null;
+    const head = `上一期（${stamp(last.targetTs, state.horizon)}）`;
+    if (sl && Number.isFinite(sl.actualPct) && sl.said) {
+      const dirWord = sl.dirActual === 'up' ? '涨' : sl.dirActual === 'down' ? '跌' : '平';
+      bits.push(`${head}：${dirWord} ${sl.actualPct > 0 ? '+' : ''}${fmt(sl.actualPct, 2)}% · ${sl.said} 条表态对 ${sl.right} 错 ${sl.wrong}`);
+    } else if (sl && Number.isFinite(sl.actualPct)) {
+      const dirWord = sl.dirActual === 'up' ? '涨' : sl.dirActual === 'down' ? '跌' : '平';
+      bits.push(`${head}：${dirWord} ${sl.actualPct > 0 ? '+' : ''}${fmt(sl.actualPct, 2)}% · 各家都弃权或判平，没对错可比`);
+    } else {
+      bits.push(`${head}：${LABEL[last.state] || last.state}`);
+    }
   }
   $('l0meta').innerHTML = bits.map((b) => `<span>${esc(b)}</span>`).join('');
   renderVol(vol);
